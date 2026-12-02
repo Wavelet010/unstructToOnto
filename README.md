@@ -68,3 +68,5 @@ bash scripts/build-offline.sh /path/to/new-offline-bundle
 ```
 
 完整成功后复制整个输出目录，按 [离线部署说明](deploy/README-offline.md) 配置模型并启动。原 Dockerfile/Bun/uv/entrypoint/单服务 Compose 复用，输出镜像包含本体适配层及全部前端补丁。此环境无 Docker，尚未实际生成镜像或运行真实模型。可选手动 Private native build validation 工作流需自行配置私有库只读 token，不上传镜像、私有源码或构建日志，失败需本地复现诊断。
+
+M7 第三批最终回归：[CI 46822543074](https://github.com/Wavelet010/unstructToOnto/actions/runs/46822543074) **112 tests passed**。本轮已提交离线构建与部署入口，真实 Docker 镜像、完整前端和真实模型仍未验收；详见 DELIVERY.md。

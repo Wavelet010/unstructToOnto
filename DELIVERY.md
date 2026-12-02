@@ -306,3 +306,9 @@
 - 新增可选手动 Private native build validation，仅 main，用户提供私有库只读 LIGHTRAG_READ_TOKEN secret 后可 stage/webui/image；不上传私有产物、不修改访问权限。公开仓库日志可见，建议本机执行真实构建。现未运行私有 CI。README 与 M7 文档新增离线使用入口；待回归。
 
 - 公开仓库的手动私有验证工作流将源码 patch/tsc/build 详细日志转入 runner 临时文件，只输出成功/失败，不上传日志或产物；避免错误诊断中出现私有源码内容。仍建议本地完整构建。
+
+## M7 第三批最终交付
+
+- 最终验证代码 `db17b71322b53bb1c058dfd3497a569f8708e109`，[CI 46822543074](https://github.com/Wavelet010/unstructToOnto/actions/runs/46822543074)：**112 passed,206 warnings in 14.27s**，adapter-tests 与 trustgraph-source-check 均通过（原107项+离线打包5项）。上一提交 CI 46822466778 同样112项通过。实际新增页面 Git 顺序 apply（0002–0009 对新增 UI 文件）、10份补丁格式、TrustGraph 源码一致性成功。另使用固定 LightRAG 源文件，核对0001–0008的14个涉及文件/52个hunk、0009–0010的7个原始文件/64个hunk均上下文及行数吻合；0009对两份新增UI的修改已由CI真实Git apply验证。上述不是完整私有checkout、TypeScript/Vite build或浏览器验证。
+- 本轮新增离线包构建/校验/部署入口，保留原完整Dockerfile、uv锁文件、Bun构建、entrypoint、单服务Compose与数据路径。新适配层不重建原分块/抽取模型基础设施。仅在成功完整构建、实际断网镜像检查及Compose验证后发布输出目录。构建从已提交Git归档生成隔离目录，未提交业务数据或配置不打包；目标禁止pull/build，外部数据库及LLM/Embedding仍须准备。默认本地存储与本地端口绑定，不默认部署Milvus。可选私有源码手动验证workflow仅main，不上传私有产物或详细日志；未配置token、未执行。
+- 本环境再次核查：无docker/Bun、github.com DNS无法解析、无真实模型服务。因此本轮没有生成image.tar，未完成实际镜像构建、Docker启动、完整前端编译、浏览器或真实模型烟测；不得称离线部署通过。原M7总体仍未勾选。优先在授权联网同架构机器执行 scripts/build-offline.sh 或私有源码验证；处理真实tsc/uv/docker等错误，实际启动后执行 smoke-live.py，核对抽取质量与性能。后续功能优先考虑文档块编辑/拆分/合并（保留原始块及证据映射、冻结审核版本，不直接改原存储），再接可选LLM候选精排；人工消歧/跨文档及自动恢复仍待。固定两上游不变，不引入GPTONTO。
