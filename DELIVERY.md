@@ -36,3 +36,11 @@
 ## 自查
 
 本阶段未自写算法或页面。没有为了展示进度创建空实现。子模块只是复用基线，不等于完成运行态集成；后续应确定最小依赖闭包，避免安装 TrustGraph 全部服务作为生产方案。
+
+## M1 / 原分块输出接入（代码已实现，集成验收待做）
+
+- 新发现上游 document_routes.py::pipeline_enqueue_file 支持 skip_graph=true 转为 !，pipeline.py 2743 起原生跳过开放抽取；UploadDocumentsDialog.tsx 已有 checkbox、API 已传 skip_graph。没有自写分块或上传界面。
+- 新增 unstruct_to_onto/chunks.py：从原 doc_status/text_chunks 读取分块列表，保留来源、分页，拒绝未完成、非 skip_kg、缺失/不归属和读取期间版本变化的记录。
+- 新增 routes.py 及最小 server 注册补丁，复用 combined_auth 和原 FastAPI 服务。scripts/serve.sh 复用原服务入口；非 Docker 端到端部署。
+- 新增 tests/test_chunks.py：本地 10 passed，含真实 FastAPI TestClient 和模拟 storage；没有完整上游依赖，真实 parser、server、向量存储及页面未运行。详见 docs/M1-chunk-bridge.md。
+- M1 状态：读取模块实现并单测通过；原版上传到新增接口的真实联调仍未验收。下一步先运行上述手动验收，再开始 M2；无需新写分块算法。尚不实现 H，先测试上游 S 与 P。
