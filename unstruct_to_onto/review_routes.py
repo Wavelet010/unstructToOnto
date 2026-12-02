@@ -64,4 +64,6 @@ def create_review_routes(rag, get_profiles, get_index, get_profile_index):
     async def final(review_id: str, chunk_id: str):
         return await invoke("final", review_id, chunk_id)
 
+    from .extraction_routes import create_extraction_routes
+    router.include_router(create_extraction_routes(rag,get_service))
     return router

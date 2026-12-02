@@ -1,0 +1,157 @@
+"""Versioned per-chunk attempts, no additional document or graph storage."""
+import json
+import uuid
+from .review_registry import canonical, fingerprint, ReviewConflict, ReviewNotFound
+
+
+def decision_key(record):
+    # Lock/unlock is not a fact change; a different frozen assignment is.
+    return fingerprint({"state":record["state"], "source_fingerprint":record["source_fingerprint"],
+                        "assignment":record["assignment"]})
+
+
+class ExtractionRegistry:
+    def __init__(self, reviews):
+        self.reviews = reviews
+        self.ontologies = reviews.ontologies
+        with self.ontologies._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS extraction_attempts (
+                    attempt_id TEXT PRIMARY KEY,
+                    review_id TEXT NOT NULL,
+                    chunk_id TEXT NOT NULL,
+                    review_revision INTEGER NOT NULL,
+                    decision_key TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    details_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                    finished_at TEXT,
+                    FOREIGN KEY(review_id,chunk_id) REFERENCES review_chunks(review_id,chunk_id)
+                );
+                CREATE INDEX IF NOT EXISTS extract_chunk_idx ON extraction_attempts(review_id,chunk_id,created_at);
+                CREATE UNIQUE INDEX IF NOT EXISTS extract_running_idx ON extraction_attempts(review_id,chunk_id)
+                    WHERE state='running';
+            """)
+
+    def _view(self, row):
+        return {**dict(row), **json.loads(row["details_json"])} | {"details_json": None}
+
+    def _attempt(self, db, review_id, attempt_id):
+        row = db.execute("SELECT * FROM extraction_attempts WHERE review_id=? AND attempt_id=?",
+                         (review_id, attempt_id)).fetchone()
+        if row is None:
+            raise ReviewNotFound("Extraction attempt not found")
+        return row
+
+    def _ready(self, db, session):
+        # Read only readiness, not candidate/proposal blobs.
+        counts = dict(db.execute("""SELECT json_extract(record_json,'$.state'),count(*)
+            FROM review_chunks WHERE review_id=? GROUP BY 1""", (session["review_id"],)).fetchall())
+        total = len(session["chunk_ids"])
+        confirmed, skipped = counts.get("confirmed",0), counts.get("skipped",0)
+        return {"total":total,"confirmed":confirmed,"skipped":skipped,
+                "remaining":total-confirmed-skipped,"ready":confirmed+skipped==total}
+
+    def readiness(self, review_id):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session = self.reviews._session(db, review_id)
+            self.reviews._current_scope(db, session)
+            return self._ready(db, session)
+
+    def begin(self, review_id, prepared, force=False):
+        """Reserve all selected attempts atomically, using the reviewed revision."""
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session = self.reviews._session(db, review_id)
+            self.reviews._current_scope(db, session)
+            if not self._ready(db, session)["ready"]:
+                raise ReviewConflict("Confirm or skip all document chunks before formal extraction")
+            results = []
+            for record, details in prepared:
+                cid = record["chunk_id"]
+                old = self.reviews._record(db, session, cid)
+                key = decision_key(record)
+                if old["revision"] != record["revision"] or decision_key(old) != key:
+                    raise ReviewConflict("Review changed before extraction")
+                if db.execute("SELECT 1 FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND state='running'",
+                              (review_id,cid)).fetchone():
+                    raise ReviewConflict("Chunk extraction already running; inspect or abandon the attempt")
+                # Latest successful result for the same exact decision and prompt/model
+                # may be reused. Failure of a forced retry does not remove history.
+                if not force:
+                    prior = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=?
+                        AND decision_key=? AND state IN ('succeeded','skipped')
+                        AND json_extract(details_json,'$.execution_key')=?
+                        ORDER BY rowid DESC LIMIT 1""",
+                        (review_id,cid,key,details["execution_key"])).fetchone()
+                    if prior:
+                        results.append((self._view(prior),False))
+                        continue
+                attempt_id = uuid.uuid4().hex
+                state = "skipped" if record["state"] == "skipped" else "running"
+                db.execute("""INSERT INTO extraction_attempts(attempt_id,review_id,chunk_id,review_revision,decision_key,state,details_json,finished_at)
+                    VALUES (?,?,?,?,?,?,?,CASE WHEN ?='skipped' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END)""",
+                    (attempt_id,review_id,cid,record["revision"],key,state,canonical(details),state))
+                results.append((self._view(self._attempt(db,review_id,attempt_id)),state=="running"))
+            return results
+
+    def finish(self, review_id, attempt_id, state, *, result=None, error=None):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self._attempt(db,review_id,attempt_id)
+            if row["state"] != "running":
+                return self._view(row)  # Abandoned attempt may never publish.
+            details = json.loads(row["details_json"])
+            if state == "succeeded":
+                session = self.reviews._session(db,review_id)
+                try:
+                    self.reviews._current_scope(db,session)
+                    old = self.reviews._record(db,session,row["chunk_id"])
+                    if old["revision"] != row["review_revision"] or decision_key(old) != row["decision_key"]:
+                        raise ReviewConflict("Review changed during extraction")
+                except ReviewConflict as exc:
+                    state,result,error = "stale",None,str(exc)
+            details.update(result=result if state=="succeeded" else None, error=error)
+            db.execute("""UPDATE extraction_attempts SET state=?,details_json=?,
+                       finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE attempt_id=?""",
+                       (state,canonical(details),attempt_id))
+            return self._view(self._attempt(db,review_id,attempt_id))
+
+    def abandon(self, review_id, attempt_id):
+        # Explicitly release a reservation left after a process crash. This does
+        # not cancel an in-flight provider call, but prevents it from publishing.
+        return self.finish(review_id,attempt_id,"abandoned",error="Attempt abandoned by user")
+
+    def history(self, review_id, chunk_id, offset=0, limit=50):
+        with self.ontologies._connect() as db:
+            session = self.reviews._session(db,review_id)
+            self.reviews._record(db,session,chunk_id)
+            rows = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=?
+                ORDER BY rowid DESC LIMIT ? OFFSET ?""",(review_id,chunk_id,limit,offset)).fetchall()
+            return [self._view(row) for row in rows]
+
+    def detail(self, review_id, attempt_id):
+        with self.ontologies._connect() as db:
+            return self._view(self._attempt(db,review_id,attempt_id))
+
+    def current(self, review_id, records):
+        """For M6: only successes that match the current decision, never stale facts."""
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session = self.reviews._session(db,review_id)
+            self.reviews._current_scope(db,session)
+            results = []
+            for record in records:
+                cid = record["chunk_id"]
+                latest = self.reviews._record(db,session,cid)
+                if latest["revision"] != record["revision"] or decision_key(latest) != decision_key(record):
+                    raise ReviewConflict("Review changed during result read")
+                if record["state"] not in ("confirmed","skipped"):
+                    results.append(None)
+                    continue
+                row = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND decision_key=?
+                    AND state IN ('succeeded','skipped') ORDER BY rowid DESC LIMIT 1""",
+                    (review_id,cid,decision_key(record))).fetchone()
+                results.append(self._view(row) if row else None)
+            return results

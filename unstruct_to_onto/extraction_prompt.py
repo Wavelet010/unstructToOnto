@@ -82,7 +82,7 @@ def compile_prompt(chunk, assignment, candidates=None, tokenizer=None):
                "examples_not_evidence":[], "current_source":text}
     def render():
         return "Use the following JSON input. CURRENT SOURCE is the current_source field.\n" + canonical(payload)
-    max_tokens = int(os.getenv("MAX_EXTRACT_INPUT_TOKENS", "24000"))
+    max_tokens = int(os.getenv("MAX_EXTRACT_INPUT_TOKENS", "20480"))
     def tokens(prompt):
         return len(tokenizer.encode(system)) + len(tokenizer.encode(prompt)) if tokenizer is not None else None
     user = render()

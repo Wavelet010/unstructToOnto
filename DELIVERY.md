@@ -158,3 +158,10 @@
 - 冻结 M4 类级范围、完整 URI、每个本体 ID、业务规则、正负例；实例局部 ID 独立，禁止归一化名称直接当唯一身份。兼容示例按已保存命中排序（手选无命中时确定性选取），最多3个，token预算超限不裁剪原文/本体。
 - 复用 M3 validate_selection/validate_examples 和 TrustGraph 继承判断；保留原始 scalar 类型而非原转换器的字符串投影。证据在 LightRAG 持久化 parsed chunk content 中逐字定位，保存全部匹配区间，不能冒充原文件字节/页码；拒绝生成型图/表/公式独立描述块。RDF/PROV-O 投影留 M6，不能因此省略事实证据。
 - 本次核心代码已提交，模型接口、持久化任务及测试待接入。
+
+## M5b / 模型适配、正式抽取 API 与尝试历史
+
+- 核对 LightRAG `llm_roles.py::role_llm_funcs` 是已包裹的队列模型映射，原 operate.py 使用 extract 角色；M5 直接调用该 role（非未包装的 llm_model_func），复用其限流、超时、provider、配置。独立抽取结果缓存只在合法响应后复用，不把坏输出当作成功。
+- 原 MAX_EXTRACT_INPUT_TOKENS 默认20480，已对齐；有 tokenizer 时按实际 token 预算保留原文及完整冻结范围，超限显式拒绝，few-shot 可省略并记录。
+- 试抽取、提示词预览、全审核完成前禁止正式抽取、每次最多8块，按实际模型完成分别持久化。SQLite 原事务登记 running/succeeded/failed/skipped/stale/abandoned，审核 revision CAS、source/ontology 二次校验，显式重试、历史保留、同一块不能并行运行。当前结果仅选当前决策对应的成功/跳过；锁状态不改变事实 key。明确放弃残留 running 可释放预留但不能强行取消模型调用。
+- M5 尚待回归；无常驻后台 worker，不声称完整任务进度或真实模型验收。
