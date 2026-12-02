@@ -1,0 +1,58 @@
+"""M4 review requests. Candidate scores are never accepted from clients."""
+from typing import Literal
+from pydantic import Field, model_validator
+from .profile_models import StrictModel, Identifier, Version, OntologySelection
+
+
+class ProfileRef(StrictModel):
+    profile_id: Identifier
+    version: Version
+
+
+class ReviewCreate(StrictModel):
+    ontology_ids: list[Identifier] = Field(min_length=1, max_length=32)
+    mode: Literal["hybrid", "ontology", "profile", "fixed"] = "hybrid"
+    fixed_profile: ProfileRef | None = None
+    ontology_top_k: int = Field(20, ge=1, le=200)
+    ontology_threshold: float = Field(0.3, ge=-1, le=1)
+    profile_top_k: int = Field(10, ge=1, le=50)
+    profile_threshold: float = Field(0.3, ge=-1, le=1)
+
+    @model_validator(mode="after")
+    def check_mode(self):
+        if (self.mode == "fixed") != (self.fixed_profile is not None):
+            raise ValueError("fixed mode requires exactly one fixed_profile")
+        return self
+
+
+class ChunkRevision(StrictModel):
+    chunk_id: str = Field(min_length=1, max_length=512)
+    expected_revision: int = Field(ge=0)
+
+
+class MatchBatch(StrictModel):
+    chunks: list[ChunkRevision] = Field(min_length=1, max_length=20)
+
+
+class ReviewAction(StrictModel):
+    expected_revision: int = Field(ge=0)
+    action: Literal["profile", "custom", "auto", "skip", "confirm", "lock", "unlock"]
+    profile: ProfileRef | None = None
+    selections: list[OntologySelection] | None = Field(default=None, min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def check_action(self):
+        if self.action == "profile" and self.profile is None:
+            raise ValueError("profile action requires profile reference")
+        if self.action != "profile" and self.profile is not None:
+            raise ValueError("profile reference is only valid for profile action")
+        if self.action == "custom" and self.selections is None:
+            raise ValueError("custom action requires selections")
+        if self.action not in ("profile", "custom") and self.selections is not None:
+            raise ValueError("selections are only valid for profile/custom actions")
+        return self
+
+
+class ApplyProfileBatch(StrictModel):
+    chunks: list[ChunkRevision] = Field(min_length=1, max_length=100)
+    profile: ProfileRef

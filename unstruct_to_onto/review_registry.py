@@ -1,0 +1,155 @@
+"""Persist review sessions and independently revisioned chunk decisions in M2 SQLite."""
+import hashlib
+import json
+import uuid
+from copy import deepcopy
+
+
+class ReviewNotFound(LookupError):
+    pass
+
+
+class ReviewConflict(RuntimeError):
+    pass
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
+def fingerprint(value):
+    return hashlib.sha256(canonical(value).encode("utf-8")).hexdigest()
+
+
+def refs(profiles):
+    return [{"profile_id": p["profile_id"], "version": p["version"]} for p in profiles]
+
+
+def blank(chunk_id):
+    return {"chunk_id": chunk_id, "revision": 0, "state": "pending", "locked": False,
+            "source_fingerprint": None, "candidates": None, "proposal": None,
+            "assignment": None}
+
+
+class ReviewRegistry:
+    def __init__(self, profiles):
+        self.profiles = profiles
+        self.ontologies = profiles.ontologies
+        with self.ontologies._connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS review_sessions (
+                    review_id TEXT PRIMARY KEY, document_id TEXT NOT NULL,
+                    session_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                );
+                CREATE INDEX IF NOT EXISTS review_document_idx ON review_sessions(document_id);
+                CREATE TABLE IF NOT EXISTS review_chunks (
+                    review_id TEXT NOT NULL, chunk_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                    record_json TEXT NOT NULL,
+                    PRIMARY KEY(review_id, chunk_id),
+                    FOREIGN KEY(review_id) REFERENCES review_sessions(review_id)
+                );
+            """)
+
+    def _session(self, db, review_id):
+        row = db.execute("SELECT * FROM review_sessions WHERE review_id=?", (review_id,)).fetchone()
+        if row is None:
+            raise ReviewNotFound(review_id)
+        return {**json.loads(row["session_json"]), "created_at": row["created_at"]}
+
+    def _current_scope(self, db, session):
+        for s in session["scope"]:
+            current = db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
+                                 (s["ontology_id"],)).fetchone()
+            if current is None or current["version"] != s["version"]:
+                raise ReviewConflict("Ontology scope changed; create a new review")
+
+    def _active_profile(self, db, session, ref):
+        row = db.execute("SELECT version FROM profile_active WHERE profile_id=?", (ref["profile_id"],)).fetchone()
+        if row is None or row["version"] != ref["version"]:
+            raise ReviewConflict("Profile revision is no longer active")
+        profile = self.profiles._view(db, self.profiles._record(db, ref["profile_id"], ref["version"]))
+        allowed = {s["ontology_id"]: s["version"] for s in session["scope"]}
+        if not profile["eligible"] or any(allowed.get(s["ontology_id"]) != s["version"]
+                                           for s in profile["config"]["ontologies"]):
+            raise ReviewConflict("Profile is outside review scope")
+        return profile
+
+    def create(self, document_id, source, chunk_ids, schemas, config):
+        scope = [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in schemas]
+        session = {"review_id": uuid.uuid4().hex, "document_id": document_id,
+                   "source_revision": source, "chunk_ids": list(chunk_ids),
+                   "scope": scope, "config": config}
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._current_scope(db, session)
+            if config["fixed_profile"]:
+                self._active_profile(db, session, config["fixed_profile"])
+            db.execute("INSERT INTO review_sessions(review_id,document_id,session_json) VALUES (?,?,?)",
+                       (session["review_id"], document_id, canonical(session)))
+            return self._session(db, session["review_id"])
+
+    def get(self, review_id):
+        with self.ontologies._connect() as db:
+            return self._session(db, review_id)
+
+    def list(self, document_id):
+        with self.ontologies._connect() as db:
+            rows = db.execute("SELECT * FROM review_sessions WHERE document_id=? ORDER BY created_at DESC,review_id",
+                              (document_id,)).fetchall()
+            return [{**json.loads(r["session_json"]), "created_at": r["created_at"]} for r in rows]
+
+    def _record(self, db, session, chunk_id):
+        if chunk_id not in session["chunk_ids"]:
+            raise ReviewNotFound(chunk_id)
+        row = db.execute("SELECT record_json FROM review_chunks WHERE review_id=? AND chunk_id=?",
+                         (session["review_id"], chunk_id)).fetchone()
+        return json.loads(row["record_json"]) if row else blank(chunk_id)
+
+    def records(self, review_id, chunk_ids):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session = self._session(db, review_id)
+            return [self._record(db, session, cid) for cid in chunk_ids]
+
+    def get_profile(self, review_id, ref):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session = self._session(db, review_id)
+            self._current_scope(db, session)
+            return self._active_profile(db, session, ref)
+
+    def save(self, review_id, updates, *, expected_profiles=None, require_profiles=()):
+        """Atomic optimistic write; all rows succeed or none do. Never replace a locked row."""
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session = self._session(db, review_id)
+            self._current_scope(db, session)
+            if expected_profiles is not None:
+                # Reuse M3 eligibility in the same transaction: detect additions,
+                # updates and deactivations between vector search and commit.
+                _, active = self.profiles._eligible_snapshot(db, [s["ontology_id"] for s in session["scope"]])
+                if refs(active) != expected_profiles:
+                    raise ReviewConflict("Eligible profiles changed during matching; retry")
+            for ref in require_profiles:
+                self._active_profile(db, session, ref)
+            seen = set()
+            saved = []
+            for expected, record, unlock in updates:
+                cid = record["chunk_id"]
+                if cid in seen:
+                    raise ReviewConflict("Duplicate chunk in batch")
+                seen.add(cid)
+                old = self._record(db, session, cid)
+                if old["revision"] != expected:
+                    raise ReviewConflict(f"Chunk {cid} changed; reload")
+                if old["locked"] and not unlock:
+                    raise ReviewConflict(f"Chunk {cid} is locked")
+                record = deepcopy(record)
+                record["revision"] = expected + 1
+                db.execute("""INSERT INTO review_chunks(review_id,chunk_id,revision,record_json)
+                    VALUES (?,?,?,?) ON CONFLICT(review_id,chunk_id) DO UPDATE
+                    SET revision=excluded.revision,record_json=excluded.record_json""",
+                    (review_id, cid, record["revision"], canonical(record)))
+                saved.append(record)
+            return saved

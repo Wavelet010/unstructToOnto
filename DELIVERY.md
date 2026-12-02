@@ -118,3 +118,8 @@
 - 新增 docs/PLAN-AUDIT-M4.md：逐项核对最初方案与真实实现；整体路线一致，UI/实际模型/完整抽取/证据输出等均未完成，不能算完整平台。
 - 将 M2/M3 的匹配入口改为可共享 query 与 ontology store，统一 M3 ProfileRegistry/ProfileIndex 实例；抽出既有 allowlist/示例校验供审核模块直接使用，不重复实现。
 - 下一提交实现持久化审核、人工选择及冻结配置；本次尚未运行新增回归。
+
+## M4b / 审核数据契约与持久化
+
+- 新增 review_models/review_scope/review_registry：一次审核任务绑定文档 revision、原分块 ID、本体版本及匹配参数；SQLite 保存候选、建议、人工最终配置、独立 revision/锁。复用 M3 类级范围及示例校验，自动范围仅从 M2 实际子集生成，父类上下文不授权新实例。预设编辑时不兼容示例显式排除。
+- 严格预设不自动扩展；expand 仅合并授权本体自动候选范围。无匹配不隐式全本体。还需完成服务/API、回归与实际联调。
