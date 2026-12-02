@@ -320,3 +320,5 @@
 ## 综合核验与继续构建（M7 第四批）
 
 详见 [docs/PLAN-AUDIT-M7.md](docs/PLAN-AUDIT-M7.md)，包含原计划追踪、复用与冗余审计、缺口和优先级。新增 H 标题事件边界（0011，原 S+R+hard guard+sidecar，非语义事件识别），真实 native 检查纳入离线 image gate 但尚未执行。新增解析文档偏移（可验证才保存，JSON/TTL 证据；非原文件坐标）、自动流程排除生成 drawing 等非原文文本。严格预设/重置及旧事实 generation 修复、统一 Runtime、共享 ontology snapshot 和避免加载 TTL/无关预设。新增 0012 重置界面，第一次补丁 CI 失败后修正上下文。当前已知 CI 46825552665 为 126 passed（不含后续重置 UI 和 SQL 回归）；最终 CI 见下一记录。README 改为现状说明，历史保留于阶段文档。本轮无 Docker/Bun，github.com DNS 不可解析，私有完整构建、真实模型、浏览器和实际离线镜像尚未验证。下一优先级为实际构建/烟测和有原文映射的人工分块修订，再做 LLM 精排及跨块语义补全；不应扩大为独立基础设施。
+
+最终代码回归（7a0e151）：[CI 46825954396](https://github.com/Wavelet010/unstructToOnto/actions/runs/46825954396)，adapter-tests、trustgraph-source-check 均成功，127 passed, 222 warnings in 17.41s。新增测试包含严格预设/重置、H 边界契约、证据映射、自动任务非原文保护和元数据查询；真实新增 UI 补丁链顺序 apply（含 0012）通过。H 的真实 LightRAG S/R 模型环境检查仅已加入离线镜像验收门，尚未实际执行。此后的提交仅更新审计/说明文档。M7 不标记完整验收。

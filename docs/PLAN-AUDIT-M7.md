@@ -53,7 +53,7 @@ Do not delete necessary domain separation merely to reduce file count. Registry/
 - 07f0892: H contract and evidence/auto protection tests; actual original H exercise added to offline image gate, not yet run. CI 46825552665: 126 passed.
 - 9e9cc3c: reset UI; subsequent CI detected sequential patch context failure.
 - 01599a3: shared active schema snapshot queries, metadata-only reads, no unnecessary preset scan; added regression.
-- 7a0e151: fix reset patch Git context. Final test result recorded in DELIVERY after CI.
+- 7a0e151: fix reset patch Git context. Final code CI [46825954396](https://github.com/Wavelet010/unstructToOnto/actions/runs/46825954396): 127 passed, 222 warnings in 17.41s; both adapter and upstream-source jobs succeeded. Real new UI patch chain applies sequentially. Full private native H execution and browser remain unverified.
 
 ## Priority backlog and acceptance gates
 
