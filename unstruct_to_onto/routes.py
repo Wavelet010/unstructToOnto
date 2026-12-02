@@ -17,4 +17,6 @@ def create_ontology_routes(rag, combined_auth):
         except DocumentNotReady as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    from .ontology_routes import create_schema_routes
+    router.include_router(create_schema_routes(rag))
     return router

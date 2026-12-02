@@ -1,4 +1,5 @@
 """TTL ingress and explicit compatibility checks for the upstream parser."""
+from urllib.parse import quote
 from rdflib import Graph, RDF, RDFS, OWL, URIRef
 from .trustgraph_core.parser import OntologyParser, to_jsonld
 
@@ -12,10 +13,12 @@ def parse_ttl(ontology_id: str, raw: bytes):
         raise InvalidOntology("TTL must be nonempty and at most 8 MiB")
     try:
         text = raw.decode("utf-8-sig")
+        # Stable base for relative IRIs; an explicit @base in TTL overrides it.
+        base = "https://unstruct.invalid/ontology/" + quote(ontology_id, safe="") + "/"
+        jsonld = to_jsonld(f"@base <{base}> .\n" + text, "turtle")
         graph = Graph()
-        # No external imports or remote JSON-LD contexts are fetched.
-        graph.parse(data=text, format="turtle")
-        jsonld = to_jsonld(text, "turtle")
+        # JSON-LD comes from our local Turtle conversion; no external context.
+        graph.parse(data=jsonld, format="json-ld")
         parsed = OntologyParser.parse_jsonld(ontology_id, jsonld)
     except Exception as exc:
         raise InvalidOntology("Invalid UTF-8 Turtle or unsupported RDF syntax") from exc

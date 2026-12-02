@@ -51,3 +51,11 @@
 - 原版 TrustGraph TTL→JSON-LD 与本体 parser 原样提取为轻依赖模块，固定来源并保留 Apache-2.0 许可证；新增生成检查脚本。
 - 新增兼容性检查及持久化版本登记（SQLite，每 workspace 独立；原始 TTL、schema、版本、激活状态）。不重写解析算法或复制文档存储。
 - M2a 尚需接入原 FastAPI 路由并运行测试；M2b 向量索引、候选展示接口尚未实现。本阶段尚未真实联调上游服务。
+
+## M2b / 本体 CRUD 与实际向量匹配接入（代码实现，测试待执行）
+
+- M2a 补充稳定的相对 IRI base；原 TTL 仍按原字节保存。
+- API：/ontology/schemas 上传、查看、历史版本、原 TTL 下载、停用；复用已有 combined_auth。
+- 提取 TrustGraph service.py 原 `_embed_ontology`、`_element_text`、`_resolve_dependencies` 和原 FAISS vector_store；使用 LightRAG 已配置 embedding_func（document/query context），不重写向量检索。按本体版本缓存，部分失败不发布；分组避免跨文件 local name 覆盖。
+- /ontology/documents/{doc_id}/chunks/{chunk_id}/match 读取原 M1 文本块、用户选中的当前本体版本，返回原始 TopK cosine 分数、向量化文本、阈值及自动扩展子集；低分无匹配时不静默使用全部本体。匹配期间校验源版本变化。
+- 尚未执行 M2 测试；接下来加入回归测试和 CI，验证源文件一致性、真实 FAISS（本地缺 faiss）、注册及匹配契约。无 UI 或预设实现，未声称完整联调。

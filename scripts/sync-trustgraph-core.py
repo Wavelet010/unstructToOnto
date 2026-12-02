@@ -19,7 +19,14 @@ def section(text, begin, end):
 def generate():
     src = (SOURCE / "trustgraph-flow/trustgraph/ontology/service.py").read_text(encoding="utf-8")
     cli = (SOURCE / "trustgraph-cli/trustgraph/cli/put_ontology.py").read_text(encoding="utf-8")
+    vector = (SOURCE / "trustgraph-flow/trustgraph/extract/kg/ontology/vector_store.py").read_text(encoding="utf-8")
     return {
+        "vector_store.py": HEADER + vector.rstrip() + "\n",
+        "service_core.py": HEADER + (
+            "import json\nimport logging\nimport numpy as np\n\n"
+            "logger = logging.getLogger(__name__)\n\n\nclass ServiceCore:\n"
+        ) + section(src, "    async def _embed_ontology(", "    async def on_message(")
+        + section(src, "    def _resolve_dependencies(", "    @staticmethod\n    def add_args("),
         "parser.py": HEADER + (
             "from dataclasses import dataclass, field\nfrom typing import Dict\n"
             "import rdflib\nfrom rdflib import RDF, RDFS, OWL\nfrom rdflib import Graph\n\n"
