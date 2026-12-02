@@ -329,3 +329,5 @@
 - 固定上游没有人工调整原生分块的现成 API，复用原 text_chunks 读取、原 tokenizer、原审核/匹配/抽取/导出/任务及原 UI 组件。不修改 native storage，不额外保存原文、不新建模型队列。新增 review_chunk_derivations 与 review_layout_edits，仅保存不可变原文切片配方、版本及替换历史。当前 review 的有效 chunk_ids 与 native_chunk_ids 分离；精确重叠校验、明确人工分隔符、Unicode 偏移、32块/字符/token 限制；锁定/活跃任务拒绝，预览哈希和乐观版本校验。
 - 变更块新 UUID 并重新待匹配；同一编辑选区内完全不变的块原 ID/决定/抽取结果不动；退役块历史保留，当前 readiness/progress/融合/export/graph 仅使用有效布局。原有匹配及正式抽取不增加新逻辑，证据新增 native_source_spans 映射，人工接缝不可引用，可信连续文档位置保留。新增 0013 前端面板（原组件、同页选相邻块、光标切分点及历史）；实际浏览器未验收。
 - 后端第一轮 134 项通过（CI 46827617786）；新增 UI 补丁链 CI 46827906912 success。随后补充活跃任务/attempt 防护、过期预览与布局、原生 token/多模态限制、过期导出快照回归及界面预览一致性，最终回归见下一记录。未实现任意原文改写、跨页界面选区、一键撤销；没有声称真实原服务或模型通过。详见 docs/M7-manual-chunks.md。
+
+- 最终代码版本 9d068397ba8ad5b86faa7f4571e099b1965394be：[CI 46828397383](https://github.com/Wavelet010/unstructToOnto/actions/runs/46828397383)，adapter-tests、trustgraph-source-check 均 success；138 passed, 244 warnings in 13.48s。人工分块新增 11 项回归（127→138）；上一轮 352c98e CI 同样 138 passed。包含真实新增 UI 补丁顺序 apply、原上游源码一致性检查，不等同于实际私有 LightRAG TypeScript/Vite 编译、浏览器或真实模型验收。下一步优先实际部署验收、上下文匹配及可选 LLM 精排；跨页选择、撤销式新修订和跨块事实补全仍待。

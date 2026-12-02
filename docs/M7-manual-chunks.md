@@ -24,6 +24,6 @@
 
 ## 验收
 
-现有原文档管理、Dialog、Button、Textarea、Table、Axios 和分页复用；新增业务交互面板在 0013 补丁。后端单元/契约：拆合、重复拆合、Unicode、重叠、人工接缝证据、保留原事实、旧事实退出导出、历史、当前任务拒绝、过期预览、token 上限、源变化、文档自动任务。公开 CI 运行实际 SQLite、FAISS、RDFLib 与 FastAPI，模型和原文存储为受控替身。实际私有 LightRAG 完整构建、浏览器、真实 LLM 及离线镜像尚未验证。初次后端回归 134 项通过（46827617786）。最终回归见 DELIVERY。
+现有原文档管理、Dialog、Button、Textarea、Table、Axios 和分页复用；新增业务交互面板在 0013 补丁。后端单元/契约：拆合、重复拆合、Unicode、重叠、人工接缝证据、保留原事实、旧事实退出导出、历史、当前任务拒绝、过期预览、token 上限、源变化、文档自动任务。公开 CI 运行实际 SQLite、FAISS、RDFLib 与 FastAPI，模型和原文存储为受控替身。实际私有 LightRAG 完整构建、浏览器、真实 LLM 及离线镜像尚未验证。初次后端回归 134 项通过（46827617786）。最终代码回归 [46828397383](https://github.com/Wavelet010/unstructToOnto/actions/runs/46828397383)：138 passed, 244 warnings in 13.48s；adapter-tests 与 trustgraph-source-check 均成功。
 
 下一步：先实际构建运行与浏览器验收；再考虑跨页选区、一键撤销作为新修订、上下文匹配/LLM 精排和跨块事实补全。不要以任意文字改写或伪造来源作为人工分块功能。

@@ -66,3 +66,8 @@ P1 extraction quality: optional LLM/reranker after real vector recall, preserve 
 P2 beyond original single-document baseline: cross-document identity reconciliation, explicit ontology mapping across TTL files, more OWL/SHACL constraints, persistent embedding cache keyed by source revision/model, retention/deletion policies. Native question-answering is not used by ontology extraction but original UI still retains it: prefer an ontology-only mode/hide optional original entry rather than deleting upstream machinery. No new Q&A features.
 
 Current limitations: adapter public CI uses deterministic controlled embedding/model outputs for contractual verification; it executes actual FAISS/RDFLib/SQLite/FastAPI and patch tests, but not native private application, native model or actual browser. A test count is not an extraction accuracy metric. M7 remains open.
+
+
+## 后续更新：M7 第五批人工分块
+
+上述审计的人工分块 P0 业务缺口已补齐基础实现：当前 review 内原文切片的拆分、相邻合并、边界调整、预览、版本历史、可信原文证据映射以及局部结果失效；不修改 LightRAG 原存储。当前相同切片保留 ID 和结果，退役结果仅历史可查。限制：不允许自由改写原文、前端同页选择、无一键撤销；尚需实际私有 native 与浏览器验收。详见 [M7 人工分块](M7-manual-chunks.md)。最终代码 CI 46828397383 共 138 项通过（新增 11 项），原源码一致性与 UI 补丁链通过；下一步 P0 真实运行验收，P1 上下文匹配及 LLM 精排。
