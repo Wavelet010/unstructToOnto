@@ -83,4 +83,6 @@ def create_extraction_routes(rag,get_review_service):
 
     from .fusion_routes import create_fusion_routes
     router.include_router(create_fusion_routes(get_service))
+    from .job_routes import create_job_routes
+    router.include_router(create_job_routes(get_service,ExtractBatch))
     return router

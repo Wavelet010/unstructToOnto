@@ -245,3 +245,8 @@
 
 - 修正共享属性选择器参数为只要求实际用到的 classes/datatype_properties，避免 M6 类型不匹配；旧本体范围未移除时禁用该本体新范围选择。关键词去空及去重。
 - 新增 POST /ontology/profiles/validate，直接复用 M3 Pydantic、当前版本检查和 validate_profile，导入 JSON 前先校验，避免坏结构导致页面渲染失败；不保存记录，发布仍有 CAS。扩展原真实 Git UI 测试到 0005/0006；新增草稿校验测试，待 CI。
+
+## M7d / 文档级持久化任务
+
+- 检查原 document_routes.py 的 BackgroundTasks + pipeline_index_file：沿用 FastAPI BackgroundTasks 调度，不启动第二套模型队列或重写 pipeline。任务元数据仅存现有 SQLite review_jobs；真正匹配/确认/抽取仍由 M4/M5 service、CAS 和原模型队列处理，M6 完整快照检查复用。
+- 三种明确 operation：match（仅无候选待匹配块）、extract（审核全完成后补齐当前缺失结果）、auto（明确选择才自动确认未修改的有效自动建议，人工草稿/低分无候选/空文本停在 awaiting_review，不默默跳过）。按原 M4 20/M5 8 块批次，成功已有结果不重复调用模型；失败可新建任务继续，历史/当前结果可追溯。任务状态、进度、取消及显式放弃残留任务持久化。同 review 只允许一个活动 job；取消在批次边界生效，不强行中断 provider。服务器重启不自动恢复/重放，显式放弃旧 job 及必要的 M5 running attempt 后再继续。待测试/UI。
