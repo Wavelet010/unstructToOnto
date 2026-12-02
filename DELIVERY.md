@@ -316,3 +316,7 @@
 ## 综合审计第一批 / 修正严格预设与决策生命周期
 
 - 发现原 strict 人工范围可新增预设外但本体授权内的类/属性/关系；新增唯一的 profile_bounds 校验，保存/确认、历史冻结结果读取/正式抽取/导出共同复用，历史违规配置可解锁重置但不继续发布。原 expand 仍允许授权内人工扩展。新增真正 reset（清空候选、建议、决定；锁定须先解锁），与采用旧自动建议 auto 区分；decision_generation 防止重置或改变后选择相同范围时旧结果重新成为当前事实，保留历史；lock/unlock 不使事实失效。删除 M7 Runtime 接入后 review/extraction/job 路由未使用的重复构建分支。新增4项回归，待 CI。UI reset 待下一提交。
+
+## 综合核验与继续构建（M7 第四批）
+
+详见 [docs/PLAN-AUDIT-M7.md](docs/PLAN-AUDIT-M7.md)，包含原计划追踪、复用与冗余审计、缺口和优先级。新增 H 标题事件边界（0011，原 S+R+hard guard+sidecar，非语义事件识别），真实 native 检查纳入离线 image gate 但尚未执行。新增解析文档偏移（可验证才保存，JSON/TTL 证据；非原文件坐标）、自动流程排除生成 drawing 等非原文文本。严格预设/重置及旧事实 generation 修复、统一 Runtime、共享 ontology snapshot 和避免加载 TTL/无关预设。新增 0012 重置界面，第一次补丁 CI 失败后修正上下文。当前已知 CI 46825552665 为 126 passed（不含后续重置 UI 和 SQL 回归）；最终 CI 见下一记录。README 改为现状说明，历史保留于阶段文档。本轮无 Docker/Bun，github.com DNS 不可解析，私有完整构建、真实模型、浏览器和实际离线镜像尚未验证。下一优先级为实际构建/烟测和有原文映射的人工分块修订，再做 LLM 精排及跨块语义补全；不应扩大为独立基础设施。
