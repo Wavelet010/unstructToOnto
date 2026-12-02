@@ -61,6 +61,40 @@ class ExtractionRegistry:
             self.reviews._current_scope(db, session)
             return self._ready(db, session)
 
+    def progress(self, review_id):
+        """Summary of recorded decisions and attempts, not an original-file scan."""
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session = self.reviews._session(db,review_id)
+            self.reviews._current_scope(db,session)
+            summary = self._ready(db,session)
+            records = db.execute("""SELECT chunk_id,json_extract(record_json,'$.state') AS state,
+                json_extract(record_json,'$.source_fingerprint') AS source_fingerprint,
+                json_extract(record_json,'$.assignment') AS assignment
+                FROM review_chunks WHERE review_id=?""",(review_id,)).fetchall()
+            keys = {}
+            for r in records:
+                if r["state"] in ("confirmed","skipped"):
+                    record = dict(r)
+                    record["assignment"] = json.loads(record["assignment"]) if record["assignment"] is not None else None
+                    keys[record["chunk_id"]] = decision_key(record)
+            latest, successful = {}, set()
+            running = 0
+            for r in db.execute("""SELECT chunk_id,decision_key,state FROM extraction_attempts
+                WHERE review_id=? ORDER BY rowid""",(review_id,)):
+                cid = r["chunk_id"]
+                running += int(r["state"] == "running")
+                if keys.get(cid) != r["decision_key"]:
+                    continue
+                latest[cid] = r["state"]
+                if r["state"] in ("succeeded","skipped"):
+                    successful.add(cid)
+            summary.update(current_complete=len(successful), current_missing=summary["total"]-len(successful),
+                running_attempts=running,
+                latest_failed=sum(s in ("failed","stale","abandoned") for s in latest.values()),
+                result_scope="recorded_decisions; source revalidated when reading results")
+            return summary
+
     def begin(self, review_id, prepared, force=False):
         """Reserve all selected attempts atomically, using the reviewed revision."""
         with self.ontologies._connect() as db:
@@ -84,10 +118,9 @@ class ExtractionRegistry:
                 if not force:
                     prior = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=?
                         AND decision_key=? AND state IN ('succeeded','skipped')
-                        AND json_extract(details_json,'$.execution_key')=?
                         ORDER BY rowid DESC LIMIT 1""",
-                        (review_id,cid,key,details["execution_key"])).fetchone()
-                    if prior:
+                        (review_id,cid,key)).fetchone()
+                    if prior and json.loads(prior["details_json"])["execution_key"] == details["execution_key"]:
                         results.append((self._view(prior),False))
                         continue
                 attempt_id = uuid.uuid4().hex

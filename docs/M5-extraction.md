@@ -30,3 +30,7 @@ JSONL 三种原事实类型，加 ontology_id、局部实例 ID、端点 ID、ev
 {"chunks":[{"chunk_id":"REPLACE_WITH_CHUNK_ID","expected_revision":2}],"force":false}
 ```
 GET /ontology/reviews/{review_id}/extractions 获取实例、属性、关系及原文证据。此为块级中间结果，尚非最终融合导出。测试使用原解析器、真实 SQLite/FastAPI/RDFLib、受控 LLM 返回文本；没有真实模型语义评估。真实私有 LightRAG 启动和页面构建仍待验收。
+
+### 结果复用及进度修正
+
+只复用当前决定最近一次成功结果且 execution_key 相同；切换模型后再切回，不返回一个不再是当前结果的历史版本。状态接口同时返回 current_complete/current_missing、running_attempts、latest_failed（按当前决定最新尝试统计）。强制重抽失败保留以前成功结果，同时明确显示最新失败。进度基于登记的决定与尝试；读取实际结果仍重新核对原文来源。放弃运行中的尝试及审核 revision 变化时，迟到的模型响应不得发布。

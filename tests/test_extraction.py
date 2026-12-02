@@ -242,3 +242,74 @@ def test_ambiguous_evidence_and_normalization_no_identity_merge():
     evidence=locate("设备A、设备A","设备A")
     assert evidence["ambiguous"] and evidence["spans"]==[{"start":0,"end":3},{"start":4,"end":7}]
     assert normalize_entity_name("A/B")==normalize_entity_name("AB")
+
+
+def test_model_switch_cache_does_not_return_noncurrent_success(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,_,_=setup(client,rag,data)
+        first=extract(client,s,("c1",2))[0]
+        assert first["state"]=="succeeded"
+        rag.llm_model_name="other-model"
+        second=extract(client,s,("c1",2))[0]
+        assert second["state"]=="succeeded" and second["attempt_id"]!=first["attempt_id"]
+        rag.llm_model_name="test-extract"
+        third=extract(client,s,("c1",2))[0]
+        assert third["state"]=="succeeded" and third["attempt_id"]!=first["attempt_id"]
+        assert ok(client.get(url(s,"/extractions")))["chunks"][0]["current"]["attempt_id"]==third["attempt_id"]
+        assert llm.await_count==3
+
+
+def test_progress_and_failed_forced_retry_retains_current(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,_,_=setup(client,rag,data)
+        initial=ok(client.get(url(s,"/extraction-status")))
+        assert initial["ready"] and initial["current_complete"]==0
+        first=extract(client,s,("c1",2),("c2",1))
+        progress=ok(client.get(url(s,"/extraction-status")))
+        assert progress["current_complete"]==2 and progress["current_missing"]==0
+        llm.return_value="bad response"
+        failed=extract(client,s,("c1",2),force=True)[0]
+        assert failed["state"]=="failed"
+        progress=ok(client.get(url(s,"/extraction-status")))
+        assert progress["current_complete"]==2 and progress["latest_failed"]==1
+        assert ok(client.get(url(s,"/extractions")))["chunks"][0]["current"]["attempt_id"]==first[0]["attempt_id"]
+
+
+def test_abandoned_attempt_cannot_publish_and_review_revision_cas(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,_,_=setup(client,rag,data)
+        from pathlib import Path
+        from unstruct_to_onto.ontology_registry import OntologyRegistry
+        from unstruct_to_onto.profile_registry import ProfileRegistry
+        from unstruct_to_onto.review_registry import ReviewRegistry
+        from unstruct_to_onto.extraction_registry import ExtractionRegistry
+        path=Path(rag.working_dir)/rag.workspace/"ontology-registry.sqlite3"
+        registry=ExtractionRegistry(ReviewRegistry(ProfileRegistry(OntologyRegistry(path))))
+        # Simulate explicit release of an in-flight reservation, without creating a second LLM client.
+        async def abandon(*args,**kwargs):
+            attempt=registry.history(s["review_id"],"c1")[0]
+            assert attempt["state"]=="running"
+            registry.abandon(s["review_id"],attempt["attempt_id"])
+            return encode(rows())
+        llm.side_effect=abandon
+        out=extract(client,s,("c1",2))[0]
+        assert out["state"]=="abandoned" and out["result"] is None
+        async def revise(*args,**kwargs):
+            with registry.ontologies._connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                session=registry.reviews._session(db,s["review_id"])
+                record=registry.reviews._record(db,session,"c1")
+            record["locked"]=True
+            registry.reviews.save(s["review_id"],[(record["revision"],record,False)])
+            return encode(rows())
+        llm.side_effect=revise
+        out=extract(client,s,("c1",2))[0]
+        assert out["state"]=="stale" and out["result"] is None
+        llm.side_effect=None
+        assert extract(client,s,("c1",3))[0]["state"]=="succeeded"

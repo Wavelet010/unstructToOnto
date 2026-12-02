@@ -170,3 +170,8 @@
 
 - 新增 tests/test_extraction.py，检查实际发送提示词、原 JSONL parser、类型及逐事实证据、合法空/截断/幻觉字段/坏证据、独立试抽取、模型失败及重试、审核门槛、版本和源变化、局部结果失效、token 限制和生成型内容拒绝；待实际 CI。
 - 统一源字符上限32000，在模型调用前拒绝；对齐原模型角色身份变化检查，避免运行中更换配置。docs/M5-extraction.md 记录真实输入输出及限制。
+
+## M5d / 首轮实际 CI 与进度及缓存自查
+
+- [CI 46803082303](https://github.com/Wavelet010/unstructToOnto/actions/runs/46803082303) 验证 `aedeaa13fa2ca8f0821f86a84d4d0e3229d05093`：73 passed, 145 warnings in 6.04s；TrustGraph 源码一致性及补丁格式检查均通过。实际原 parser/SQLite/RDFLib/FastAPI + 可控模型输出，不是模型语义效果验收。
+- 自查修复：仅可复用当前决定最新成功结果，避免 A→B→A 模型切换返回与当前查询不一致的旧尝试。状态接口增加当前成功数、未完成数、运行数及最新失败数；强制重抽失败不破坏旧成功。补充放弃迟到响应、审核 revision CAS 及模型切换测试，待最终 CI。

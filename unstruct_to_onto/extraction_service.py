@@ -156,4 +156,4 @@ class ExtractionService:
         session = await self.reviews.call("get",review_id)
         await self.reviews.load(review_id,[])
         await self.reviews.scope(session)
-        return await self.call("readiness",review_id)
+        return await self.call("progress",review_id)
