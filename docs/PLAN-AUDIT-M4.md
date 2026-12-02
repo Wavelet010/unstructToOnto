@@ -25,3 +25,5 @@
 4. 目前本体/预设向量索引缓存仍按范围组合，不保证不同范围完全消除重复索引。不要把 43 个适配测试当成真实模型验收。
 5. 原 LightRAG `DocumentManager.tsx` 已有 Table/Dialog/Button 及上传/进度组件，原 `api/lightrag.ts` 已有请求层。后续真实页面应扩展这些，不能另写完整上传/文档管理。私有子模块默认 CI token 无法检出，真实前端编译仍是验收阻塞。
 6. 原文来源：原 pipeline 保存 `chunks_list`、`text_chunks` 和 skip_kg metadata；继续读取 M1，不另造分块，不在匹配时用改写后的 embedding_text 冒充证据。源文档跨存储事务不可原子冻结，M4 用 revision + chunk fingerprint，M5 必须再校验。
+
+7. 已追查原 `utils_pipeline.py::build_chunks_dict_from_chunking_result`：原版本优先显式 chunk_id（文档前缀）、其次顺序 ID，发生碰撞才 hash。M1 不需重新发明 chunk ID；仅验证持久化记录的归属和内容来源。极端碰撞、原存储后端分页行为仍须真实回归。

@@ -129,3 +129,8 @@
 - 复用 M1 的读取校验，抽出任意 ID 批量读取入口（不复制分块存储）；M4 记录原始文档 revision、块来源 fingerprint。双路匹配同批 query 只计算一次，复用 M2/M3 原索引，先保存候选/建议，人工确认才可读取 final。
 - 支持 hybrid/ontology/profile/fixed 模式；手选任何授权有效预设，不依赖 TopK；自定义范围、恢复自动、跳过、确认、锁定/解锁、批量应用预设。独立块 revision，批量 CAS 事务，源变化拒绝，锁保护；已确认配置不能被自动重匹配覆盖。旧 profile 版本不改写已确认配置。
 - API 继承原认证；尚未进行 M4 回归及原 LightRAG 页面/服务真实联调。M5 只能读取 final 并复核来源，不能重新匹配覆盖。
+
+## M4d / 回归与审查补充
+
+- 原 LightRAG utils_pipeline.py 已实现文档前缀/顺序 chunk ID，不需另写 ID 生成器。保留 M1 的归属校验。
+- 手工动作与 final 不再读取所有有效预设（仅匹配时才读取 eligible 列表）；本体停用映射为冲突而非继续抽取。新增 tests/test_reviews.py，覆盖实际 FAISS、同批只一次 query、锁、revision、手选、batch、源和版本失效、strict/expand/fixed、无命中、异常；docs/M4-review.md 说明 API 和遗留风险。待实际 CI 结果。

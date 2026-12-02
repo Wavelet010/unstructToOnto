@@ -2,6 +2,7 @@
 from starlette.concurrency import run_in_threadpool
 from .chunks import prepared_snapshot, source_revision, read_prepared_chunk_ids, DocumentNotReady
 from .ontology_index import IncompatibleScope
+from .ontology_registry import OntologyNotFound
 from .profile_models import ProfileConfig
 from .profile_validation import InvalidProfile
 from .review_registry import ReviewConflict, ReviewNotFound, fingerprint, refs
@@ -60,8 +61,16 @@ class ReviewService:
                 raise DocumentNotReady("Chunk source changed; create a new review")
         return session, rows, records
 
-    async def scope(self, session):
-        schemas, profiles = await self.active([s["ontology_id"] for s in session["scope"]])
+    async def scope(self, session, include_profiles=False):
+        ids = [s["ontology_id"] for s in session["scope"]]
+        try:
+            if include_profiles:
+                schemas, profiles = await self.active(ids)
+            else:
+                schemas = await run_in_threadpool(self.registry.ontologies.active_snapshot, ids)
+                profiles = []
+        except OntologyNotFound as exc:
+            raise ReviewConflict("Ontology scope changed; create a new review") from exc
         if [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in schemas] != session["scope"]:
             raise ReviewConflict("Ontology scope changed; create a new review")
         return schemas, profiles
@@ -97,7 +106,7 @@ class ReviewService:
             if record["state"] in ("confirmed", "skipped") or (
                     record["assignment"] and record["assignment"]["origin"].startswith("manual")):
                 raise ReviewConflict("Reset the manual or confirmed decision before rematching")
-        schemas, profiles = await self.scope(session)
+        schemas, profiles = await self.scope(session, include_profiles=True)
         mapped = {s["ontology_id"]: s for s in schemas}
         config = session["config"]
         if any(not row["content"].strip() for row in rows):
