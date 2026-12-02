@@ -47,3 +47,5 @@ M5 最终回归：[CI 46803655359](https://github.com/Wavelet010/unstructToOnto/
 ## M6 知识归并及导出
 
 [归并与导出契约](docs/M6-fusion.md)：显式身份属性规则、当前事实快照、多值/关系冲突、完整证据、JSON 与类型化 Turtle；不重新调用模型。单 review/单文档，默认无规则不合并。
+
+M6 最终回归：[CI 46805756265](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805756265) **91 tests passed**；TrustGraph 原源码、四份补丁格式、实际新增页面补丁链 apply 成功。完整私有 LightRAG 前端/服务及真实模型仍待 M7。

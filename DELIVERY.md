@@ -30,7 +30,7 @@
 - [x] M3 预设后端：本体版本/URI、类级属性、关系、正负例、历史及匹配预览；真实 LLM 试抽取、人工选择和 UI 待 M4/M5/M7。
 - [x] M4 双路匹配/持久化审核后端、适配回归；首个实际 UI 补丁已接入，完整私有前端构建、实际模型及自动免审仍待验收。
 - [x] M5 TrustGraph 抽取适配、冻结配置、Few-shot、结构化输出、逐事实证据、试抽取及结果版本；真实 LLM/完整前端验收待做。
-- [ ] M6 校验、跨块归并、旧事实替换、标准 JSON/TTL 导出。
+- [x] M6 当前事实归并、冲突与证据融合、JSON/TTL 导出及实际 UI 补丁；单 review 后端回归通过，完整前端/跨文档治理待做。
 - [ ] M7 扩展原 UI，真实模型、离线部署和端到端回归。
 
 ## 自查
@@ -223,3 +223,10 @@
 - 新融合面板分页改为复用原 PaginationControls，删除自写上一页/下一页逻辑；追加真实 Git 测试，按顺序实际 apply 0002 新组件、0003、0004 涉及的新文件/修改 hunks。由于没有完整私有 LightRAG checkout，0002 既有文件的 hunk、真实前端编译仍未验收。待最终 CI。
 
 - [CI 46805611137](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805611137)：90 passed, 1 failed，新增真实 UI patch apply 测试发现 0004 的两个 hunk 上下文重叠。修正为单一连续 hunk；保留失败测试，重新验证。
+
+## M6 / 本轮最终交付
+
+- 最终验证代码 `e57386ae1de5cc050ab258fc9d0f7942834a2a03`；[CI 46805756265](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805756265)：adapter-tests、trustgraph-source-check 均成功，**91 passed, 174 warnings in 12.88s**（M1–M5 原79项，新增11项融合/导出与1项真实 UI patch-chain 回归）。四份 patch 格式检查通过；真实 Git 对 0002 新增审核组件、0003、0004 新建/修改组件的实际顺序 apply 成功，修复上一轮重叠 hunk；仍非完整私有 LightRAG checkout/apply/build 或浏览器验收。原 TrustGraph 生成源码逐字节校验通过；真实 SQLite/RDFLib/FastAPI/FAISS，受控模型响应和模拟原存储契约，不是实际模型语义验收。
+- 已交付：单 review 完整当前有效贡献快照、显式版本化身份字段/复合键、保守同名消歧候选、属性多值保留/关系功能冲突、不同谓词与方向、全量逐事实证据、JSON 与类型化 Turtle（原 TripleConverter、Term/Triple、PROV-O 常量/document_triples）、预览快照 CAS 下载、局部重抽替换旧事实；原审核弹窗新增真实融合及下载面板，复用原认证/Button/Checkbox/Table/PaginationControls。未复制源数据或建立额外事实库，无 LLM/Embedding 调用。功能关系争议在 TTL 中仅 reify 并标记 asserted=false，不直接断言多目标。身份键 ASCII token 边界检查，仍非语义身份证明。
+- 自查：原 LightRAG 普通图谱按名称/节点对归并、来源限额/摘要以及前端非多重无向图均不符合完整事实契约，因此不直接复用普通图存储，也不重写分块/匹配/抽取；M7 应复用原图谱视图底层 Sigma/Graphology 和控制组件并适配有向多重图。导出仅保留紧凑审核引用，最终 SQLite 只核对 manifest；全量事实合并/序列化仍需内存，原存储与 SQLite 不具备共同事务，采用前后来源和完整 manifest 乐观验证。默认不自动合并同名，未持久化全局身份规则、未实现人工消歧确认与跨文档归并。TTL 原文字符偏移以解析后 chunk 为基准，不等于原文件位置；JSON 为完整业务无损导出首选。M6 当前完整指覆盖完成，不表示所有冲突解决或真实模型准确。
+- M7 接续优先级：1) 获取固定私有 LightRAG 完整 checkout，实际 apply 四份补丁、原前端依赖安装/类型检查/build、服务启动及浏览器验收；如无权限明确记录阻塞，不声称通过。2) 用真实本体、长中文文档和配置好的 Ollama/OpenAI compatible LLM/Embedding 跑完整 M1–M6，核验每个阶段、真实分数、提示词、证据与 JSON/TTL，记录性能/错误、失败重试及复杂文本边界。3) 补齐原方案仍缺失的本体/预设 CRUD 图形页面、自由文本试抽取 UI、上传时指定模式、全自动免审可选模式、持久化后台任务/进度、分块编辑/拆合、可选 LLM 精排、人工消歧和多文档治理（后两项按用户优先级），优先原文档管理/上传/任务组件，不造重复基础设施。4) 复用原 graph viewer 组件适配只读有向多重图，从 M6 快照读取实体与关系/证据，不让普通 RAG graph 合并吞谓词、自环或方向；再离线部署打包和真实验收。每轮继续记录已做/未做及测试。固定两上游 gitlink 不变，不引入 GPTONTO。

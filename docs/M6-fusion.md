@@ -34,3 +34,7 @@ TTL 用原 TripleConverter 生成 type/property/关系，注入 M6 已确定的 
 - 功能对象关系存在不同目标时，JSON 将两条标为 conflicted；TTL 仅保留独立 RDF Statement（uo:asserted false）和完整证据，不同时直接断言两个目标，避免 OWL 功能属性推理错误合并目标实体。其余事实正常直接断言。完整 JSON 保留冲突值供消歧。
 
 页面分页进一步直接复用原 PaginationControls（独立实例/关系页大小），不重写导航。增加真实 Git 检验 0002 新增审核组件、0003 及 0004 的实际 UI 补丁顺序 apply；不等于私有前端编译或原始文件改动完整应用。
+
+## 最终验证
+
+[CI 46805756265](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805756265)（代码 `e57386ae1de5cc050ab258fc9d0f7942834a2a03`）：91 passed, 174 warnings in 12.88s；两个 job 均成功，四份补丁格式与实际新增 UI 补丁链顺序 apply 检查、TrustGraph 原源码检查通过。完整私有前端编译、真实服务/LLM、图谱投影及离线部署未验收。上一轮真实 UI apply 失败的重叠 hunk 已修复。
