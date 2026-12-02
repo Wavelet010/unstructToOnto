@@ -40,3 +40,26 @@
 初版 CI 的 checkout 失败，原因是 LightRAG 子模块为私有仓库，默认 GitHub Actions token 无法克隆。现拆分为 adapter-tests（只检出目标仓库）和 trustgraph-source-check（只拉取公开 TrustGraph 子模块）。未修改任何仓库可见性或权限；M1 真实联调仍需有 LightRAG 访问权的环境。
 
 索引改为直接从不可变的已解析 schema 恢复原版 dataclass，不再重复解析 TTL；匹配结束只读取 active version 检查变化。缓存仍为进程内最多 4 组。本体兼容性不依赖 FAISS 安装状态。
+
+## 已验证结果（2026-12-01，UTC-08:00）
+
+- 验证代码 commit `96616b7213ac71eb01af4a7b279e1fda2d71b5af`；[GitHub Actions 46798037884](https://github.com/Wavelet010/unstructToOnto/actions/runs/46798037884) 两项均成功。
+- adapter-tests：Python 3.11，真实 RDFLib 7.6.0 / FAISS CPU 1.16.0 / SQLite / FastAPI，**25 passed, 41 warnings**。Embedding 为确定性测试向量，不是实际模型服务器。
+- trustgraph-source-check：检出固定 TrustGraph commit，执行生成代码 `--check` 成功（逐字节一致）。
+- 本地最后一轮：22 passed, 3 skipped, 32 warnings；所有改动源文件与对应远程 git blob SHA 一致。FAISS 仅在 CI 完整运行。
+- 尚未完整检出或运行私有 LightRAG 服务；未验证真实模型、真实文档端到端抽取或浏览器页面。源检查和适配层测试不能代替 M1 实际服务验收。
+
+## 手动联调样例
+
+本体样例：`examples/device.ttl`。在实际运行目录安装依赖并通过 `scripts/serve.sh` 启动原 LightRAG，使用现有上传页面勾选 skip_graph，上传原文例如“东门摄像机 D-001 位于 Z-001 区域，温度为31.5℃”。原服务认证按实际配置传递；下面命令省略认证头，替换 BASE、DOC_ID、CHUNK_ID：
+
+```bash
+curl -X POST "$BASE/ontology/schemas" -F ontology_id=devices -F file=@examples/device.ttl
+curl "$BASE/ontology/schemas/devices"
+curl "$BASE/ontology/documents/$DOC_ID/chunks"
+curl -X POST "$BASE/ontology/documents/$DOC_ID/chunks/$CHUNK_ID/match" \
+  -H 'Content-Type: application/json' \
+  -d '{"ontology_ids":["devices"],"top_k":20,"threshold":0.3}'
+```
+
+检查 candidates 是否给出真实分数、原 URI、实际向量化文本和候选排序；subsets 是否区分 vector/dependency；阈值不足时应显式 no_match。示例只是验收输入，不预填假分数。首次索引在匹配请求中按需建立，后续同版本组合复用内存索引。

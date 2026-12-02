@@ -26,7 +26,7 @@
 ## 未完成与继续顺序
 
 - [ ] M1 原版 LightRAG 分块接入、测试；保留 heading/sidecar、S；接入分块阶段停点，不先调用默认开放抽取。
-- [ ] M2 TTL 本体管理、解析兼容性、索引、真实候选记录。
+- [x] M2 TTL 本体后端管理、解析兼容性、索引、候选 API 及适配层回归；实际模型、持久化候选审核和 UI 待后续。
 - [ ] M3 预设管理：授权本体 URI、类/属性/关系、规则、正负例、版本和试运行。
 - [ ] M4 双路匹配审核：原始相似度、预设手选、锁定、属性关系编辑、低分回退。
 - [ ] M5 TrustGraph 抽取适配：冻结配置、Few-shot、结构化输出、属性及关系证据。
@@ -72,3 +72,11 @@
 - 本地检出限制仍存在（DNS，缺 faiss）；手工将远程已提交的适配层源文件与测试复制到本地，逐个核对 git blob SHA 后执行 `python -m pytest -q`：20 passed, 3 skipped（FAISS 相关），实际 RDFLib/SQLite/FastAPI 测试通过；未执行真实上游及 Embedding 模型。
 - 首次 CI [46797388820](https://github.com/Wavelet010/unstructToOnto/actions/runs/46797388820) 在 checkout 阶段失败，私有 lightrag-edp clone Repository not found，pytest 尚未执行。已拆分 CI，不使用默认 token 检出私有 LightRAG，未修改权限；TrustGraph 源码一致性另行检查。
 - 自查发现索引重复读取原 TTL 并解析属于无用工作：改为恢复已持久化的原版 dataclass；只读取 active version 做变化检查。新增回归用例，待本轮最终测试记录。
+
+## M2 / 本轮最终交付（适配层验收通过）
+
+- 验证 commit：`96616b7213ac71eb01af4a7b279e1fda2d71b5af`；[CI 46798037884](https://github.com/Wavelet010/unstructToOnto/actions/runs/46798037884) 的 adapter-tests、trustgraph-source-check 均成功。实际检出 TrustGraph 固定版本并逐字节检查生成源码；真实 FAISS CPU 1.16.0 和 RDFLib 7.6.0 环境执行 25 passed（41 warnings），模型向量为受控测试输入。
+- 本地最后一轮执行 22 passed、3 skipped（无 FAISS）；变更源文件及测试的本地 git blob SHA 与远端完全一致。
+- M2 本体管理/解析/版本登记/候选匹配的后端功能及适配层回归验收完成。新增样例 `examples/device.ttl` 和手动联调命令，见 docs/M2-ontology.md。
+- 仍未完成：M1 私有 LightRAG 真实上传、分块、服务启动及真实模型联调；M2 图形页面、持久化匹配审核、索引持久化与后台任务、复杂 OWL 公理及跨文件引用；M3～M7 尚未构建。M2 的原版依赖扩展仅一次，不是完整 OWL 推理。
+- 下一轮从 M3 开始：预设以 M2 已登记的本体 ID + 版本 + 完整元素 URI 为基准，先实现可保存/更新/停用/历史的预设配置及示例验证，再接入 M4 双路召回和人工确认；复用已实现的本体登记及 EmbeddingFunc/TrustGraph 向量检索，禁止重新写解析、向量匹配或 UI 基础组件。需要在具有私有 LightRAG 仓库权限的机器补做 M1/M2 真实服务验收。
