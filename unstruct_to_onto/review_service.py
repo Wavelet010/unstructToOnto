@@ -158,6 +158,24 @@ class ReviewService:
         elif action == "custom":
             record["assignment"] = freeze_assignment(request.selections, mapped, origin="manual_custom")
             record["state"] = "draft"
+        elif action == "ontology":
+            candidates = record["candidates"]
+            if not candidates:
+                raise ReviewConflict("Match the chunk before adopting ontology candidates")
+            selections = auto_selections(candidates["ontology"], mapped)
+            if not selections:
+                raise ReviewConflict("No usable ontology candidates; select manually or skip")
+            record["assignment"] = freeze_assignment(selections, mapped, origin="manual_ontology")
+            record["state"] = "draft"
+        elif action == "recommended_profile":
+            candidates = record["candidates"]
+            winner = next((c for c in candidates["profiles"]["candidates"] if c["above_threshold"]), None) if candidates else None
+            if not winner:
+                raise ReviewConflict("No recommended profile; select an authorized profile manually")
+            ref = {"profile_id": winner["profile_id"], "version": winner["version"]}
+            record["assignment"] = await self.profile_assignment(review_id, record, ref, None, mapped)
+            required.append(ref)
+            record["state"] = "draft"
         elif action == "auto":
             record["assignment"] = record["proposal"]
             record["state"] = "draft" if record["proposal"] else "pending"

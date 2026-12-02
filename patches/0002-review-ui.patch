@@ -44,7 +44,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 new file mode 100644
 --- /dev/null
 +++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,212 @@
 +import { useState } from 'react'
 +import Button from '@/components/ui/Button'
 +import Checkbox from '@/components/ui/Checkbox'
@@ -223,6 +223,8 @@ new file mode 100644
 +            <div className="rounded border p-3"><h3 className="font-medium">原始文本块</h3><p className="text-xs text-muted-foreground break-all">{current.chunk.chunk_id} · revision {current.review.revision} · {current.chunk.heading_breadcrumb}</p><pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto">{current.chunk.content}</pre></div>
 +            <div className="flex flex-wrap gap-2">
 +              <Button size="sm" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('recommended_profile'))}>采用推荐预设</Button>
 +              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('auto'))}>恢复自动建议</Button>
 +              <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
 +              <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>确认</Button>

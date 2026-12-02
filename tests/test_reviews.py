@@ -246,3 +246,27 @@ def test_match_failure_does_not_commit(two_chunks):
         assert [x["review"]["revision"] for x in ok(client.get(url(s, "/chunks")))["chunks"]] == [0,0]
         rag.embedding_func.fail = False
         assert len(ok(client.post(url(s, "/match"), json={"chunks":items(("c1",0),("c2",0))}))) == 2
+
+
+def test_switch_automatic_paths_without_another_model_call(two_chunks):
+    pytest.importorskip("faiss")
+    rag, _ = two_chunks
+    with client_for(rag) as client:
+        version = upload(client)["version"]
+        p = save(client, config(version))
+        s = start(client, mode="ontology")
+        action(client, s, "c1", 0, "ontology", 409)
+        action(client, s, "c1", 0, "recommended_profile", 409)
+        original = ok(client.post(url(s, "/match"), json={"chunks":items(("c1",0))}))[0]
+        assert original["assignment"]["origin"] == "automatic_ontology"
+        calls = len(rag.embedding_func.calls)
+        profile = action(client, s, "c1", 1, "recommended_profile")
+        assert profile["assignment"]["profile"] == profile_ref(p)
+        ontology = action(client, s, "c1", 2, "ontology")
+        assert ontology["assignment"]["profile"] is None
+        assert ontology["assignment"]["origin"] == "manual_ontology"
+        assert ontology["candidates"] == original["candidates"]
+        assert len(rag.embedding_func.calls) == calls
+        ok(client.post(url(s, "/match"), json={"chunks":items(("c1",3))}), 409)
+        restored = action(client, s, "c1", 3, "auto")
+        assert restored["assignment"] == original["proposal"]

@@ -45,3 +45,5 @@ PUT /reviews/{review_id}/chunks/{chunk_id}:
 新增 patches/0002-review-ui.patch，在原 DocumentManager 的 processed + metadata.skip_kg 文档行添加“本体匹配审核”，复用现有 Dialog/Table/Checkbox/Select/Button/PaginationControls、原 Axios 认证及续签。仅新建缺失的审核交互，真实调用 M4 API：任务选择与建立、原文分页、两路实际分数、任意授权预设手选、批量匹配/预设、人工范围编辑、确认/锁定/恢复/跳过。未制作单独文档管理页。当前本体/预设配置仍需 M2/M3 API，后续 M7 增加管理入口。
 
 在有私有子模块权限的环境先 `bash scripts/apply-lightrag-patches.sh`，再按原 LightRAG 前端构建方法从 fixed-pkg/lightrag/lightrag_webui 构建并使用原 server。页面编译、交互和端到端仍待实际运行，不标记已验收。补丁不直接改 gitlink。
+
+单块切换补充：action=ontology 直接采用已保存的原本体候选（经类级校验）；action=recommended_profile 直接采用已保存、过阈值且仍有效的首个预设候选。均视为人工决策，不重复调用 Embedding，保留原分数；auto 仍是恢复该任务原自动建议。页面对应三个按钮。无候选时返回 409，不扩大本体。

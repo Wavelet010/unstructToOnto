@@ -36,7 +36,7 @@ class MatchBatch(StrictModel):
 
 class ReviewAction(StrictModel):
     expected_revision: int = Field(ge=0)
-    action: Literal["profile", "custom", "auto", "skip", "confirm", "lock", "unlock"]
+    action: Literal["profile", "custom", "auto", "ontology", "recommended_profile", "skip", "confirm", "lock", "unlock"]
     profile: ProfileRef | None = None
     selections: list[OntologySelection] | None = Field(default=None, min_length=1, max_length=32)
 

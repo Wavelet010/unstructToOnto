@@ -139,3 +139,8 @@
 
 - [CI 46801062870](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801062870) 验证 `78525fa722eba9e35b1a7ea0fa35ad165df7cfc9`：52 passed, 103 warnings in 3.88s，adapter-tests、trustgraph-source-check 均成功。真实 FAISS/RDFLib/SQLite/FastAPI；使用可控测试向量和模拟原存储契约。
 - 为避免原方案界面长期推迟，新增 patches/0002-review-ui.patch，扩展原 DocumentManager 而非重写，复用原组件与认证 Axios。真实 API 驱动审核；不是 mock 页面。仅有源代码/补丁，未检出完整私有 LightRAG 前端，不声称编译/页面验收。仍需 M2/M3 管理 UI，M7 完整上传/图谱/部署联调。
+
+## M4f / 单块匹配方式修正
+
+- UI 补丁 commit 1f0a93ef6bc373e5659faa319bbeff8e380719e6 的 [CI 46801490298](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801490298) 双任务通过，52 passed；git apply --numstat 两个补丁通过（仅格式检查，非实际前端编译）。
+- 按原方案补充单块直接切换采用本体候选或推荐预设，不重新向量化；保留任务默认建议、候选原分数和手动锁。新增回归用例，最终 CI 待核对。
