@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from .ontology_registry import OntologyRegistry, OntologyNotFound, OntologyConflict
 from .ontology_schema import InvalidOntology
-from .chunks import DocumentNotFound, DocumentNotReady, list_prepared_chunks
+from .chunks import DocumentNotFound, DocumentNotReady, list_prepared_chunks, _snapshot
 
 MAX_TTL = 8 * 1024 * 1024
 
@@ -84,7 +84,7 @@ def create_schema_routes(rag):
             status = await rag.doc_status.get_by_id(doc_id)
             if status is None:
                 raise DocumentNotFound(doc_id)
-            ids = status.get("chunks_list") or []
+            ids = _snapshot(status)[2]
             if chunk_id not in ids:
                 raise HTTPException(404, "Chunk not found in document")
             offset = ids.index(chunk_id)
@@ -102,8 +102,13 @@ def create_schema_routes(rag):
             if (latest["source_revision"] != page["source_revision"] or not latest["chunks"]
                     or latest["chunks"][0] != chunk):
                 raise DocumentNotReady("Chunk changed during matching; retry")
-            current = await registry_call("active_snapshot", scope)
-            if [s["version"] for s, _ in current] != [s["version"] for s, _ in snapshot]:
+            try:
+                current = await registry_call("active_versions", scope)
+            except HTTPException as exc:
+                if exc.status_code == 404:
+                    raise HTTPException(409, "Ontology scope changed during matching; retry") from exc
+                raise
+            if current != [s["version"] for s in snapshot]:
                 raise HTTPException(409, "Ontology scope changed during matching; retry")
             return {**result, "document_id": doc_id, "chunk_id": chunk_id,
                     "source_revision": page["source_revision"]}

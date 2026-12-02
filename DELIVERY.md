@@ -66,3 +66,9 @@
 - 增加 GitHub Actions 测试：检出固定子模块，检查生成源码与原版一致，安装最小依赖、执行 adapter 测试。本地仍无法访问 GitHub，且无 faiss；此处不声称测试已通过，见 Actions 实际结果与后续记录。
 - 本体版本存储采用 SQLite 是因为原 LightRAG KV 没有原子版本事务；未复制文档或图谱，也未部署新服务。生成的上游代码没有重新实现；兼容性检查、生命周期管理、原始分数展示是原版缺失的整合边界。
 - 下一步：先完成 M1 真实联调和 M2 测试验收，再进行 M3 预设持久化与校验，复用 M2 schema URI 和版本；M4 实现匹配记录/人工选择，M5 才接入正式抽取。当前不应把 M2 匹配输出当作最终图谱。
+
+## M2 / 第一轮实际验证及复用自查
+
+- 本地检出限制仍存在（DNS，缺 faiss）；手工将远程已提交的适配层源文件与测试复制到本地，逐个核对 git blob SHA 后执行 `python -m pytest -q`：20 passed, 3 skipped（FAISS 相关），实际 RDFLib/SQLite/FastAPI 测试通过；未执行真实上游及 Embedding 模型。
+- 首次 CI [46797388820](https://github.com/Wavelet010/unstructToOnto/actions/runs/46797388820) 在 checkout 阶段失败，私有 lightrag-edp clone Repository not found，pytest 尚未执行。已拆分 CI，不使用默认 token 检出私有 LightRAG，未修改权限；TrustGraph 源码一致性另行检查。
+- 自查发现索引重复读取原 TTL 并解析属于无用工作：改为恢复已持久化的原版 dataclass；只读取 active version 做变化检查。新增回归用例，待本轮最终测试记录。

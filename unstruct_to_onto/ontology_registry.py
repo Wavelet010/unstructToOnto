@@ -122,8 +122,28 @@ class OntologyRegistry:
             db.execute("DELETE FROM ontology_active WHERE ontology_id=?", (ontology_id,))
 
     def active_snapshot(self, ontology_ids):
-        """Read all active versions in one SQLite snapshot for matching."""
+        """Read immutable parsed schemas, not the original TTL blobs."""
         with self._connect() as db:
             db.execute("BEGIN")
-            return [(self._view(row), bytes(row["ttl"])) for row in
-                    (self._record(db, ontology_id) for ontology_id in ontology_ids)]
+            result = []
+            for ontology_id in ontology_ids:
+                row = db.execute("""SELECT v.ontology_id,v.version,v.schema_json,v.created_at
+                                    FROM ontology_versions v JOIN ontology_active a USING(ontology_id,version)
+                                    WHERE v.ontology_id=?""", (ontology_id,)).fetchone()
+                if row is None:
+                    raise OntologyNotFound(ontology_id)
+                result.append(self._view(row))
+            return result
+
+    def active_versions(self, ontology_ids):
+        """Check for changes without reading stored schema or TTL content."""
+        with self._connect() as db:
+            db.execute("BEGIN")
+            result = []
+            for ontology_id in ontology_ids:
+                row = db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
+                                 (ontology_id,)).fetchone()
+                if row is None:
+                    raise OntologyNotFound(ontology_id)
+                result.append(row["version"])
+            return result

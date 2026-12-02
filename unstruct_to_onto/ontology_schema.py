@@ -1,7 +1,8 @@
 """TTL ingress and explicit compatibility checks for the upstream parser."""
+from dataclasses import fields
 from urllib.parse import quote
 from rdflib import Graph, RDF, RDFS, OWL, URIRef
-from .trustgraph_core.parser import OntologyParser, to_jsonld
+from .trustgraph_core.parser import OntologyParser, OntologyElement, ParsedOntology, to_jsonld
 
 
 class InvalidOntology(ValueError):
@@ -61,7 +62,8 @@ def parse_ttl(ontology_id: str, raw: bytes):
                     issues.add(f"Unresolved inverse property {value} on {node}")
     for pred in (OWL.imports, OWL.equivalentClass, OWL.disjointWith, OWL.disjointUnionOf,
                  OWL.unionOf, OWL.intersectionOf, OWL.complementOf, RDFS.subPropertyOf,
-                 OWL.equivalentProperty, OWL.propertyChainAxiom):
+                 OWL.equivalentProperty, OWL.propertyChainAxiom, OWL.oneOf,
+                 OWL.hasKey, OWL.propertyDisjointWith, OWL.onDatatype, OWL.withRestrictions):
         if any(graph.triples((None, pred, None))):
             issues.add("Unsupported axiom: " + OntologyParser.local_name(pred))
     if any(graph.subjects(RDF.type, OWL.Restriction)):
@@ -106,3 +108,18 @@ def parse_ttl(ontology_id: str, raw: bytes):
             for key, el in sorted(getattr(parsed, name).items())
         }
     return parsed, schema
+
+
+def restore_parsed_ontology(schema):
+    """Restore the exact upstream dataclasses from the immutable stored schema."""
+    values = {}
+    for group, kind in (("classes", "class"), ("object_properties", "objectProperty"),
+                        ("datatype_properties", "datatypeProperty")):
+        values[group] = {
+            key: OntologyElement(element_id=key, element_type=kind, **{
+                field.name: definition[field.name] for field in fields(OntologyElement)
+                if field.name not in ("element_id", "element_type") and field.name in definition
+            })
+            for key, definition in schema[group].items()
+        }
+    return ParsedOntology(ontology_id=schema["ontology_id"], namespace=schema["namespace"], **values)

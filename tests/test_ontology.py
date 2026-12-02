@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from unstruct_to_onto.ontology_registry import OntologyRegistry, OntologyConflict, OntologyNotFound
-from unstruct_to_onto.ontology_schema import parse_ttl, InvalidOntology
+from unstruct_to_onto.ontology_schema import parse_ttl, InvalidOntology, restore_parsed_ontology
 from unstruct_to_onto.routes import create_ontology_routes
 
 PREFIX = b"""@prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -207,6 +207,25 @@ def test_bad_scope_and_missing_chunk(rag):
                            json={"ontology_ids": ["complex"]}).status_code == 404
         assert client.post("/ontology/documents/d1/chunks/c1/match",
                            json={"ontology_ids": ["unknown"]}).status_code == 404
-        if __import__("importlib").util.find_spec("faiss"):
-            assert client.post("/ontology/documents/d1/chunks/c1/match",
-                               json={"ontology_ids": ["complex"]}).status_code == 422
+        assert client.post("/ontology/documents/d1/chunks/c1/match",
+                           json={"ontology_ids": ["complex"]}).status_code == 422
+
+
+def test_restore_upstream_dataclasses_without_reparsing(tmp_path):
+    registry = OntologyRegistry(tmp_path / "registry.sqlite3")
+    expected, _ = parse_ttl("devices", TTL)
+    view = registry.put("devices", TTL)
+    snapshot = registry.active_snapshot(["devices"])
+    assert snapshot == [view]
+    assert registry.active_versions(["devices"]) == [view["version"]]
+    actual = restore_parsed_ontology(snapshot[0])
+    for group in ("classes", "object_properties", "datatype_properties"):
+        assert getattr(actual, group) == getattr(expected, group)
+
+
+def test_unready_document_rejected_before_lookup(rag):
+    rag.doc_status.get_by_id.return_value["status"] = "processing"
+    with client_for(rag) as client:
+        response = client.post("/ontology/documents/d1/chunks/missing/match",
+                               json={"ontology_ids": ["devices"]})
+        assert response.status_code == 409

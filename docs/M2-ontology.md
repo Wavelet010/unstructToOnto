@@ -34,3 +34,9 @@
 ```json
 {"ontology_ids":["devices"],"top_k":20,"threshold":0.3}
 ```
+
+### 回归与 CI 自查补充
+
+初版 CI 的 checkout 失败，原因是 LightRAG 子模块为私有仓库，默认 GitHub Actions token 无法克隆。现拆分为 adapter-tests（只检出目标仓库）和 trustgraph-source-check（只拉取公开 TrustGraph 子模块）。未修改任何仓库可见性或权限；M1 真实联调仍需有 LightRAG 访问权的环境。
+
+索引改为直接从不可变的已解析 schema 恢复原版 dataclass，不再重复解析 TTL；匹配结束只读取 active version 检查变化。缓存仍为进程内最多 4 组。本体兼容性不依赖 FAISS 安装状态。

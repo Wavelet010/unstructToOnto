@@ -3,7 +3,7 @@ import asyncio
 import json
 from collections import OrderedDict, defaultdict
 import numpy as np
-from .ontology_schema import parse_ttl
+from .ontology_schema import restore_parsed_ontology
 from .trustgraph_core.parser import OntologyState
 from .trustgraph_core.service_core import ServiceCore
 
@@ -28,8 +28,9 @@ class EmbeddingAdapter:
             expected = (len(texts), self.func.embedding_dim)
             if result.shape != expected or not np.isfinite(result).all():
                 raise ValueError("Invalid embedding shape or nonfinite values")
-            if np.any(np.linalg.norm(result, axis=1) == 0):
-                raise ValueError("Zero embedding vector")
+            norms = np.linalg.norm(result, axis=1)
+            if not np.isfinite(norms).all() or np.any(norms == 0):
+                raise ValueError("Invalid embedding norm")
             return result
         except Exception as exc:
             raise IndexUnavailable("LightRAG embedding call failed or returned invalid vectors") from exc
@@ -51,11 +52,14 @@ class OntologyIndex(ServiceCore):
         return [lambda name: self.embedding]
 
     async def _index(self, snapshot):
-        key = tuple((schema["ontology_id"], schema["version"]) for schema, _ in snapshot)
+        key = tuple((schema["ontology_id"], schema["version"]) for schema in snapshot)
         async with self.lock:
             if key in self.cache:
                 self.cache.move_to_end(key)
                 return self.cache[key]
+            for schema in snapshot:
+                if not schema["matchable"]:
+                    raise IncompatibleScope(f"{schema['ontology_id']} has unsupported ontology axioms")
             if self.embedding.func is None:
                 raise IndexUnavailable("Configure LightRAG embedding model first")
             try:
@@ -64,12 +68,8 @@ class OntologyIndex(ServiceCore):
                 raise IndexUnavailable("Install ontology requirements including faiss-cpu") from exc
             states = {}
             schemas = {}
-            for schema, raw in snapshot:
-                if not schema["matchable"]:
-                    raise IncompatibleScope(f"{schema['ontology_id']} has unsupported ontology axioms")
-                parsed, fresh_schema = parse_ttl(schema["ontology_id"], raw)
-                if not fresh_schema["matchable"]:
-                    raise IncompatibleScope(f"{schema['ontology_id']} is not compatible with parser")
+            for schema in snapshot:
+                parsed = restore_parsed_ontology(schema)
                 schemas[schema["ontology_id"]] = schema
                 states[schema["ontology_id"]] = OntologyState(parsed, state="loading")
             store = InMemoryVectorStore(dimension=self.embedding.func.embedding_dim, index_type="flat")
@@ -133,7 +133,7 @@ class OntologyIndex(ServiceCore):
                                  for eid in sorted(entries)}
             subsets.append(subset)
         return {
-            "scope": [{"ontology_id": s["ontology_id"], "version": s["version"]} for s, _ in snapshot],
+            "scope": [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in snapshot],
             "similarity_metric": "cosine", "top_k": top_k, "threshold": threshold,
             "candidates": candidates, "subsets": subsets,
             "selection_status": "selected" if subsets else "no_match",
