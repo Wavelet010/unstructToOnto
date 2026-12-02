@@ -216,3 +216,8 @@
 
 - M6c [CI 46805134162](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805134162)：88 passed, 172 warnings in 10.95s；TrustGraph 生成源码检查通过。
 - 导出只保留紧凑审核引用，最终 manifest 复核不读取整份抽取结果，避免重复载入候选及事实大对象。新增成功重抽恰逢导出时的 CAS 回归。ASCII 身份键增加完整标识边界，复合键缺失/冲突单测。功能关系冲突全部保留在 JSON 及 TTL 重ification中，但 TTL 不直接断言争议的多个目标，避免 OWL 推理合并不同目标。待最终 CI。
+
+## M6f / 页面复用自查与补丁链验证
+
+- [CI 46805309637](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805309637) 含 M6 页面补丁的首轮 CI：88 passed, 172 warnings in 11.22s，四份补丁格式及源码检查成功。
+- 新融合面板分页改为复用原 PaginationControls，删除自写上一页/下一页逻辑；追加真实 Git 测试，按顺序实际 apply 0002 新组件、0003、0004 涉及的新文件/修改 hunks。由于没有完整私有 LightRAG checkout，0002 既有文件的 hunk、真实前端编译仍未验收。待最终 CI。

@@ -58,3 +58,30 @@ def test_refuses_edits_to_patched_file(chain):
     assert result.returncode!=0
     assert "local edits" in result.stderr
     assert (repo/"panel.tsx").read_text()=="user modification\n"
+
+
+def test_real_review_ui_patch_chain(tmp_path):
+    # Apply actual new-file/revision hunks to a temporary Git repo, independent
+    # of the private LightRAG checkout. Existing original-file hunks in 0002
+    # still require the pinned upstream checkout.
+    root=SCRIPT.parents[1]
+    repo=tmp_path/"ui"
+    repo.mkdir()
+    git(repo,"init","-q")
+    selected=[]
+    for name in ("0002-review-ui.patch","0003-extraction-ui.patch","0004-fusion-ui.patch"):
+        content=(root/"patches"/name).read_text()
+        blocks=["diff --git "+s for s in content.split("diff --git ")[1:]]
+        only=[b for b in blocks if "/components/documents/Ontology" in b.splitlines()[0]]
+        assert only
+        part=tmp_path/name
+        part.write_text("".join(only))
+        git(repo,"apply","--check",str(part))
+        git(repo,"apply",str(part))
+        selected.extend(only)
+    directory=repo/"fixed-pkg/lightrag/lightrag_webui/src/components/documents"
+    parent=(directory/"OntologyReviewDialog.tsx").read_text()
+    fusion=(directory/"OntologyFusionPanel.tsx").read_text()
+    assert "OntologyExtractionPanel" in parent and "OntologyFusionPanel" in parent
+    assert "PaginationControls" in fusion and "expected_snapshot_id" in fusion
+    assert (directory/"OntologyExtractionPanel.tsx").exists()

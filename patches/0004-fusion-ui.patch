@@ -34,10 +34,11 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 new file mode 100644
 --- /dev/null
 +++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,114 @@
 +import { useState } from 'react'
 +import Button from '@/components/ui/Button'
 +import Checkbox from '@/components/ui/Checkbox'
++import PaginationControls from '@/components/ui/PaginationControls'
 +import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
 +import { ontologyReviewRequest as request } from '@/api/lightrag'
 +import { errorMessage } from '@/lib/utils'
@@ -54,7 +55,6 @@ new file mode 100644
 +  disambiguation_candidates:{ontology_id:string;class_uri:string;name_hint:string;candidate_ids:string[]}[]}
 +const local=(uri:string)=>uri.split(/[#/]/).pop()||uri
 +const label=(d:Definition)=>d.labels.find(l=>l.lang==='zh')?.value||d.labels[0]?.value||local(d.uri)
-+const pageSize=20
 +function EvidenceList({items}:{items:Evidence[]}) {
 +  return <details><summary className="text-xs cursor-pointer">原文证据 {items.length} 条</summary>
 +    {items.map((e,i)=><p key={e.attempt_id+':'+i} className="text-xs whitespace-pre-wrap break-all">块 {e.chunk_id} · {e.quote} · {e.spans.map(s=>'['+s.start+','+s.end+')').join('、')}</p>)}
@@ -74,6 +74,8 @@ new file mode 100644
 +  const [error,setError]=useState('')
 +  const [entityPage,setEntityPage]=useState(0)
 +  const [relationPage,setRelationPage]=useState(0)
++  const [entitySize,setEntitySize]=useState(20)
++  const [relationSize,setRelationSize]=useState(20)
 +  const path='/ontology/reviews/'+encodeURIComponent(reviewId)
 +  const disabled=busy||reviewBusy
 +  function toggle(schema:Schema,cls:string,uri:string,yes:boolean) {
@@ -130,18 +132,18 @@ new file mode 100644
 +      <p className="text-sm">覆盖 {result.coverage.extracted_chunks}/{result.coverage.total_chunks} 块，明确跳过 {result.coverage.skipped_chunks} · 实例 {result.entities.length} · 关系 {result.relations.length} · 多值/功能关系冲突 {result.conflicts.length} · 消歧候选 {result.disambiguation_candidates.length}</p>
 +      <p className="text-xs break-all text-muted-foreground">预览快照 {result.snapshot_id}；下载时服务器复核，发生变化必须重新预览。</p>
 +      <Table><TableHeader><TableRow><TableHead>实例</TableHead><TableHead>属性及证据</TableHead></TableRow></TableHeader><TableBody>
-+        {result.entities.slice(entityPage*pageSize,(entityPage+1)*pageSize).map(e=><TableRow key={e.id}>
++        {result.entities.slice(entityPage*entitySize,(entityPage+1)*entitySize).map(e=><TableRow key={e.id}>
 +          <TableCell className="align-top break-all"><div>{e.name}</div><div className="text-xs">{e.ontology_id} · {local(e.class_uri)} · {e.identity_status} · {e.mentions.length} 次提及</div><EvidenceList items={e.evidence}/></TableCell>
 +          <TableCell>{e.attributes.map(a=><div key={a.uri} className="mb-2 break-all"><strong className="text-sm">{local(a.uri)}{a.multiple_values?'（多值保留）':''}</strong>
 +            {a.values.map((v,i)=><div key={i} className="text-sm">{String(v.value)} {v.unit??''}<EvidenceList items={v.evidence}/></div>)}
 +          </div>)}</TableCell>
 +        </TableRow>)}
 +      </TableBody></Table>
-+      <div className="flex gap-2 items-center"><Button size="sm" variant="outline" disabled={entityPage===0} onClick={()=>setEntityPage(p=>p-1)}>上一页</Button><span className="text-xs">{entityPage+1}/{Math.max(1,Math.ceil(result.entities.length/pageSize))}</span><Button size="sm" variant="outline" disabled={(entityPage+1)*pageSize>=result.entities.length} onClick={()=>setEntityPage(p=>p+1)}>下一页</Button></div>
++      <PaginationControls compact currentPage={entityPage+1} totalPages={Math.max(1,Math.ceil(result.entities.length/entitySize))} pageSize={entitySize} totalCount={result.entities.length} isLoading={disabled} onPageChange={p=>setEntityPage(p-1)} onPageSizeChange={size=>{setEntitySize(size);setEntityPage(0)}}/>
 +      <Table><TableHeader><TableRow><TableHead>有向关系</TableHead><TableHead>证据</TableHead></TableRow></TableHeader><TableBody>
-+        {result.relations.slice(relationPage*pageSize,(relationPage+1)*pageSize).map(r=><TableRow key={r.id}><TableCell className="break-all">{names.get(r.source)} → {local(r.uri)} → {names.get(r.target)}</TableCell><TableCell><EvidenceList items={r.evidence}/></TableCell></TableRow>)}
++        {result.relations.slice(relationPage*relationSize,(relationPage+1)*relationSize).map(r=><TableRow key={r.id}><TableCell className="break-all">{names.get(r.source)} → {local(r.uri)} → {names.get(r.target)}</TableCell><TableCell><EvidenceList items={r.evidence}/></TableCell></TableRow>)}
 +      </TableBody></Table>
-+      <div className="flex gap-2 items-center"><Button size="sm" variant="outline" disabled={relationPage===0} onClick={()=>setRelationPage(p=>p-1)}>上一页</Button><span className="text-xs">{relationPage+1}/{Math.max(1,Math.ceil(result.relations.length/pageSize))}</span><Button size="sm" variant="outline" disabled={(relationPage+1)*pageSize>=result.relations.length} onClick={()=>setRelationPage(p=>p+1)}>下一页</Button></div>
++      <PaginationControls compact currentPage={relationPage+1} totalPages={Math.max(1,Math.ceil(result.relations.length/relationSize))} pageSize={relationSize} totalCount={result.relations.length} isLoading={disabled} onPageChange={p=>setRelationPage(p-1)} onPageSizeChange={size=>{setRelationSize(size);setRelationPage(0)}}/>
 +      <details><summary>多值及功能关系冲突（前50项，完整结果在JSON）</summary>{result.conflicts.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{names.get(c.entity_id)} · {local(c.uri)} · {c.kind}</p>)}</details>
 +      <details><summary>同名消歧候选（前50项，暂不自动合并）</summary>{result.disambiguation_candidates.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{c.ontology_id} · {local(c.class_uri)} · {c.name_hint} · {c.candidate_ids.length} 个不同实例</p>)}</details>
 +    </>}
