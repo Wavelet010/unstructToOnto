@@ -140,6 +140,17 @@ def test_missing_key_and_functional_relation_conflict(two_chunks):
         merged=preview(client,s,rules)
         assert len(merged["entities"])==3
         assert any(c["kind"]=="functional_relation_conflict" for c in merged["conflicts"])
+        assert all(r["conflicted"] for r in merged["relations"])
+        ttl=client.post(url(s,"/export?format=ttl"),json={"identity_rules":rules})
+        assert ttl.status_code==200
+        graph=Graph().parse(data=ttl.text,format="turtle")
+        predicate=URIRef(URI+"locatedIn")
+        U=Namespace("urn:unstruct:vocab:")
+        assert not list(graph.triples((None,predicate,None)))
+        statements=list(graph.subjects(RDF.predicate,predicate))
+        assert len(statements)==2
+        assert all(graph.value(node,U.asserted)==Literal(False) for node in statements)
+        assert all(list(graph.objects(node,U.evidence)) for node in statements)
         llm.return_value=encode(records("东门摄像机 D-001",32.5,"Z-002",key=None))
         assert extract(client,s,("c2",2),force=True)[0]["state"]=="succeeded"
         separated=preview(client,s,rules)
@@ -244,3 +255,45 @@ def test_rule_order_independent(two_chunks):
         s,v,rules=prepare(client,rag,data)
         run_two(client,s,llm)
         assert preview(client,s,rules)==preview(client,s,list(reversed(rules)))
+
+
+def test_successful_attempt_changes_during_fusion(two_chunks,monkeypatch):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    from unstruct_to_onto import fusion_service
+    from unstruct_to_onto.ontology_registry import OntologyRegistry
+    from unstruct_to_onto.profile_registry import ProfileRegistry
+    from unstruct_to_onto.review_registry import ReviewRegistry
+    from unstruct_to_onto.extraction_registry import ExtractionRegistry
+    original=fusion_service.assemble
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data)
+        run_two(client,s,llm)
+        registry=ExtractionRegistry(ReviewRegistry(ProfileRegistry(OntologyRegistry(
+            Path(rag.working_dir)/rag.workspace/"ontology-registry.sqlite3"))))
+        def change(*args,**kwargs):
+            result=original(*args,**kwargs)
+            record=registry.reviews.records(s["review_id"],["c1"])[0]
+            old=registry.history(s["review_id"],"c1")[0]
+            details={k:old[k] for k in ["execution_key","document_id","source_fingerprint"]}
+            attempt=registry.begin(s["review_id"],[(record,details)],force=True)[0][0]
+            registry.finish(s["review_id"],attempt["attempt_id"],"succeeded",result=old["result"])
+            return result
+        monkeypatch.setattr(fusion_service,"assemble",change)
+        preview(client,s,rules,409)
+
+
+def test_identity_tokens_and_composite_keys():
+    from unstruct_to_onto.fusion import identity, key_in_quote
+    assert key_in_quote("D-001","编号D-001，正常")
+    assert not key_in_quote("D-001","编号D-001-A")
+    assert not key_in_quote(1,"编号100")
+    assert not key_in_quote("001","编号0001")
+    rule={("devices",URI+"Device"):[URI+"deviceId",URI+"locationCode"]}
+    entity={"ontology_id":"devices","class_uri":URI+"Device","attributes":[
+        {"uri":URI+"deviceId","value":"D-001","evidence":{"quote":"编号D-001"}}]}
+    assert identity(entity,rule)[1]=="missing_or_conflicting_identity"
+    entity["attributes"].append({"uri":URI+"locationCode","value":"A-01","evidence":{"quote":"区域A-01"}})
+    assert identity(entity,rule)[1] is None
+    entity["attributes"].append({"uri":URI+"locationCode","value":"A-02","evidence":{"quote":"区域A-02"}})
+    assert identity(entity,rule)[1]=="missing_or_conflicting_identity"

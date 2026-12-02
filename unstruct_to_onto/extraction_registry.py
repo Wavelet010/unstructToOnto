@@ -170,20 +170,22 @@ class ExtractionRegistry:
         with self.ontologies._connect() as db:
             return self._view(self._attempt(db,review_id,attempt_id))
 
-    def _current_rows(self, db, session, records):
+    def _current_rows(self, db, session, records, *, manifest_only=False):
         results = []
         for record in records:
             cid = record["chunk_id"]
             latest = self.reviews._record(db,session,cid)
-            if latest["revision"] != record["revision"] or decision_key(latest) != decision_key(record):
+            key = record.get("decision_key") or decision_key(record)
+            if latest["revision"] != record["revision"] or decision_key(latest) != key:
                 raise ReviewConflict("Review changed during result read")
             if record["state"] not in ("confirmed","skipped"):
                 results.append(None)
                 continue
-            row = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND decision_key=?
+            columns = "attempt_id,state" if manifest_only else "*"
+            row = db.execute(f"""SELECT {columns} FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND decision_key=?
                 AND state IN ('succeeded','skipped') ORDER BY rowid DESC LIMIT 1""",
-                (session["review_id"],cid,decision_key(record))).fetchone()
-            results.append(self._view(row) if row else None)
+                (session["review_id"],cid,key)).fetchone()
+            results.append((dict(row) if manifest_only else self._view(row)) if row else None)
         return results
 
     def current(self, review_id, records):
@@ -194,7 +196,7 @@ class ExtractionRegistry:
             self.reviews._current_scope(db,session)
             return self._current_rows(db,session,records)
 
-    def export_snapshot(self, review_id, records):
+    def export_snapshot(self, review_id, records, *, manifest_only=False):
         """One SQLite read transaction for the entire selected review, not page-wise snapshots."""
         with self.ontologies._connect() as db:
             db.execute("BEGIN")
@@ -202,10 +204,10 @@ class ExtractionRegistry:
             self.reviews._current_scope(db,session)
             if [r["chunk_id"] for r in records] != session["chunk_ids"]:
                 raise ReviewConflict("Export requires every document chunk in source order")
-            current = self._current_rows(db,session,records)
+            current = self._current_rows(db,session,records,manifest_only=manifest_only)
             missing = [r["chunk_id"] for r,a in zip(records,current)
                        if r["state"] not in ("confirmed","skipped") or
-                       (r["state"] == "confirmed" and (a is None or a["state"] != "succeeded" or a["result"] is None)) or
+                       (r["state"] == "confirmed" and (a is None or a["state"] != "succeeded" or (not manifest_only and a["result"] is None))) or
                        (r["state"] == "skipped" and a is not None and a["state"] != "skipped")]
             if missing:
                 raise ReviewConflict(f"Export requires a complete review and successful extraction of all confirmed chunks; missing {len(missing)}: {', '.join(missing[:10])}")
@@ -214,7 +216,7 @@ class ExtractionRegistry:
             if running:
                 raise ReviewConflict("Extraction is running; finish or abandon it before exporting")
             manifest = [{"chunk_id":r["chunk_id"],"review_revision":r["revision"],
-                         "source_fingerprint":r["source_fingerprint"],"decision_key":decision_key(r),
+                         "source_fingerprint":r["source_fingerprint"],"decision_key":r.get("decision_key") or decision_key(r),
                          "state":r["state"],"attempt_id":a["attempt_id"] if a else None}
                         for r,a in zip(records,current)]
             return current, manifest

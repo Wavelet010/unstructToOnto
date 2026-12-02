@@ -26,3 +26,9 @@ TTL 用原 TripleConverter 生成 type/property/关系，注入 M6 已确定的 
 ## M6 页面
 
 0004 在已有 M4/M5 审核 Dialog 加入文档级融合预览：从实际本体 schema 选择身份字段（复合键）、显示实际覆盖/冲突/同名候选、分页查看实例/属性/关系及证据，按 preview snapshot 下载 JSON/TTL。复用原 Button/Checkbox/Table/认证 Axios，未重新编写文档管理。原 useLightragGraph.tsx 非多重无向图（UndirectedGraph）且 queryGraphs 绑定原图存储；直接复用原图合并会压缩谓词/方向，故 M7 再适配原 Sigma 图组件到有向多重图，M6 不伪造图形页面。补丁源上下文已从 0002+0003 顺序重建验证；未完成实际私有前端编译。
+
+### 自查修正
+
+- 导出读取仅保留审核版本/决定哈希/来源指纹等紧凑引用，二次 SQLite 复核仅读取当前尝试 ID 与状态，不再次加载全部成功结果；首次仍需要全量有效事实合并。
+- ASCII 身份键必须匹配完整标识边界，拒绝 D-001 仅出现在 D-001-A、1 仅出现在 100 等情况；仍非语义蕴含证明。
+- 功能对象关系存在不同目标时，JSON 将两条标为 conflicted；TTL 仅保留独立 RDF Statement（uo:asserted false）和完整证据，不同时直接断言两个目标，避免 OWL 功能属性推理错误合并目标实体。其余事实正常直接断言。完整 JSON 保留冲突值供消歧。

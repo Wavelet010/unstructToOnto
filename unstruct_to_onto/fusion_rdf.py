@@ -121,12 +121,14 @@ def to_turtle(result,schemas):
     for entry in result["contributions"]:
         g.add((snapshot,U.contribution,Literal(canonical(entry))))
 
-    def fact(triple,evidence,kind,identity,unit=None):
+    def fact(triple,evidence,kind,identity,unit=None,*,assert_direct=True):
         # Standard RDF reification keeps normal Turtle parsers compatible.
         # Include the unit in statement identity: 1 m and 1 km must not collapse.
-        g.add(triple)
+        if assert_direct:
+            g.add(triple)
         node = urn("statement",[result["snapshot_id"],kind,identity])
         g.add((node,RDF.type,RDF.Statement))
+        g.add((node,U.asserted,Literal(assert_direct)))
         for p,o in zip((RDF.subject,RDF.predicate,RDF.object),triple):
             g.add((node,p,o))
         g.add((snapshot,U.fact,node))
@@ -171,5 +173,9 @@ def to_turtle(result,schemas):
         conv = converters[relation["ontology_id"]]
         triple = triple_tuple(conv.convert_relationship(Relationship(source["id"],source["class_uri"],
                                      relation["uri"],target["id"],target["class_uri"])))
-        fact(triple,relation["evidence"],"relation",relation["id"])
+        # A functional property with multiple different targets would imply
+        # owl:sameAs if both candidate triples were directly asserted in OWL.
+        # Preserve both statements and evidence without making that assertion.
+        fact(triple,relation["evidence"],"relation",relation["id"],
+             assert_direct=not relation["conflicted"])
     return g.serialize(format="turtle")

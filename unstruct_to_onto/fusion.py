@@ -1,4 +1,5 @@
 """Deterministic projection of current M5 facts; no new extraction or graph storage."""
+import re
 from collections import defaultdict
 from copy import deepcopy
 from .review_registry import canonical, fingerprint
@@ -33,6 +34,15 @@ def literal_key(attribute):
     return canonical([type(attribute["value"]).__name__,attribute["value"],attribute.get("unit")])
 
 
+def key_in_quote(value, quote):
+    text = str(value)
+    # An ASCII identifier must not be merely a prefix/suffix of another
+    # identifier, e.g. D-001 inside D-001-A or 1 inside 100.
+    left = r"(?<![A-Za-z0-9_.-])" if re.match(r"[A-Za-z0-9_.-]",text) else ""
+    right = r"(?![A-Za-z0-9_.-])" if re.search(r"[A-Za-z0-9_.-]$",text) else ""
+    return bool(re.search(left+re.escape(text)+right,quote))
+
+
 def identity(entity, rules):
     keys = rules.get((entity["ontology_id"],entity["class_uri"]))
     if not keys:
@@ -47,7 +57,7 @@ def identity(entity, rules):
         value = attribute["value"]
         if isinstance(value,bool) or (isinstance(value,str) and not value.strip()):
             return None,"unsupported_identity_value"
-        if str(value) not in attribute["evidence"]["quote"]:
+        if not key_in_quote(value,attribute["evidence"]["quote"]):
             return None,"identity_value_not_verbatim"
         values.append([uri,value,attribute.get("unit")])
     return values,None
@@ -139,10 +149,14 @@ def assemble(session, attempts, manifest, rules, schemas):
         e["evidence"] = list(e["evidence"].values())
         if e["functional"]:
             functional[(e["ontology_id"],e["source"],e["uri"])].append(e["id"])
+    disputed = set()
     for (oid,source,uri), ids in functional.items():
         if len(ids)>1:
             conflicts.append({"kind":"functional_relation_conflict","ontology_id":oid,"entity_id":source,
                               "uri":uri,"relation_ids":ids})
+            disputed.update(ids)
+    for edge in edges.values():
+        edge["conflicted"] = edge["id"] in disputed
     rule_data = sorted((r.model_dump(mode="json") for r in rules),key=lambda r:(r["ontology_id"],r["class_uri"]))
     for rule in rule_data:
         rule["key_attributes"] = sorted(rule["key_attributes"])
