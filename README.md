@@ -43,3 +43,7 @@ M4 最终回归：[CI 46801672204](https://github.com/Wavelet010/unstructToOnto/
 [正式抽取与证据契约](docs/M5-extraction.md)：冻结审核配置、真实 prompt 预览、隔离试抽取、原 LightRAG extract role 模型调用、逐事实证据、持久化历史与局部重抽。当前为块级结果，M6 再归并/导出。真实模型和 UI 尚未验收。
 
 M5 最终回归：[CI 46803655359](https://github.com/Wavelet010/unstructToOnto/actions/runs/46803655359) **79 tests passed**，原 TrustGraph 源码、补丁格式和补丁链升级测试通过。原审核页抽取面板补丁已提交；实际模型及完整私有前端仍待验收。
+
+## M6 知识归并及导出
+
+[归并与导出契约](docs/M6-fusion.md)：显式身份属性规则、当前事实快照、多值/关系冲突、完整证据、JSON 与类型化 Turtle；不重新调用模型。单 review/单文档，默认无规则不合并。

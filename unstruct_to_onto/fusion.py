@@ -143,11 +143,14 @@ def assemble(session, attempts, manifest, rules, schemas):
         if len(ids)>1:
             conflicts.append({"kind":"functional_relation_conflict","ontology_id":oid,"entity_id":source,
                               "uri":uri,"relation_ids":ids})
+    rule_data = sorted((r.model_dump(mode="json") for r in rules),key=lambda r:(r["ontology_id"],r["class_uri"]))
+    for rule in rule_data:
+        rule["key_attributes"] = sorted(rule["key_attributes"])
     return {"schema_version":"unstruct-fusion-v1","review_id":session["review_id"],
             "document_id":session["document_id"],"source_revision":session["source_revision"],
             "ontology_scope":session["scope"],"complete":True,
-            "snapshot_id":fingerprint([session["review_id"],manifest,[r.model_dump(mode="json") for r in rules]]),
-            "identity_rules":[r.model_dump(mode="json") for r in rules],
+            "snapshot_id":fingerprint([session["review_id"],manifest,rule_data]),
+            "identity_rules":rule_data,
             "coverage":{"total_chunks":len(manifest),"extracted_chunks":sum(m["state"]=="confirmed" for m in manifest),
                         "skipped_chunks":sum(m["state"]=="skipped" for m in manifest)},
             "entities":list(entities.values()),"relations":list(edges.values()),

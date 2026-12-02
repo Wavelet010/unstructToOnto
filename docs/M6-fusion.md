@@ -1,0 +1,24 @@
+# M6 当前有效事实归并及导出
+
+## 设计
+不重复进行文档解析/分块/向量化/LLM。原 LightRAG 普通图谱按实体名称、两端节点与描述摘要归并，不可保证完整类型、方向、多谓词、原文证据；因此不直接写入其图谱。M6 仅消费所选 review 的当前有效 M5 结果，原抽取历史不参与。原 ReviewService.load、ExtractionRegistry.current 的事务内部查询、M3 SchemaConstraints 与 TrustGraph normalization/TripleConverter/PROV-O 元数据复用。没有新图数据库、没有重复源文档或持久化二份融合结果。
+
+## 身份与冲突
+显式身份规则绑定 ontology_id/version/class_uri/key_attributes，允许复合键。必须在每一 mention 中有且仅有一个有效、类型/值/单位完全一致的键值且其值出现在自身原文证据中。此项仅检验字面存在，不证明业务身份。用户负责选择真正唯一的业务字段。没有规则、缺失或歧义键不合并。规则不推断跨类型/跨本体或跨文档身份；同名规范化仅作为消歧候选，不能自动合并。无身份规则的默认导出为独立 mention；局部 ID 绑定 attempt，重抽后可能改变，明确身份的 URI 在同一 review 内稳定。多值属性不代表必然矛盾（可能是不同时间的观测）；全部保留，标记 multiple_values。功能对象关系的不同目标单列冲突，不自动取舍。关系按 ontology_id、谓词URI、有向端点去重。全量证据不裁剪。同一文档/审核任务范围内归并，未实现跨文档身份管理、人工选择消歧结果。
+
+## API
+所有路径前缀 /ontology，原认证。
+POST /reviews/{review_id}/fusion ：返回 JSON 预览。
+POST /reviews/{review_id}/export?format=json 或 ttl ：附件响应。
+请求示例（版本及 URI 替换实际值）：
+
+```json
+{"identity_rules":[{"ontology_id":"devices","version":"REPLACE_WITH_64_HEX_VERSION","class_uri":"https://example.org/device#Device","key_attributes":["https://example.org/device#deviceId"]}]}
+```
+
+可提交空 identity_rules，不自动合并。下载时附上预览返回的 expected_snapshot_id，可防止用户在预览后下载到变更结果。请求规则按类型与键 URI 排序归一；规则暂为本次请求配置，不自动持久化为全局身份治理规则。
+JSON 包含 entities（names/mentions/attributes.values/evidence）、relations、conflicts、disambiguation_candidates、sources、contributions、ontology_scope、coverage、snapshot_id。complete 指审核和抽取覆盖完整（用户明确 skip 除外），不代表模型语义准确，也不代表所有潜在重复实例已解决。证据指向 source 的 attempt/chunk，字符偏移仍以 parsed_chunk_content 为准。
+TTL 用原 TripleConverter 生成 type/property/关系，注入 M6 已确定的 ID registry，属性通过 RDFLib 保留 datatype；普通 Turtle 不使用 RDF-star，以 RDF Statement 连接 PROV-O 证据、原文 quote、全部 span、单位。属性同值不同单位在普通三元组层可能相同，但独立 statement 保留单位和证据。仅实例与溯源/冲突元数据，不包含本体定义；JSON 是无损业务导出首选。
+
+## 一致性
+完整导出只针对一个 review，所有确认块必须有当前成功结果；明确 skipped 不需要调用模型或另建 attempt。存在 running 禁止导出。按100块复用原 source 校验，单一 SQLite 事务获取当前贡献；序列化后再次校验所有原文和 manifest。原 LightRAG 存储与 SQLite 无共同事务，因此是乐观检查，不声称分布式原子。每次按当前贡献重新构建，旧历史不会残留；不重新调用模型。大规模长文档全量合并和序列化仍需内存，待实测。当前模型输出为受控测试。

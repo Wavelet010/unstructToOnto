@@ -203,3 +203,7 @@
 
 - 接入原 M5 current 事务、M4 native source 校验，100块分页读取后单 SQLite 快照；序列化后再次校验所有来源与完整 manifest（包含最新成功 attempt ID、审核 revision、decision key），运行中的重抽拒绝导出。两存储无共同事务，仍为乐观一致性而非强原子跨库。
 - 新增 POST fusion 与 export?format=json|ttl；复用原认证。标准 JSON 返回实例/属性/关系/证据、覆盖范围、冲突、来源与 contribution manifest。原 TrustGraph TripleConverter 类体、Term/Triple、provenance namespaces/document_triples 原样隔离复用，供应 M6 已解析身份 registry，RDFLib 保留真实 literal datatype。普通 Turtle 用 RDF Statement + PROV-O 证据链接代替仅 RDF-star 格式；不会把单位不同的事实证据合并。未注入原无类型普通图谱存储，避免谓词/方向丢失。尚待回归及界面。
+
+## M6c / 回归、预览一致性及契约
+
+- 增加预览 snapshot_id 校验，防止下载时无提示切换结果；身份规则排序稳定化。新增 tests/test_fusion.py，实际 API/SQLite/原 parser/RDFLib 验证身份归并、多值、多个谓词、全部证据、同名不合并、功能关系冲突、局部重抽替换、skip、版本/来源变化、running 门槛、TTL 解析；待实际 CI。docs/M6-fusion.md 记录格式、保守策略及边界。

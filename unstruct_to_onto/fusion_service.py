@@ -24,6 +24,8 @@ class FusionService:
             records.extend(page)
         attempts,manifest = await self.extraction.call("export_snapshot",review_id,records)
         result = await run_in_threadpool(assemble,session,attempts,manifest,request.identity_rules,schemas)
+        if request.expected_snapshot_id is not None and request.expected_snapshot_id != result["snapshot_id"]:
+            raise ReviewConflict("Fusion preview changed; refresh before downloading")
         output = result if format=="preview" else await run_in_threadpool(
             to_turtle,result,schemas) if format=="ttl" else await run_in_threadpool(canonical,result)
         # Native storage and registry cannot share a database transaction.
