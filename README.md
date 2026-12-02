@@ -23,3 +23,7 @@ LightRAG 工程位于 `upstream/lightrag-edp/fixed-pkg/lightrag`，TrustGraph �
 安装原 LightRAG API 依赖后，再安装 `requirements-ontology.txt`。从原服务 Swagger 使用 `/ontology/schemas` 上传 TTL、查看版本，再使用 `/ontology/documents/{doc_id}/chunks/{chunk_id}/match` 查询真实本体向量候选。详见 [M2 接入说明](docs/M2-ontology.md)。当前没有本体管理 UI、人工审核、预设或最终抽取实现。
 
 M2 适配层回归：[CI 46798037884](https://github.com/Wavelet010/unstructToOnto/actions/runs/46798037884) **25 tests passed**，TrustGraph 生成源文件一致性检查通过。提供 [测试本体](examples/device.ttl)。真实 LightRAG 服务和 Embedding/LLM 尚未端到端验收。私有 LightRAG 子模块需有仓库访问权；默认 GitHub Actions token 不足以检出该私有仓库。
+
+## M3 文本抽取模式预设
+
+新增版本化业务预设及冻结范围预览、示例校验和匹配 API。使用 [M3 接入说明](docs/M3-profiles.md) 和 [预设示例](examples/inspection-profile.json)。真实模型试抽取及人工确认仍待 M4/M5。

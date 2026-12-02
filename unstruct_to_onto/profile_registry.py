@@ -36,8 +36,8 @@ class ProfileRegistry:
             try:
                 view = self.ontologies._view(self.ontologies._record(db, sel.ontology_id, sel.version))
                 if require_active:
-                    active = self.ontologies._record(db, sel.ontology_id)
-                    if active["version"] != sel.version:
+                    active = db.execute("SELECT version FROM ontology_active WHERE ontology_id=?", (sel.ontology_id,)).fetchone()
+                    if active is None or active["version"] != sel.version:
                         raise ProfileConflict(f"Ontology {sel.ontology_id} version is no longer active")
             except OntologyNotFound as exc:
                 raise ProfileConflict(f"Ontology {sel.ontology_id} revision is absent or inactive") from exc
@@ -59,11 +59,11 @@ class ProfileRegistry:
         config = ProfileConfig.model_validate_json(row["config_json"])
         active = db.execute("SELECT version FROM profile_active WHERE profile_id=?", (row["profile_id"],)).fetchone()
         is_active = active is not None and active["version"] == row["version"]
-        try:
-            self._schemas(db, config, require_active=True)
-            scope_current = True
-        except ProfileConflict:
-            scope_current = False
+        scope_current = all(
+            (current := db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
+                                  (sel.ontology_id,)).fetchone()) is not None
+            and current["version"] == sel.version for sel in config.ontologies
+        )
         return {"profile_id": row["profile_id"], "version": row["version"],
                 "created_at": row["created_at"], "active": is_active,
                 "scope_current": scope_current, "eligible": is_active and scope_current,
