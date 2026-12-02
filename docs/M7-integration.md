@@ -1,0 +1,43 @@
+# M7 第一批：管理界面、文档级任务与实际验收入口
+
+M7 尚未全部完成。固定私有 LightRAG 完整源码在当前执行环境无法 Git checkout（DNS 解析失败；公开目标仓库默认 token 无法读取私有 gitlink）；不复制完整私有源码到公开仓库、不修改权限。下面的脚本是实际验收入口，不代表已经跑过真实构建/模型。
+
+## 在有仓库权限的联网构建机
+
+```bash
+git clone --recurse-submodules https://github.com/Wavelet010/unstructToOnto.git
+cd unstructToOnto
+git submodule update --init --recursive
+python3 -m venv .venv
+source .venv/bin/activate
+bash scripts/install-api.sh
+bash scripts/build-webui.sh
+```
+
+build-webui.sh 使用原 Bun lock、原 TypeScript 和 Vite，先应用固定补丁链，执行 tsc --noEmit 后构建至原 lightrag/api/webui。已有 node_modules 时可 --skip-install；不覆盖未知源码修改。install-api.sh 复用原 pyproject API extras，再安装本体适配依赖。实际原依赖版本、设备架构、OS 与离线包仍需要在用户构建机测试。不要把开发机的 .venv 直接复制到不兼容架构机器。原 LightRAG deploy/build-offline.sh 及镜像/存储编排保留，M7 后续再对接适配代码和本体依赖至实际离线镜像。
+
+运行使用原 LightRAG .env 与 CLI（固定源 deploy/env.example，配置自己的模型及存储）。建议独立测试 workspace、working/input 目录，不在生产数据上首次验收。保留原认证，真实 LLM 与 embedding endpoint 使用原配置；不额外部署 TrustGraph 模型服务。
+
+```bash
+bash scripts/serve.sh --host 127.0.0.1 --port 9621
+```
+
+## GUI 真实功能（已提交补丁，完整 TypeScript/浏览器仍待实际构建）
+原文档管理顶部：本体管理（TTL 上传、版本、原文编辑/下载、停用、兼容问题）；抽取预设管理（类/属性/关系、业务提示、匹配规则、正负示例、JSON 导入导出、版本/复制/停用、已保存版本试抽取和实际 prompt）。M4 审核与预设管理共享 OntologyScopeEditor，M6 使用同一属性过滤函数；服务器仍执行原 M3 约束校验。导入先调用 /ontology/profiles/validate，草稿校验不发布。
+
+原上传界面：仍须勾选 skip_graph（跳过普通知识图谱）。原文档列表 processed 后进入本体匹配审核，选择授权本体、预设和模式。M7 本批尚未实现上传时直接指定本体模式与自动创建任务；后续复用原 upload 及 track_status。
+
+## 文档任务 API
+前缀 /ontology/reviews/{review_id}/jobs。
+POST {operation:"match"|"extract"|"auto"} 返回 202、job_id。GET 列表、GET /{job_id} 详情、POST /{job_id}/cancel、POST /{job_id}/abandon。原 FastAPI BackgroundTasks，实际模型仍是 M4/M5 native queues。每个 review 同时最多一个活动 job。默认 match 只匹配未有候选的待匹配块，返回 awaiting_review（人工选择/确认），extract 仅在审核就绪后补齐缺失成功；auto 明确选择才确认未修改的自动建议并抽取。低分无候选、空块、人工草稿留待审核，不擅自跳过。已成功块复用；强制重抽使用原单块接口。取消在操作/批次边界生效，不撤销已写结果；放弃是异常残留恢复，不强杀 provider。重启无自动重放，明确放弃遗留 job（和必要的 M5 running attempt）后新建任务。页面每2秒轮询活动任务。关闭页面不取消服务端工作。原模型队列和版本CAS不改变。
+
+## 真实模型烟测（会写入独立测试记录）
+在已启动的测试 workspace 上执行：
+```bash
+# 需要认证时预先以环境变量提供 LIGHTRAG_API_KEY / LIGHTRAG_API_TOKEN
+python scripts/smoke-live.py --url http://127.0.0.1:9621 --allow-write
+```
+脚本使用真实 /documents/upload、/documents/track_status、原分块 API、新本体/预设 API、全量匹配 job、人工确认一个块、auto job、M6 快照及实际 JSON/Turtle 下载。随机 ID 隔离测试对象；不自动删除数据。输出 input.txt、expected.json、真实 matching.json、prompt.json、任务记录、fusion-preview.json、ontology-instances.json/ttl、report.json。对每事实证据用原文本块核对字符偏移，RDFLib 反解析 TTL，并记录12个已知设备-温度对覆盖率；基础链路通过不等于质量通过。需要全部 gold pair 命中时加 --require-full-gold。模型语义准确率和速度需用真实语料继续评测。此脚本并未在本轮当前环境运行，不能称为真实模型通过。
+
+## M7 后续缺口
+真实源码 checkout/完整前端编译、浏览器验收、真实服务及模型运行、原上传界面选择本体抽取策略及任务衔接、原有向多重图展示、块编辑拆合、LLM 精排、人工消歧/跨文档、实际离线镜像验收。当前模块通过的测试数和提交见 DELIVERY.md。

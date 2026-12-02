@@ -255,3 +255,8 @@
 
 - 0007 原审核弹窗新增真实任务入口、每2秒轮询活动任务、阶段与计数、失败原因、取消/放弃；自动确认需明确确认。活动任务期间限制本页审核/抽取/融合操作，服务端版本 CAS 仍是并发权威。关闭页面不取消任务，完成后刷新审核。
 - CI 46812127750（M7c）：92 passed,176 warnings，实际 0002–0006 新 UI patch chain 通过。新增任务自动模式、人工草稿保护、空文本暂停、失败重试、重复任务/取消/放弃测试及 0007 patch apply 测试，待最终 CI。原 TestClient 执行 BackgroundTasks 不代表真实服务并发性能测试。
+
+## M7f / 真实构建及验收入口
+
+- scripts/install-api.sh 复用原 pyproject [api] extras + 本体依赖；scripts/build-webui.sh 应用固定补丁链、原 Bun lock frozen install、tsc --noEmit、Vite build 到原服务静态目录；无重复前端工具链。scripts/smoke-live.py 仅显式 --allow-write 执行独立测试数据，使用实际原 upload/track_status/分块、匹配与正式抽取 job、人工确认、JSON/TTL 导出及证据 offset 核验，报告12个已知设备-温度对覆盖；不自动删除数据、不输出凭证。
+- docs/M7-integration.md 完整使用说明。当前环境无法检出私有源码/联网安装依赖、没有真实模型 endpoint，因此脚本未实际运行到真实服务；不能以模拟测试代替验收。下一批需实际 build/部署、上传时选抽取模式和原有向多重图适配等。待 CI。
