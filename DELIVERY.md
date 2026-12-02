@@ -294,3 +294,8 @@
 ## M7 第二批 f / 图谱切换自查及回归入口
 
 - 0010 源切换时先绑定空图、epoch 过滤旧 native 请求/重试/扩展、恢复普通空图 guard；快照构建失败不展示上一份事实，图谱状态栏区分完整快照和普通查询深度。保留争议边颜色及自环隐藏属性。扩展真实新增 UI patch chain 到0009，0010修改原始源码需固定 checkout/context 核验；真实烟测先等待 handoff 再读取分块，并保存/校验 graph-projection.json。待最终 CI。
+
+## M7 第三批 a / 原图谱回归与离线镜像入口
+
+- 上轮最终 CI [46820294149](https://github.com/Wavelet010/unstructToOnto/actions/runs/46820294149)，107 passed,206 warnings in 10.79s，两个 job 成功；另固定源码 0009/0010 的7个原文件、64个修改区间按序上下文核对通过。未完成真实 TypeScript/browser。
+- 原 deploy/build-offline.sh 使用与当前实际源码目录不一致的 Dockerfile.base、复制 .env、source volume 可能遮蔽内建 webui，原 full compose 需要 Milvus 等外部容器。因此新增 scripts/build-offline.sh + stage-offline.py，复用固定 docker/Dockerfile 完整构建、原 Bun/uv.lock、entrypoint、原单服务 docker/docker-compose.yml（仅移除 build/源码配置挂载、改 env_file/pull_policy/默认本地绑定）、原 tiktoken cache downloader。构建只使用两仓固定 Git archive 与已提交补丁，不从工作目录复制 .env/data，不修改子模块。新增适配层 Dockerfile 保留 native 已装依赖版本，补齐本体依赖、pip check、离线 tokenizer cache；实际 image --network none UID1000 检查 import/FAISS/RDFLib/tokenizer/webui。生成单镜像 tar、架构/版本/镜像ID/依赖清单/checksum、原配置样例、部署脚本；目标 --no-build --pull never。默认单服务本地存储，外部存储和模型另行准备，不重复部署 TrustGraph/Milvus。实际构建机须具备私有 gitlink 权限、联网 Docker 同架构；本环境无 Docker/Bun、github.com DNS 失败，尚未构建/运行真实镜像。本提交待回归。

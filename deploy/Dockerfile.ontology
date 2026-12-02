@@ -1,0 +1,23 @@
+# Only the adapter layer. BASE_IMAGE is built from pinned LightRAG docker/Dockerfile.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+WORKDIR /app
+ENV PYTHONPATH=/app
+COPY requirements-ontology.txt /tmp/requirements-ontology.txt
+# Preserve every installed native dependency version; only add missing
+# compatible packages. Fail rather than silently upgrade the native lock.
+RUN /app/.venv/bin/python -m pip list --format=freeze > /tmp/native-constraints.txt \
+    && /app/.venv/bin/python -m pip install --no-cache-dir -c /tmp/native-constraints.txt -r /tmp/requirements-ontology.txt \
+    && /app/.venv/bin/python -m pip check \
+    && rm /tmp/native-constraints.txt /tmp/requirements-ontology.txt
+COPY unstruct_to_onto /app/unstruct_to_onto
+COPY licenses /app/ontology-smoke/licenses
+COPY THIRD_PARTY_NOTICES.md /app/ontology-smoke/THIRD_PARTY_NOTICES.md
+COPY examples /app/ontology-smoke/examples
+COPY scripts/smoke-live.py /app/ontology-smoke/scripts/smoke-live.py
+COPY check-offline-image.py /app/ontology-smoke/check-offline-image.py
+# Reuse the upstream cache downloader; original full Dockerfile may allow a
+# partial cache download, so the separate network-disabled check is mandatory.
+RUN /app/.venv/bin/python -m lightrag.tools.download_cache --cache-dir /app/data/tiktoken --models cl100k_base o200k_base p50k_base r50k_base \
+    && chown -R lightrag:lightrag /app/data/tiktoken /app/unstruct_to_onto /app/ontology-smoke
+# Keep upstream entrypoint, UID/GID privilege drop, CMD, storage and cache paths.
