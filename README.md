@@ -11,3 +11,9 @@ git submodule update --init --recursive
 LightRAG 工程位于 `upstream/lightrag-edp/fixed-pkg/lightrag`，TrustGraph 位于 `upstream/trustgraph`。两个版本由 gitlink 固定；不要自行更新到分支最新版本。继续开发先读 [DELIVERY.md](DELIVERY.md) 和 [AGENTS.md](AGENTS.md)。
 
 目标：复用原分块、解析、UI 及本体抽取；增加预设、可解释匹配与人工修改、证据输出。运行与验收状态见交付记录。
+
+## 当前可验证的阶段 M1
+
+已新增原版 LightRAG 分块读取 API，复用已有 skip_graph 上传及原始解析/分块/存储流程。完整使用方式、接口与验收步骤见 [M1 分块接入](docs/M1-chunk-bridge.md)。本地新增模块的 10 项单测已通过，实际原版服务与模型联调仍待验收。尚未实现 TTL 上传、TrustGraph 运行态抽取、预设和匹配审核。
+
+继续开发请先检查 DELIVERY.md 中的 M1 验收限制；严禁以占位页面或模拟抽取结果冒充已完成模块。
