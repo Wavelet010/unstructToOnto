@@ -235,3 +235,8 @@
 
 - 核查当前环境 git ls-remote 无法解析 github.com，目标 unstructToOnto 是公开仓库、固定 lightrag-edp 为私有仓库。Connector 可读固定源码但无法完成本地 git checkout 或拉取 Bun/Python 依赖；不向公开仓库复制完整私有源代码，不修改仓库可见性/凭证。M7 完整构建/真实服务仍未验收。
 - 0005 在原 DocumentManager 顶部添加真实本体管理 Dialog：TTL multipart 上传、版本替换、历史查看与原文下载、编辑 TTL、停用、历史恢复、显示类/属性/关系及兼容问题。沿用原 Axios 认证和 multipart 上传方式、原 Dialog/Table/Input/Textarea/Button；扩展已有请求 wrapper 支持 DELETE/FormData，不创建新认证。原接口版本 CAS 保护，未增加重复存储/CRUD 后端。补丁依赖 0002 已应用，待实际补丁链检查。
+
+## M7b / 预设管理与共享范围编辑
+
+- 0006 新增预设管理 Dialog（原文档工具栏）：真实 CRUD/版本/停用/复制、JSON 配置导入导出、名称/描述/匹配/抽取/排除规则、strict/expand、结构化本体类/属性/关系选择、逐条正负例文本和结果 JSON、已保存版本的实际 prompt 与自由文本试抽取（不写正式事实）。失效本体明确要求删旧范围重选，禁止静默迁移。保存使用选中版本时获取的 CAS 基线，刷新不静默覆盖；本体管理同样修正。
+- 从 M4 原内联范围编辑提取 OntologyScopeEditor，复用原 Checkbox 等组件，按继承及 Domain/Range 过滤，不另造相同选择器；M6 身份字段选择复用同一属性过滤函数，最终权威仍为 M3 校验器。示例结果仍用 JSON 编辑，非结构化表单；真实前端构建/浏览器验收未执行。
