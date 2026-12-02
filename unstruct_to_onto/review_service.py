@@ -62,10 +62,7 @@ class ReviewService:
         if not set(ids).issubset(session["chunk_ids"]):
             raise ReviewNotFound("Chunk not in review")
         rows = await self.read_rows(session,ids)
-        records = await self.call("records", review_id, ids)
-        current=await self.call("get",review_id)
-        if current.get("layout_revision",0)!=session.get("layout_revision",0):
-            raise ReviewConflict("Chunk layout changed during read; reload")
+        records = await self.call("records", review_id, ids, expected_layout=session.get("layout_revision",0))
         for row, record in zip(rows, records):
             if record["source_fingerprint"] is not None and record["source_fingerprint"] != chunk_fingerprint(row):
                 raise DocumentNotReady("Chunk source changed; create a new review")
@@ -75,7 +72,8 @@ class ReviewService:
         if not set(ids).issubset(session["chunk_ids"]):
             raise ReviewConflict("Chunk layout changed; reload")
         native_ids=set(session.get("native_chunk_ids",session["chunk_ids"]))
-        recipes=await self.call("recipes",session["review_id"],[cid for cid in ids if cid not in native_ids])
+        derived=[cid for cid in ids if cid not in native_ids]
+        recipes=await self.call("recipes",session["review_id"],derived) if derived else {}
         required=list(dict.fromkeys(nid for cid in ids for nid in
             ([cid] if cid in native_ids else [p["native_chunk_id"] for p in recipes.get(cid,[])])))
         if any(cid not in native_ids and cid not in recipes for cid in ids):

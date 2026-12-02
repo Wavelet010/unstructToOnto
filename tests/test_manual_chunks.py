@@ -192,3 +192,84 @@ def test_document_job_reuses_overlay(two_chunks):
         assert result["state"]=="completed",result
         assert result["progress"]["total"]==1
         assert ok(client.post(url(s,"/fusion"),json={}))["coverage"]["total_chunks"]==1
+
+
+def test_active_job_and_running_attempt_fence_edit(two_chunks):
+    from unstruct_to_onto.runtime import get_runtime
+    rag,data=two_chunks
+    data["c1"]["content"]=SOURCE
+    mock_model(rag)
+    with client_for(rag) as client:
+        v=upload(client)["version"];p=save(client,config(v));s=start(client)
+        action(client,s,"c1",0,"profile",profile=profile_ref(p))
+        action(client,s,"c1",1,"confirm")
+        action(client,s,"c2",0,"skip")
+        prev=preview(client,s,[("c1",2)])
+        rt=get_runtime(rag)
+        jobs=rt.jobs().registry
+        active=jobs.create(s["review_id"],"extract")
+        apply(client,s,[("c1",2)],prev,[5],status=409)
+        jobs.cancel(s["review_id"],active["job_id"],abandon=True)
+        er=rt.extraction().registry
+        record=page(client,s)["chunks"][0]["review"]
+        reserved=er.begin(s["review_id"],[(record,{"execution_key":"test-reservation"})],force=True)[0][0]
+        assert reserved["state"]=="running"
+        apply(client,s,[("c1",2)],prev,[5],status=409)
+        er.abandon(s["review_id"],reserved["attempt_id"])
+        result=apply(client,s,[("c1",2)],prev,[5])
+        assert result["layout_revision"]==1
+        assert er.finish(s["review_id"],reserved["attempt_id"],"succeeded",result={})["state"]=="abandoned"
+
+
+def test_stale_preview_and_stale_layout_rejected(two_chunks):
+    rag,data=two_chunks
+    with client_for(rag) as client:
+        upload(client);s=start(client)
+        prev=preview(client,s,[("c1",0)])
+        data["c1"]["content"]="Changed observation"
+        apply(client,s,[("c1",0)],prev,[3],status=409)
+        prev=preview(client,s,[("c1",0)])
+        result=apply(client,s,[("c1",0)],prev,[3])
+        assert result["layout_revision"]==1
+        preview(client,s,[("c2",0)],0,status=409)
+        assert page(client,s)["total"]==3
+
+
+def test_limits_and_generated_text(two_chunks):
+    from types import SimpleNamespace
+    rag,data=two_chunks
+    rag.tokenizer=SimpleNamespace(encode=lambda text:list(text))
+    rag.embedding_token_limit=10
+    data["c1"]["content"]="123456789012"
+    data["c2"]["content"]="generated"
+    data["c2"]["sidecar"]={"type":"drawing"}
+    with client_for(rag) as client:
+        upload(client);s=start(client)
+        preview(client,s,[("c2",0)],status=422)
+        prev=preview(client,s,[("c1",0)])
+        apply(client,s,[("c1",0)],prev,[1],status=422)
+        edited=apply(client,s,[("c1",0)],prev,[6])
+        rows=page(client,s)["chunks"]
+        assert [r["chunk"]["tokens"] for r in rows[:2]]==[6,6]
+        assert edited["total"]==3
+
+
+def test_old_export_snapshot_cannot_be_downloaded_after_edit(two_chunks):
+    rag,data=two_chunks
+    data["c1"]["content"]=SOURCE
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        v=upload(client)["version"];p=save(client,config(v));s=start(client)
+        action(client,s,"c1",0,"profile",profile=profile_ref(p))
+        action(client,s,"c1",1,"confirm")
+        action(client,s,"c2",0,"skip")
+        extract(client,s,("c1",2))
+        old=ok(client.post(url(s,"/fusion"),json={}))
+        prev=preview(client,s,[("c1",2)])
+        edit=apply(client,s,[("c1",2)],prev,[5])
+        for cid in edit["new_chunk_ids"]:
+            action(client,s,cid,0,"skip")
+        ok(client.post(url(s,"/fusion"),json={"expected_snapshot_id":old["snapshot_id"]}),409)
+        current=ok(client.post(url(s,"/fusion"),json={}))
+        assert current["snapshot_id"]!=old["snapshot_id"] and not current["entities"]
+        assert llm.await_count==1

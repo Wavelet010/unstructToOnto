@@ -194,10 +194,12 @@ class ReviewRegistry:
                          (session["review_id"], chunk_id)).fetchone()
         return json.loads(row["record_json"]) if row else blank(chunk_id)
 
-    def records(self, review_id, chunk_ids):
+    def records(self, review_id, chunk_ids, *, expected_layout=None):
         with self.ontologies._connect() as db:
             db.execute("BEGIN")
             session = self._session(db, review_id)
+            if expected_layout is not None and session.get("layout_revision",0)!=expected_layout:
+                raise ReviewConflict("Chunk layout changed during read; reload")
             return [self._record(db, session, cid) for cid in chunk_ids]
 
     def _validate_record_profile(self, db, record, cache=None):

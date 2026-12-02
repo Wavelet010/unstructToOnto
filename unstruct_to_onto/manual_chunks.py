@@ -68,6 +68,11 @@ def render(recipe, native, fingerprint_fn):
 def row_for(cid, recipe, native, fingerprint_fn, tokenizer=None):
     content,mappings=render(recipe,native,fingerprint_fn)
     rows=[native[p["native_chunk_id"]] for p in recipe]
+    for mapping,source in zip(mappings,rows):
+        # Native block/sidecar metadata describes the original chunk, not a
+        # guessed page-level position of this particular slice.
+        if source.get("sidecar") is not None:
+            mapping["native_sidecar"]=source["sidecar"]
     first=rows[0]
     row={"chunk_id":cid,"full_doc_id":first["full_doc_id"],"content":content,
          "chunk_order_index":first.get("chunk_order_index",0),
