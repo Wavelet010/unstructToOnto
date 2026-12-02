@@ -104,6 +104,9 @@ class ExtractionService:
                        "prompt_hash":prompt["prompt_hash"] if prompt else None,
                        "example_ids":prompt["example_ids"] if prompt else [],
                        "result":None,"error":None}
+            for key in ("parsed_source_span","section_id","parent_section_id","chunking_strategy","event_part","event_parts"):
+                if key in chunk:
+                    details["source"][key]=chunk[key]
             details["execution_key"] = fingerprint({"prompt":details["prompt_hash"],"model":details["model"],
                                                      "contract":"m5-evidence-jsonl-v1"})
             prepared.append((record,details))

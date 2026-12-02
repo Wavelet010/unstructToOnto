@@ -24,6 +24,7 @@ def event_regions(content, headings):
 def verify_pieces(text, pieces, tokenizer, limit):
     """Fail closed if a native split loses text, exceeds cap or invents offsets."""
     covered = 0
+    last_start = -1
     for piece in pieces:
         span = piece.get("_source_span")
         if not isinstance(span,dict) or type(span.get("start")) is not int or type(span.get("end")) is not int:
@@ -31,6 +32,9 @@ def verify_pieces(text, pieces, tokenizer, limit):
         start,end=span["start"],span["end"]
         if not 0<=start<end<=len(text) or text[start:end]!=piece["content"]:
             raise ValueError("Native event split changed source text")
+        if start<=last_start:
+            raise ValueError("Native event split offsets are not increasing")
+        last_start=start
         if start>covered and text[covered:start].strip():
             raise ValueError("Native event split omitted non-whitespace text")
         if len(tokenizer.encode(piece["content"]))>limit:
@@ -90,7 +94,9 @@ def retain_exact_source_spans(rows, parsed_text):
     """
     for row in rows:
         span=row.get("_source_span")
-        exact=(isinstance(span,dict) and type(span.get("start")) is int and type(span.get("end")) is int
+        sidecar=row.get("sidecar") or {}
+        generated=isinstance(sidecar,dict) and sidecar.get("type") in ("image","drawing","table","equation")
+        exact=(not generated and isinstance(span,dict) and type(span.get("start")) is int and type(span.get("end")) is int
                and 0<=span["start"]<span["end"]<=len(parsed_text)
                and parsed_text[span["start"]:span["end"]]==row.get("content"))
         if exact:

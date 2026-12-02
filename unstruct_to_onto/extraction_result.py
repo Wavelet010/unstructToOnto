@@ -63,7 +63,7 @@ def frozen_schemas(assignment):
     return schemas
 
 
-def locate(text, quote):
+def locate(text, quote, parsed_span=None):
     offsets = []
     cursor = 0
     while True:
@@ -76,8 +76,15 @@ def locate(text, quote):
             raise InvalidExtraction("Evidence is too ambiguous; use a longer quote")
     if not offsets:
         raise InvalidExtraction("Evidence must be an exact source substring")
-    return {"quote":quote, "spans":offsets, "ambiguous":len(offsets)>1,
-            "offset_basis":"parsed_chunk_content_unicode_codepoints"}
+    evidence = {"quote":quote, "spans":offsets, "ambiguous":len(offsets)>1,
+                "offset_basis":"parsed_chunk_content_unicode_codepoints"}
+    if (isinstance(parsed_span,dict) and parsed_span.get("basis")=="native_parsed_document_unicode_codepoints"
+        and type(parsed_span.get("start")) is int and type(parsed_span.get("end")) is int
+        and parsed_span["start"]>=0 and parsed_span["end"]-parsed_span["start"]==len(text)):
+        base=parsed_span["start"]
+        evidence["document_spans"]=[{"start":base+s["start"],"end":base+s["end"]} for s in offsets]
+        evidence["document_offset_basis"]=parsed_span["basis"]
+    return evidence
 
 
 def parse_result(raw, chunk, assignment):
@@ -127,9 +134,9 @@ def parse_result(raw, chunk, assignment):
     result = example.result.model_dump(mode="json")
     for entity in result["entities"]:
         entity["normalized_name_hint"] = normalize_entity_name(entity["name"])
-        entity["evidence"] = locate(text, entity["evidence"])
+        entity["evidence"] = locate(text, entity["evidence"], chunk.get("parsed_source_span"))
         for a in entity["attributes"]:
-            a["evidence"] = locate(text, a["evidence"])
+            a["evidence"] = locate(text, a["evidence"], chunk.get("parsed_source_span"))
     for r in result["relations"]:
-        r["evidence"] = locate(text, r["evidence"])
+        r["evidence"] = locate(text, r["evidence"], chunk.get("parsed_source_span"))
     return result

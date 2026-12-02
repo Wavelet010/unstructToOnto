@@ -4,6 +4,7 @@ import logging
 from starlette.concurrency import run_in_threadpool
 from .review_models import MatchBatch, ReviewAction
 from .extraction_registry import decision_key
+from .extraction_prompt import source_text, ExtractionInputError
 from .review_registry import ReviewConflict
 from .profile_validation import InvalidProfile
 from .chunks import DocumentNotReady, DocumentNotFound
@@ -42,6 +43,13 @@ class JobService:
         def items(records):
             return [{"chunk_id":r["chunk_id"],"expected_revision":r["revision"]} for r in records]
 
+        def usable(row):
+            try:
+                source_text(row)
+                return True
+            except ExtractionInputError:
+                return False
+
         try:
             session = await self.reviews.call("get",review_id)
             ids = session["chunk_ids"]
@@ -50,7 +58,7 @@ class JobService:
                     if not await update("matching"):
                         return
                     _,rows,records = await self.reviews.load(review_id,ids[offset:offset+20])
-                    pending = [r for row,r in zip(rows,records) if row["content"].strip() and
+                    pending = [r for row,r in zip(rows,records) if usable(row) and
                         r["state"]=="pending" and not r["locked"] and r["candidates"] is None and r["assignment"] is None]
                     if pending:
                         changed = await self.reviews.match(review_id,MatchBatch(chunks=items(pending)))
@@ -66,9 +74,9 @@ class JobService:
                     for offset in range(0,len(ids),20):
                         if not await update("confirming"):
                             return
-                        _,_,records = await self.reviews.load(review_id,ids[offset:offset+20])
-                        for r in records:
-                            if r["state"]=="draft" and not r["locked"] and r["assignment"] and (
+                        _,rows,records = await self.reviews.load(review_id,ids[offset:offset+20])
+                        for row,r in zip(rows,records):
+                            if usable(row) and r["state"]=="draft" and not r["locked"] and r["assignment"] and (
                                 r["assignment"]["origin"].startswith("automatic_") and r["assignment"]==r["proposal"]):
                                 if not await update("confirming"):
                                     return

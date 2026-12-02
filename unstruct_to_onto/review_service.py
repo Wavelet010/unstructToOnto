@@ -16,9 +16,14 @@ def expected_snapshot(session):
 
 def chunk_fingerprint(row):
     # Native original text and its source mapping, not the embedding text.
-    return fingerprint({k: row.get(k) for k in (
+    data = {k: row.get(k) for k in (
         "chunk_id", "full_doc_id", "content", "chunk_text", "heading", "heading_breadcrumb",
-        "sidecar", "chunk_order_index", "tokens", "file_path")})
+        "sidecar", "chunk_order_index", "tokens", "file_path")}
+    # Keep the legacy fingerprint for old chunks; new verified mappings are immutable inputs.
+    for key in ("parsed_source_span", "section_id", "parent_section_id", "chunking_strategy", "event_part", "event_parts"):
+        if key in row and (key == "parsed_source_span" or row.get("chunking_strategy") == "H"):
+            data[key] = row[key]
+    return fingerprint(data)
 
 
 class ReviewService:

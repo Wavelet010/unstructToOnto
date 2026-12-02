@@ -18,7 +18,7 @@ def source_text(chunk):
     # Original LightRAG text_chunks content, not its embedding_text or generated
     # multimodal descriptions. A text chunk may contain parser markup or tables.
     sidecar = chunk.get("sidecar") or {}
-    if isinstance(sidecar, dict) and sidecar.get("type") in ("image", "table", "equation"):
+    if isinstance(sidecar, dict) and sidecar.get("type") in ("image", "drawing", "table", "equation"):
         raise ExtractionInputError("Generated multimodal chunk is not original text; skip it or use a future modality-aware extractor")
     if not chunk["content"].strip():
         raise ExtractionInputError("Blank source chunk")
