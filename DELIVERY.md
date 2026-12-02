@@ -230,3 +230,8 @@
 - 已交付：单 review 完整当前有效贡献快照、显式版本化身份字段/复合键、保守同名消歧候选、属性多值保留/关系功能冲突、不同谓词与方向、全量逐事实证据、JSON 与类型化 Turtle（原 TripleConverter、Term/Triple、PROV-O 常量/document_triples）、预览快照 CAS 下载、局部重抽替换旧事实；原审核弹窗新增真实融合及下载面板，复用原认证/Button/Checkbox/Table/PaginationControls。未复制源数据或建立额外事实库，无 LLM/Embedding 调用。功能关系争议在 TTL 中仅 reify 并标记 asserted=false，不直接断言多目标。身份键 ASCII token 边界检查，仍非语义身份证明。
 - 自查：原 LightRAG 普通图谱按名称/节点对归并、来源限额/摘要以及前端非多重无向图均不符合完整事实契约，因此不直接复用普通图存储，也不重写分块/匹配/抽取；M7 应复用原图谱视图底层 Sigma/Graphology 和控制组件并适配有向多重图。导出仅保留紧凑审核引用，最终 SQLite 只核对 manifest；全量事实合并/序列化仍需内存，原存储与 SQLite 不具备共同事务，采用前后来源和完整 manifest 乐观验证。默认不自动合并同名，未持久化全局身份规则、未实现人工消歧确认与跨文档归并。TTL 原文字符偏移以解析后 chunk 为基准，不等于原文件位置；JSON 为完整业务无损导出首选。M6 当前完整指覆盖完成，不表示所有冲突解决或真实模型准确。
 - M7 接续优先级：1) 获取固定私有 LightRAG 完整 checkout，实际 apply 四份补丁、原前端依赖安装/类型检查/build、服务启动及浏览器验收；如无权限明确记录阻塞，不声称通过。2) 用真实本体、长中文文档和配置好的 Ollama/OpenAI compatible LLM/Embedding 跑完整 M1–M6，核验每个阶段、真实分数、提示词、证据与 JSON/TTL，记录性能/错误、失败重试及复杂文本边界。3) 补齐原方案仍缺失的本体/预设 CRUD 图形页面、自由文本试抽取 UI、上传时指定模式、全自动免审可选模式、持久化后台任务/进度、分块编辑/拆合、可选 LLM 精排、人工消歧和多文档治理（后两项按用户优先级），优先原文档管理/上传/任务组件，不造重复基础设施。4) 复用原 graph viewer 组件适配只读有向多重图，从 M6 快照读取实体与关系/证据，不让普通 RAG graph 合并吞谓词、自环或方向；再离线部署打包和真实验收。每轮继续记录已做/未做及测试。固定两上游 gitlink 不变，不引入 GPTONTO。
+
+## M7a / 本体管理与部署阻塞核查
+
+- 核查当前环境 git ls-remote 无法解析 github.com，目标 unstructToOnto 是公开仓库、固定 lightrag-edp 为私有仓库。Connector 可读固定源码但无法完成本地 git checkout 或拉取 Bun/Python 依赖；不向公开仓库复制完整私有源代码，不修改仓库可见性/凭证。M7 完整构建/真实服务仍未验收。
+- 0005 在原 DocumentManager 顶部添加真实本体管理 Dialog：TTL multipart 上传、版本替换、历史查看与原文下载、编辑 TTL、停用、历史恢复、显示类/属性/关系及兼容问题。沿用原 Axios 认证和 multipart 上传方式、原 Dialog/Table/Input/Textarea/Button；扩展已有请求 wrapper 支持 DELETE/FormData，不创建新认证。原接口版本 CAS 保护，未增加重复存储/CRUD 后端。补丁依赖 0002 已应用，待实际补丁链检查。

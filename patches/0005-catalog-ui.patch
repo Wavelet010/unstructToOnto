@@ -1,0 +1,175 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+@@ -549,11 +549,12 @@
+ 
+ // API methods
+ // Ontology review uses the same authenticated Axios instance and token renewal.
+-export const ontologyReviewRequest = async <T = unknown>(method: 'GET' | 'POST' | 'PUT', url: string, data?: unknown): Promise<T> => {
+-  if (!url.startsWith('/ontology/')) throw new Error('Invalid ontology API path')
+-  const response = await axiosInstance.request<T>({ method, url, data })
+-  return response.data
+-}
++export const ontologyReviewRequest = async <T = unknown>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, data?: unknown): Promise<T> => {
++  if (!url.startsWith('/ontology/')) throw new Error('Invalid ontology API path')
++  const response = await axiosInstance.request<T>({ method, url, data,
++    ...(data instanceof FormData ? { headers: { 'Content-Type': 'multipart/form-data' } } : {}) })
++  return response.data
++}
+ 
+ export const queryGraphs = async (
+   label: string,
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -15,7 +15,8 @@
+ import EmptyCard from '@/components/ui/EmptyCard'
+ import Checkbox from '@/components/ui/Checkbox'
+ import UploadDocumentsDialog from '@/components/documents/UploadDocumentsDialog'
+-import OntologyReviewDialog from '@/components/documents/OntologyReviewDialog'
++import OntologyReviewDialog from '@/components/documents/OntologyReviewDialog'
++import OntologyCatalogDialog from '@/components/documents/OntologyCatalogDialog'
+ import ClearDocumentsDialog from '@/components/documents/ClearDocumentsDialog'
+ import DeleteDocumentsDialog from '@/components/documents/DeleteDocumentsDialog'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -1440,7 +1441,8 @@
+             ) : !isSelectionMode ? (
+               <ClearDocumentsDialog onDocumentsCleared={handleDocumentsCleared} />
+             ) : null}
+-            <UploadDocumentsDialog
++            <OntologyCatalogDialog />
++            <UploadDocumentsDialog
+               onUploadBatchAccepted={() => startActivityProbe('upload')}
+               onDocumentsUploaded={async () => { refreshDocumentsThrottled() }}
+             />
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+@@ -0,0 +1,126 @@
++import { useState } from 'react'
++import Button from '@/components/ui/Button'
++import Input from '@/components/ui/Input'
++import Textarea from '@/components/ui/Textarea'
++import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog'
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++
++export type Scope = { ontology_id: string; version: string }
++export type Definition = { uri: string; labels: { value: string; lang?: string }[]; comment?: string; domain?: string; range?: string; domain_uris: string[]; range_uris: string[]; parent_uris: string[] }
++export type Schema = Scope & { matchable: boolean; issues: string[]; classes: Record<string, Definition>; datatype_properties: Record<string, Definition>; object_properties: Record<string, Definition>; created_at: string }
++type Summary = Scope & { matchable: boolean; issues: string[]; classes_count: number; datatype_properties_count: number; object_properties_count: number }
++type Version = Summary
++const enc = encodeURIComponent
++const root = '/ontology/schemas'
++export const schemaLabel = (d: Definition) => d.labels.find(l => l.lang === 'zh' || l.lang?.startsWith('zh-'))?.value || d.labels[0]?.value || d.uri.split(/[#/]/).pop() || d.uri
++export function downloadOntologyFile(name: string, content: string, type: string) {
++  const url = URL.createObjectURL(new Blob([content], { type }))
++  const link = document.createElement('a')
++  link.href = url; link.download = name; document.body.appendChild(link); link.click(); link.remove()
++  setTimeout(() => URL.revokeObjectURL(url), 1000)
++}
++
++function SchemaTable({ schema }: { schema: Schema }) {
++  return <div className="space-y-2">
++    <p className="text-sm break-all">版本 {schema.version} · {schema.matchable ? '可用于匹配' : '仅保存，暂不支持匹配'}</p>
++    {!!schema.issues.length && <div className="rounded border p-2 text-sm text-destructive">{schema.issues.map(i => <p key={i}>{i}</p>)}</div>}
++    {([['本体类',schema.classes],['数据属性',schema.datatype_properties],['对象关系',schema.object_properties]] as const).map(([title, defs]) =>
++      <details key={title} className="rounded border p-2"><summary>{title}（{Object.keys(defs).length}）</summary>
++        <Table><TableHeader><TableRow><TableHead>名称 / URI</TableHead><TableHead>约束 / 描述</TableHead></TableRow></TableHeader>
++          <TableBody>{Object.values(defs).map(d => <TableRow key={d.uri}><TableCell className="break-all">{schemaLabel(d)}<div className="text-xs">{d.uri}</div></TableCell><TableCell className="break-all text-xs">{d.parent_uris.length ? '父类：'+d.parent_uris.join('、') : ''}<div>{d.domain_uris.length ? 'Domain：'+d.domain_uris.join('、') : ''}</div><div>{d.range_uris.length ? 'Range：'+d.range_uris.join('、') : ''}</div>{d.comment}</TableCell></TableRow>)}</TableBody></Table>
++      </details>)}
++  </div>
++}
++
++export default function OntologyCatalogDialog() {
++  const [open,setOpen] = useState(false)
++  const [busy,setBusy] = useState(false)
++  const [error,setError] = useState('')
++  const [notice,setNotice] = useState('')
++  const [catalog,setCatalog] = useState<Summary[]>([])
++  const [id,setId] = useState('')
++  const [schema,setSchema] = useState<Schema|null>(null)
++  const [versions,setVersions] = useState<Version[]>([])
++  const [ttl,setTtl] = useState('')
++  const [ttlLoaded,setTtlLoaded] = useState(false)
++  const [file,setFile] = useState<File|null>(null)
++  const [dirty,setDirty] = useState(false)
++  const [editorKey,setEditorKey] = useState(0)
++  const active = catalog.find(s=>s.ontology_id===id)
++  async function run(fn:()=>Promise<void>) {
++    if(busy)return
++    setBusy(true);setError('');setNotice('')
++    try { await fn() } catch(e) { setError(errorMessage(e)) } finally { setBusy(false) }
++  }
++  async function refresh() {
++    const list=await request<Summary[]>('GET',root)
++    setCatalog(list)
++    return list
++  }
++  function reset(next='') {
++    setId(next);setSchema(null);setVersions([]);setFile(null);setTtl('');setTtlLoaded(false);setDirty(false);setEditorKey(k=>k+1)
++  }
++  function mayDiscard() { return !dirty || window.confirm('放弃尚未保存的 TTL 修改？') }
++  async function load(next:string,version?:string) {
++    const path=root+'/'+enc(next)
++    const history=await request<Version[]>('GET',path+'/versions')
++    const activeVersion=catalog.find(x=>x.ontology_id===next)?.version
++    const target=version??activeVersion??history[0]?.version
++    if(!target)throw new Error('本体没有历史版本')
++    const data=await request<Schema>('GET',path+'?version='+enc(target))
++    reset(next);setSchema(data);setVersions(history)
++  }
++  async function loadTtl() {
++    if(!schema)return
++    const raw=await request<string>('GET',root+'/'+enc(id)+'/ttl?version='+enc(schema.version))
++    setTtl(raw);setTtlLoaded(true);setFile(null);setDirty(false);setEditorKey(k=>k+1)
++  }
++  async function save() {
++    const target=id.trim()
++    if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(target))throw new Error('本体 ID 须为 1–80 个安全 ASCII 字符')
++    if(!file&&!ttlLoaded)throw new Error('请选择 TTL 文件或打开历史 TTL 编辑器')
++    if(active && !window.confirm('发布新版本会使引用旧版本的匹配审核或预设失效，确认发布？'))return
++    const body=new FormData()
++    body.append('ontology_id',target)
++    body.append('file',file??new File([ttl],target+'.ttl',{type:'text/turtle'}))
++    if(active)body.append('expected_version',active.version)
++    const result=await request<Schema>('POST',root,body)
++    const history=await request<Version[]>('GET',root+'/'+enc(target)+'/versions')
++    await refresh();reset(target);setSchema(result);setVersions(history)
++    setNotice('已保存 '+result.version.slice(0,12)+(result.matchable?'':'；此版本有不支持的本体约束，请检查详情'))
++  }
++  async function deactivate() {
++    if(!active||!window.confirm('停用本体 '+id+'？历史 TTL 与抽取记录保留，引用该版本的任务不能继续。'))return
++    await request('DELETE',root+'/'+enc(id)+'?expected_version='+enc(active.version))
++    await refresh();setNotice('已停用；历史版本仍可按 ID 查询')
++  }
++  function changeOpen(next:boolean) {
++    if(busy||(!next&&!mayDiscard()))return
++    setOpen(next)
++    if(next)void run(async()=>{reset();await refresh()})
++  }
++  return <Dialog open={open} onOpenChange={changeOpen}>
++    <DialogTrigger asChild><Button size="sm" variant="outline">本体管理</Button></DialogTrigger>
++    <DialogContent className="w-[94vw] max-w-[94vw] max-h-[90vh] overflow-y-auto">
++      <DialogHeader><DialogTitle>本体管理</DialogTitle><DialogDescription>上传、查看、更新或停用 TTL。本体历史版本不可变，原文可下载。</DialogDescription></DialogHeader>
++      {error&&<p role="alert" className="text-destructive whitespace-pre-wrap break-all">{error}</p>}
++      {notice&&<p role="status" className="text-sm">{notice}</p>}
++      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void run(async()=>{await refresh()})}>刷新</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>{if(mayDiscard())reset()}}>新建本体</Button></div>
++      <Table><TableHeader><TableRow><TableHead>ID</TableHead><TableHead>类 / 属性 / 关系</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{catalog.map(s=><TableRow key={s.ontology_id}><TableCell className="break-all">{s.ontology_id}<div className="text-xs">{s.version.slice(0,12)}</div></TableCell><TableCell>{s.classes_count} / {s.datatype_properties_count} / {s.object_properties_count}</TableCell><TableCell>{s.matchable?'可用':'不兼容'}</TableCell><TableCell><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(mayDiscard())void run(()=>load(s.ontology_id,s.version))}}>详情</Button></TableCell></TableRow>)}</TableBody></Table>
++      <section className="rounded border p-3 space-y-2">
++        <label className="text-sm">本体 ID（新建、更新或查询已停用本体）<Input value={id} disabled={busy} onChange={e=>{if(mayDiscard())reset(e.target.value)}} /></label>
++        <div className="flex gap-2 flex-wrap"><Button size="sm" variant="outline" disabled={busy||!id.trim()} onClick={()=>{if(mayDiscard())void run(()=>load(id.trim()))}}>查询历史</Button>
++          <Button size="sm" variant="outline" disabled={busy||!schema||dirty} onClick={()=>void run(loadTtl)}>打开原始 TTL</Button>
++          <Button size="sm" variant="outline" disabled={busy||!schema} onClick={()=>void run(async()=>{if(schema)downloadOntologyFile(id+'-'+schema.version.slice(0,12)+'.ttl',await request<string>('GET',root+'/'+enc(id)+'/ttl?version='+enc(schema.version)),'text/turtle')})}>下载原始版本</Button>
++          <Button size="sm" variant="outline" disabled={busy||!active} onClick={()=>void run(deactivate)}>停用</Button></div>
++        <label className="text-sm">选择 .ttl 文件<Input key={editorKey} type="file" accept=".ttl,text/turtle" disabled={busy} onChange={e=>{const f=e.target.files?.[0]??null;setFile(f);setDirty(!!f||ttlLoaded)}}/></label>
++        {ttlLoaded&&<label className="text-sm">TTL 编辑（选择文件时优先上传文件）<Textarea rows={12} value={ttl} disabled={busy||!!file} onChange={e=>{setTtl(e.target.value);setDirty(true)}}/></label>}
++        <Button disabled={busy||!id.trim()||(!file&&!ttlLoaded)} onClick={()=>void run(save)}>{active?'发布版本':'上传 / 恢复版本'}</Button>
++        {!!versions.length&&<details><summary>历史版本（{versions.length}）</summary>{versions.map(v=><div key={v.version} className="flex items-center gap-2 text-xs break-all"><span>{v.version}{active?.version===v.version?' · 当前':''}</span><Button variant="ghost" size="sm" disabled={busy} onClick={()=>{if(mayDiscard())void run(()=>load(id,v.version))}}>查看</Button></div>)}</details>}
++        {schema&&<SchemaTable schema={schema}/>}
++      </section>
++    </DialogContent>
++  </Dialog>
++}
