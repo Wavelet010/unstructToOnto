@@ -39,3 +39,9 @@ PUT /reviews/{review_id}/chunks/{chunk_id}:
 
 ## 测试
 新增 tests/test_reviews.py，覆盖双路实际 FAISS、批量向量、锁与并发 revision、手选 TopK 外预设、配置修改与示例排除、范围授权、版本/源文档变化、低分、严格/扩展/固定、失败回滚。实际结果见 DELIVERY.md。
+
+## 原 LightRAG 审核入口（源码补丁，实际构建待验收）
+
+新增 patches/0002-review-ui.patch，在原 DocumentManager 的 processed + metadata.skip_kg 文档行添加“本体匹配审核”，复用现有 Dialog/Table/Checkbox/Select/Button/PaginationControls、原 Axios 认证及续签。仅新建缺失的审核交互，真实调用 M4 API：任务选择与建立、原文分页、两路实际分数、任意授权预设手选、批量匹配/预设、人工范围编辑、确认/锁定/恢复/跳过。未制作单独文档管理页。当前本体/预设配置仍需 M2/M3 API，后续 M7 增加管理入口。
+
+在有私有子模块权限的环境先 `bash scripts/apply-lightrag-patches.sh`，再按原 LightRAG 前端构建方法从 fixed-pkg/lightrag/lightrag_webui 构建并使用原 server。页面编译、交互和端到端仍待实际运行，不标记已验收。补丁不直接改 gitlink。

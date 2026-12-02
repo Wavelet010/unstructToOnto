@@ -134,3 +134,8 @@
 
 - 原 LightRAG utils_pipeline.py 已实现文档前缀/顺序 chunk ID，不需另写 ID 生成器。保留 M1 的归属校验。
 - 手工动作与 final 不再读取所有有效预设（仅匹配时才读取 eligible 列表）；本体停用映射为冲突而非继续抽取。新增 tests/test_reviews.py，覆盖实际 FAISS、同批只一次 query、锁、revision、手选、batch、源和版本失效、strict/expand/fixed、无命中、异常；docs/M4-review.md 说明 API 和遗留风险。待实际 CI 结果。
+
+## M4e / 回归通过及首个真实 UI 入口
+
+- [CI 46801062870](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801062870) 验证 `78525fa722eba9e35b1a7ea0fa35ad165df7cfc9`：52 passed, 103 warnings in 3.88s，adapter-tests、trustgraph-source-check 均成功。真实 FAISS/RDFLib/SQLite/FastAPI；使用可控测试向量和模拟原存储契约。
+- 为避免原方案界面长期推迟，新增 patches/0002-review-ui.patch，扩展原 DocumentManager 而非重写，复用原组件与认证 Axios。真实 API 驱动审核；不是 mock 页面。仅有源代码/补丁，未检出完整私有 LightRAG 前端，不声称编译/页面验收。仍需 M2/M3 管理 UI，M7 完整上传/图谱/部署联调。
