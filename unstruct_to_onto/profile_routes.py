@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from .ontology_registry import OntologyNotFound
 from .ontology_schema import InvalidOntology
 from .ontology_index import IncompatibleScope, IndexUnavailable
-from .profile_models import StrictModel, Identifier, Version, ProfileWrite, ProfileCopy
+from .profile_models import StrictModel, Identifier, Version, ProfileWrite, ProfileCopy, ProfileConfig
 from .profile_registry import ProfileNotFound, ProfileConflict
 from .profile_validation import InvalidProfile
 
@@ -55,6 +55,10 @@ def create_profile_routes(get_profiles, get_profile_index):
                 [(p["profile_id"], p["version"]) for p in current_profiles]):
             raise HTTPException(409, "Scope or profile changed during matching; retry")
         return result
+
+    @router.post("/validate")
+    async def validate_draft(config: ProfileConfig):
+        return await call("validate_draft", config)
 
     @router.put("/{profile_id}")
     async def put_profile(profile_id: Identifier, request: ProfileWrite):

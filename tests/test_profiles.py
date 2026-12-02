@@ -233,3 +233,20 @@ def test_datatype_lexical_validation():
                          (1, XSD.boolean), ("2026-13-01", XSD.date), (42, XSD.string)]:
         with pytest.raises(InvalidProfile):
             validate_literal(value, {"range_uris": [str(dtype)]})
+
+
+def test_draft_validation_does_not_publish(rag):
+    with client_for(rag) as client:
+        version=upload(client)["version"]
+        cfg=config(version)
+        result=client.post("/ontology/profiles/validate",json=cfg)
+        assert result.status_code==200,result.text
+        assert result.json()["name"]==cfg["name"]
+        assert client.get("/ontology/profiles").json()==[]
+        bad=deepcopy(cfg)
+        bad["examples"][0]["result"]["entities"][0]["evidence"]="not in source"
+        assert client.post("/ontology/profiles/validate",json=bad).status_code==422
+        bad=deepcopy(cfg)
+        bad["ontologies"][0]["version"]="0"*64
+        assert client.post("/ontology/profiles/validate",json=bad).status_code==409
+        assert client.get("/ontology/profiles").json()==[]

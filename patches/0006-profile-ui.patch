@@ -256,7 +256,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 new file mode 100644
 --- /dev/null
 +++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,51 @@
 +import Checkbox from '@/components/ui/Checkbox'
 +
 +export type Scope = { ontology_id: string; version: string }
@@ -266,14 +266,14 @@ new file mode 100644
 +export const label = (d:Definition) => d.labels.find(l=>l.lang==='zh'||l.lang?.startsWith('zh-'))?.value || d.labels[0]?.value || d.uri.split(/[#/]/).pop() || d.uri
 +const toggle = (xs:string[],value:string,yes:boolean) => yes ? Array.from(new Set([...xs,value])) : xs.filter(x=>x!==value)
 +
-+function ancestors(schema:SchemaLike,uri:string) {
++function ancestors(schema:Pick<SchemaLike,'classes'>,uri:string) {
 +  const classes = new Map(Object.values(schema.classes).map(c=>[c.uri,c]))
 +  const lineage = new Set<string>()
 +  let node = classes.get(uri)
 +  while(node&&!lineage.has(node.uri)){lineage.add(node.uri);node=classes.get(node.parent_uris?.[0]??'')}
 +  return lineage
 +}
-+export function validAttributes(schema:SchemaLike,cls:Definition) {
++export function validAttributes(schema:Pick<SchemaLike,'classes'|'datatype_properties'>,cls:Definition) {
 +  const lineage=ancestors(schema,cls.uri)
 +  return Object.values(schema.datatype_properties).filter(a=>(a.domain_uris??[]).every(d=>lineage.has(d)))
 +}
@@ -291,18 +291,19 @@ new file mode 100644
 +  }
 +  return <div className="space-y-2">
 +    {schemas.map(schema=>{const sel=value.find(s=>s.ontology_id===schema.ontology_id&&s.version===schema.version)
-+      return <details key={schema.ontology_id+'@'+schema.version} className="border rounded p-2"><summary>{schema.ontology_id} · {schema.version.slice(0,10)}</summary>
++      const stale=value.some(s=>s.ontology_id===schema.ontology_id&&s.version!==schema.version)
++      return <details key={schema.ontology_id+'@'+schema.version} className="border rounded p-2"><summary>{schema.ontology_id} · {schema.version.slice(0,10)}{stale?' · 请先移除旧版本范围':''}</summary>
 +        {Object.values(schema.classes).map(c=>{const item=sel?.classes.find(x=>x.uri===c.uri)
 +          return <div key={c.uri} className="mt-2">
-+            <label className="flex items-center gap-2"><Checkbox disabled={disabled} checked={!!item} onCheckedChange={v=>change(schema,s=>{
++            <label className="flex items-center gap-2"><Checkbox disabled={disabled||stale} checked={!!item} onCheckedChange={v=>change(schema,s=>{
 +              const classes=v===true?[...s.classes,{uri:c.uri,attributes:[]}]:s.classes.filter(x=>x.uri!==c.uri)
 +              return {...s,classes,relations:s.relations.filter(uri=>{const rel=Object.values(schema.object_properties).find(r=>r.uri===uri);return !!rel&&validRelation(schema,rel,classes.map(x=>x.uri))})}
 +            })}/>{label(c)} <span className="text-xs break-all">{c.uri}</span></label>
-+            {item&&<div className="pl-6">{validAttributes(schema,c).map(a=><label key={a.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={disabled} checked={item.attributes.includes(a.uri)} onCheckedChange={v=>change(schema,s=>({...s,classes:s.classes.map(x=>x.uri===c.uri?{...x,attributes:toggle(x.attributes,a.uri,v===true)}:x)}))}/>{label(a)} <span className="text-xs break-all">{a.uri}</span></label>)}</div>}
++            {item&&<div className="pl-6">{validAttributes(schema,c).map(a=><label key={a.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={disabled||stale} checked={item.attributes.includes(a.uri)} onCheckedChange={v=>change(schema,s=>({...s,classes:s.classes.map(x=>x.uri===c.uri?{...x,attributes:toggle(x.attributes,a.uri,v===true)}:x)}))}/>{label(a)} <span className="text-xs break-all">{a.uri}</span></label>)}</div>}
 +          </div>
 +        })}
 +        <h4 className="font-medium mt-3">对象关系</h4>
-+        {Object.values(schema.object_properties).map(r=>{const usable=validRelation(schema,r,sel?.classes.map(c=>c.uri)??[]);return <label key={r.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={disabled||!usable} checked={!!sel?.relations.includes(r.uri)} onCheckedChange={v=>change(schema,s=>({...s,relations:toggle(s.relations,r.uri,v===true)}))}/>{label(r)} · {r.domain||'*'} → {r.range||'*'}{!usable?'（先选两端类型）':''}</label>})}
++        {Object.values(schema.object_properties).map(r=>{const usable=validRelation(schema,r,sel?.classes.map(c=>c.uri)??[]);return <label key={r.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={disabled||stale||!usable} checked={!!sel?.relations.includes(r.uri)} onCheckedChange={v=>change(schema,s=>({...s,relations:toggle(s.relations,r.uri,v===true)}))}/>{label(r)} · {r.domain||'*'} → {r.range||'*'}{!usable?'（先选两端类型）':''}</label>})}
 +      </details>
 +    })}
 +  </div>
@@ -311,7 +312,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 new file mode 100644
 --- /dev/null
 +++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,152 @@
 +import { useState } from 'react'
 +import Button from '@/components/ui/Button'
 +import Input from '@/components/ui/Input'
@@ -383,7 +384,7 @@ new file mode 100644
 +    populate(selected,list,active?.version??null)
 +  }
 +  function serialized():Config {
-+    return {...config,ontologies:config.ontologies.filter(o=>o.classes.length||o.relations.length),
++    return {...config,keywords:Array.from(new Set(config.keywords.map(k=>k.trim()).filter(Boolean))),ontologies:config.ontologies.filter(o=>o.classes.length||o.relations.length),
 +      examples:examples.map(({resultJson,...e})=>({...e,result:JSON.parse(resultJson)}))}
 +  }
 +  async function save() {
@@ -412,10 +413,9 @@ new file mode 100644
 +  async function importConfig(file:File) {
 +    if(file.size>8*1024*1024)throw new Error('预设文件超过8 MiB')
 +    const obj=JSON.parse(await file.text())
-+    const c=obj.config??obj
-+    if(!c||typeof c.name!=='string'||!Array.isArray(c.ontologies)||!Array.isArray(c.examples))throw new Error('预设 JSON 格式错误')
-+    // Draft only; backend validation on publish remains mandatory.
-+    setConfig({...empty(),...c});setExamples(c.examples.map(exampleDraft));setDirty(true);setTrial(null)
++    const c=await request<Config>('POST',path+'/validate',obj?.config??obj)
++    // Validate with M3 before rendering any imported shape; save still uses CAS.
++    setConfig(c);setExamples(c.examples.map(exampleDraft));setDirty(true);setTrial(null)
 +  }
 +  async function runTrial(previewOnly:boolean) {
 +    if(!version||dirty)throw new Error('请先保存或选择一个历史版本')

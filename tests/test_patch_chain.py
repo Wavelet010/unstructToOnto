@@ -69,7 +69,8 @@ def test_real_review_ui_patch_chain(tmp_path):
     repo.mkdir()
     git(repo,"init","-q")
     selected=[]
-    for name in ("0002-review-ui.patch","0003-extraction-ui.patch","0004-fusion-ui.patch"):
+    for name in ("0002-review-ui.patch","0003-extraction-ui.patch","0004-fusion-ui.patch",
+                 "0005-catalog-ui.patch","0006-profile-ui.patch"):
         content=(root/"patches"/name).read_text()
         blocks=["diff --git "+s for s in content.split("diff --git ")[1:]]
         only=[b for b in blocks if "/components/documents/Ontology" in b.splitlines()[0]]
@@ -85,3 +86,7 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "OntologyExtractionPanel" in parent and "OntologyFusionPanel" in parent
     assert "PaginationControls" in fusion and "expected_snapshot_id" in fusion
     assert (directory/"OntologyExtractionPanel.tsx").exists()
+    assert "OntologyScopeEditor" in parent
+    assert "validAttributes" in fusion
+    assert (directory/"OntologyCatalogDialog.tsx").exists()
+    assert "OntologyScopeEditor" in (directory/"OntologyProfileDialog.tsx").read_text()

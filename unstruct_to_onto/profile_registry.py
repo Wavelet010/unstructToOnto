@@ -130,6 +130,16 @@ class ProfileRegistry:
             config = config.model_copy(update={"name": name})
         return self.put(target_id, config, create_only=True)
 
+    def validate_draft(self, config):
+        data = config.model_dump_json().encode("utf-8")
+        if len(data) > 8 * 1024 * 1024:
+            raise InvalidProfile("Profile exceeds 8 MiB")
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            schemas = self._schemas(db, config, require_active=True)
+            validate_profile(config, schemas)
+            return config.model_dump(mode="json")
+
     def preview(self, profile_id, version=None):
         """Resolve frozen definitions for prompt construction; no model call."""
         with self.ontologies._connect() as db:
