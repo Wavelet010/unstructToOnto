@@ -10,12 +10,14 @@ from .review_registry import ReviewRegistry, ReviewConflict, ReviewNotFound
 from .review_service import ReviewService
 
 
-def create_review_routes(rag, get_profiles, get_index, get_profile_index):
+def create_review_routes(rag, get_profiles, get_index, get_profile_index, runtime=None):
     router = APIRouter()
     service = None
 
     def get_service():
         nonlocal service
+        if runtime is not None:
+            return runtime.reviews()
         if service is None:
             service = ReviewService(rag, ReviewRegistry(get_profiles()), get_index(), get_profile_index())
         return service
@@ -65,5 +67,5 @@ def create_review_routes(rag, get_profiles, get_index, get_profile_index):
         return await invoke("final", review_id, chunk_id)
 
     from .extraction_routes import create_extraction_routes
-    router.include_router(create_extraction_routes(rag,get_service))
+    router.include_router(create_extraction_routes(rag,get_service,runtime=runtime))
     return router

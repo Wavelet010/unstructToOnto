@@ -1,10 +1,9 @@
 """Authenticated schema CRUD and chunk-to-ontology matching."""
-from pathlib import Path
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
-from .ontology_registry import OntologyRegistry, OntologyNotFound, OntologyConflict
+from .ontology_registry import OntologyNotFound, OntologyConflict
 from .ontology_schema import InvalidOntology
 from .chunks import DocumentNotFound, DocumentNotReady, list_prepared_chunks, _snapshot
 
@@ -19,38 +18,12 @@ class MatchRequest(BaseModel):
 
 def create_schema_routes(rag):
     router = APIRouter()
-    registry = None
-    index = None
-    profiles = None
-    profile_index = None
-
-    def get_registry():
-        nonlocal registry
-        if registry is None:
-            # Same workspace directory convention as LightRAG's JsonKVStorage.
-            registry = OntologyRegistry(Path(rag.working_dir) / (rag.workspace or "") / "ontology-registry.sqlite3")
-        return registry
-
-    def get_index():
-        nonlocal index
-        if index is None:
-            from .ontology_index import OntologyIndex
-            index = OntologyIndex(rag.embedding_func)
-        return index
-
-    def get_profiles():
-        nonlocal profiles
-        if profiles is None:
-            from .profile_registry import ProfileRegistry
-            profiles = ProfileRegistry(get_registry())
-        return profiles
-
-    def get_profile_index():
-        nonlocal profile_index
-        if profile_index is None:
-            from .profile_index import ProfileIndex
-            profile_index = ProfileIndex(get_index())
-        return profile_index
+    from .runtime import get_runtime
+    runtime = get_runtime(rag)
+    get_registry = runtime.registry
+    get_index = runtime.index
+    get_profiles = runtime.profiles
+    get_profile_index = runtime.profile_index
 
     async def registry_call(method, *args):
         try:
@@ -144,5 +117,5 @@ def create_schema_routes(rag):
     from .profile_routes import create_profile_routes
     router.include_router(create_profile_routes(get_profiles, get_profile_index))
     from .review_routes import create_review_routes
-    router.include_router(create_review_routes(rag, get_profiles, get_index, get_profile_index))
+    router.include_router(create_review_routes(rag, get_profiles, get_index, get_profile_index, runtime=runtime))
     return router

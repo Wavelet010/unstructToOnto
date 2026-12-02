@@ -42,19 +42,22 @@ class JobRegistry:
             raise ReviewNotFound("Document job not found")
         return row
 
+    def _create(self, db, review_id, operation):
+        session = self.reviews._session(db,review_id)
+        self.reviews._current_scope(db,session)
+        if db.execute("SELECT 1 FROM review_jobs WHERE review_id=? AND state IN ('queued','running','cancel_requested')",(review_id,)).fetchone():
+            raise ReviewConflict("A document job is already active")
+        job_id = uuid.uuid4().hex
+        progress = {"total":len(session["chunk_ids"]),"scanned":0,"matched":0,
+                    "auto_confirmed":0,"extracted":0,"skipped":0,"reused":0,"failed":0}
+        db.execute("""INSERT INTO review_jobs(job_id,review_id,operation,state,phase,progress_json)
+                      VALUES (?,?,?,'queued','queued',?)""",(job_id,review_id,operation,canonical(progress)))
+        return self.view(self._row(db,review_id,job_id))
+
     def create(self, review_id, operation):
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            session = self.reviews._session(db,review_id)
-            self.reviews._current_scope(db,session)
-            if db.execute("SELECT 1 FROM review_jobs WHERE review_id=? AND state IN ('queued','running','cancel_requested')",(review_id,)).fetchone():
-                raise ReviewConflict("A document job is already active")
-            job_id = uuid.uuid4().hex
-            progress = {"total":len(session["chunk_ids"]),"scanned":0,"matched":0,
-                        "auto_confirmed":0,"extracted":0,"skipped":0,"reused":0,"failed":0}
-            db.execute("""INSERT INTO review_jobs(job_id,review_id,operation,state,phase,progress_json)
-                          VALUES (?,?,?,'queued','queued',?)""",(job_id,review_id,operation,canonical(progress)))
-            return self.view(self._row(db,review_id,job_id))
+            return self._create(db,review_id,operation)
 
     def claim(self, review_id, job_id):
         with self.ontologies._connect() as db:

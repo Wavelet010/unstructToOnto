@@ -75,19 +75,22 @@ class ReviewRegistry:
             raise ReviewConflict("Profile is outside review scope")
         return profile
 
-    def create(self, document_id, source, chunk_ids, schemas, config):
+    def _create(self, db, document_id, source, chunk_ids, schemas, config):
         scope = [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in schemas]
         session = {"review_id": uuid.uuid4().hex, "document_id": document_id,
                    "source_revision": source, "chunk_ids": list(chunk_ids),
                    "scope": scope, "config": config}
+        self._current_scope(db, session)
+        if config["fixed_profile"]:
+            self._active_profile(db, session, config["fixed_profile"])
+        db.execute("INSERT INTO review_sessions(review_id,document_id,session_json) VALUES (?,?,?)",
+                   (session["review_id"], document_id, canonical(session)))
+        return self._session(db, session["review_id"])
+
+    def create(self, document_id, source, chunk_ids, schemas, config):
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            self._current_scope(db, session)
-            if config["fixed_profile"]:
-                self._active_profile(db, session, config["fixed_profile"])
-            db.execute("INSERT INTO review_sessions(review_id,document_id,session_json) VALUES (?,?,?)",
-                       (session["review_id"], document_id, canonical(session)))
-            return self._session(db, session["review_id"])
+            return self._create(db, document_id, source, chunk_ids, schemas, config)
 
     def get(self, review_id):
         with self.ontologies._connect() as db:

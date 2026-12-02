@@ -268,3 +268,8 @@
 - JobRegistry/JobService 复用已有 SQLite 与 M4/M5/M6，使用原 FastAPI BackgroundTasks（原上传也采用），不复制模型队列、不重写分块/抽取/归并。任务状态与进度保存、每 review 一个活动任务、按批取消、显式放弃、失败继续复用当前成功块。match 默认不确认；auto 明确确认才采用未修改自动建议，人工草稿/空文本/无候选暂停。没有常驻重启自动恢复 worker；放弃后已发出的模型请求可能完成，旧 job 不再开始下一批；M5 残留 running attempt 另行处理。TestClient background task 契约测试并非真实异步吞吐测试。
 - 新增 scripts/install-api.sh、scripts/build-webui.sh、scripts/smoke-live.py 与 docs/M7-integration.md。真实烟测使用唯一合成记录，显式 --allow-write；检查原生上传/track、匹配、人工与免审、原文偏移、JSON/TTL 与12个已知事实对覆盖率，不自动删除数据。脚本未实际对真实服务运行，完整 TypeScript 类型检查、Vite 构建、实际原服务和 LLM/Embedding 仍未执行：当前环境 github.com DNS 不通，目标仓库公开而固定 LightRAG 私有，默认 CI token 无权检出，无实际模型服务。未改权限或复制完整私有源码。
 - M7 未完成，不勾选总体里程碑。下一轮优先：1) 在有访问权的真实环境执行 install-api/build-webui/serve/smoke，修复实际构建与模型运行问题；2) 接入原 UploadDocumentsDialog/原 upload multipart/track_status，上传时保存版本化本体授权/预设/模式及人工或免审策略，原处理完成后可靠建立 review/job（不能因页面关闭丢失；不可重写原上传/分块）；3) 原 GraphViewer/Sigma/Graphology 有向多重边只读投影（同对实例多个谓词、方向、自环与证据），保留原图谱控制/属性查看；4) 原长文档块编辑拆合及可选 LLM 精排；5) 对接固定 LightRAG 原 deploy/Dockerfile.base/build-offline.sh/compose，新增适配层及依赖，实际离线构建部署验收。跨文档归并、消歧人工确认、页面级原文件证据映射仍待后续。不引入 GPTONTO，不将模拟测试计作真实验收。
+
+## M7 第二批 a / 持久化上传意图和原子任务衔接
+
+- 原 upload pipeline_index_file 并发时可提前返回，不能把返回当作 processed。新增原 track_id 驱动的版本化上传意图登记、native doc_status/原 chunk 读取轮询、同事务创建 review+首个 job 及链接。默认人工待审核(match)，明确 auto；上传配置冻结本体版本、固定预设版本；失效/重复/失败不抽取。异常恢复显式 retry，claim token 防止旧 worker 再创建；已链接任务沿用原 job 控制。所有真实工作复用 M4/M5/M7，Runtime 共享原 registry/index/services，未增模型队列、未复制文档。
+- 本提交后端核心；下一提交接原 multipart hook、UI、回归。当前未验证真实 native 服务。

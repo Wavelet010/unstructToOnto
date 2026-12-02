@@ -12,12 +12,14 @@ class JobRequest(StrictModel):
     operation: Literal["match","extract","auto"]
 
 
-def create_job_routes(get_extraction_service, extract_batch):
+def create_job_routes(get_extraction_service, extract_batch, get_job_service=None):
     router = APIRouter()
     service = None
 
     def get_service():
         nonlocal service
+        if get_job_service is not None:
+            return get_job_service()
         if service is None:
             extraction = get_extraction_service()
             service = JobService(extraction,JobRegistry(extraction.reviews.registry),extract_batch)
