@@ -1,6 +1,6 @@
 # unstructToOnto
 
-非结构化文档 → 本体约束实例、属性、关系及证据。以指定 LightRAG EDP 版本和 TrustGraph 为唯一上游。当前为分阶段开发，**不是可直接运行的完整应用**。
+非结构化文档 → 本体约束实例、属性、关系及证据。以指定 LightRAG EDP 版本和 TrustGraph 为唯一上游。当前 M1–M6 后端与 M7 第一批管理/任务界面已接入；**完整原服务/前端/真实模型及离线部署仍未验收**。各阶段历史状态见 DELIVERY.md；当前使用入口见 M7 文档。
 
 ```bash
 git clone --recurse-submodules https://github.com/Wavelet010/unstructToOnto.git
@@ -53,3 +53,5 @@ M6 最终回归：[CI 46805756265](https://github.com/Wavelet010/unstructToOnto/
 ## M7 第一批：管理 UI 与文档任务
 
 [真实构建与验收入口](docs/M7-integration.md)：在原文档工具栏新增本体/预设管理，复用范围编辑；文档级持久化匹配/抽取/明确免审任务；提供原 UI TypeScript/Vite 构建和实际服务 smoke 脚本。**尚未完成完整私有源码构建及真实模型验收**，上传时选模式、图谱与离线镜像仍待后续。
+
+M7 第一批最终回归：[CI 46812830779](https://github.com/Wavelet010/unstructToOnto/actions/runs/46812830779) **96 tests passed**，七份补丁格式、实际新增 UI 顺序 apply、TrustGraph 源码一致性成功。M7 整体仍未完成。

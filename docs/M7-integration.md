@@ -41,3 +41,7 @@ python scripts/smoke-live.py --url http://127.0.0.1:9621 --allow-write
 
 ## M7 后续缺口
 真实源码 checkout/完整前端编译、浏览器验收、真实服务及模型运行、原上传界面选择本体抽取策略及任务衔接、原有向多重图展示、块编辑拆合、LLM 精排、人工消歧/跨文档、实际离线镜像验收。当前模块通过的测试数和提交见 DELIVERY.md。
+
+## 本轮验证
+
+[CI 46812830779](https://github.com/Wavelet010/unstructToOnto/actions/runs/46812830779)（代码 `ee353f0389c8dc708f3737ada7a4d33a634bfb43`）：96 passed, 184 warnings in 13.99s；两个任务均通过，七份补丁格式与新增 UI 真实 Git 应用成功，固定 TrustGraph 源码一致性通过。逐段核对固定 LightRAG 源码及补丁链全部33处 hunk 上下文吻合。未执行完整私有 checkout/tsc/Vite/浏览器/真实模型 smoke。本轮 M7 第一批完成，不代表 M7 总体验收完成。
