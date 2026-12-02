@@ -97,7 +97,8 @@ class UploadRegistry:
     def list(self,offset=0,limit=20):
         with self.ontologies._connect() as db:
             rows=db.execute("SELECT * FROM ontology_uploads ORDER BY rowid DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
-            return [self._view(db,r) for r in rows]
+            total=db.execute("SELECT count(*) FROM ontology_uploads").fetchone()[0]
+            return {"items":[self._view(db,r) for r in rows],"total":total}
 
     def claim(self,track_id):
         with self.ontologies._connect() as db:

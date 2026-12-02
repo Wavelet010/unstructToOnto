@@ -273,3 +273,8 @@
 
 - 原 upload pipeline_index_file 并发时可提前返回，不能把返回当作 processed。新增原 track_id 驱动的版本化上传意图登记、native doc_status/原 chunk 读取轮询、同事务创建 review+首个 job 及链接。默认人工待审核(match)，明确 auto；上传配置冻结本体版本、固定预设版本；失效/重复/失败不抽取。异常恢复显式 retry，claim token 防止旧 worker 再创建；已链接任务沿用原 job 控制。所有真实工作复用 M4/M5/M7，Runtime 共享原 registry/index/services，未增模型队列、未复制文档。
 - 本提交后端核心；下一提交接原 multipart hook、UI、回归。当前未验证真实 native 服务。
+
+## M7 第二批 b / 原上传入口与任务状态 UI
+
+- 0008 仅改原 multipart upload 增加 ontology_plan（验证后强制 skip_graph，文件写入成功后登记原 track，登记失败清理本次文件；原入队 slot、校验、分块、文件上传和处理不改）。使用同一 BackgroundTasks 追加 handoff，release slot 后等待 native processed。原 Axios uploadDocument、UploadDocumentsDialog 批处理/进度/分块控制复用，新增选择本体/模式/固定预设/明确免审选项。默认人工审核；本体版本随请求提交，不依赖浏览器等待。
+- 原 DocumentManager 工具栏增加本体上传任务状态（原分页、表格、Dialog；每3秒刷新），显示 track、首个 job 与审核 ID，失败或残留可显式重新衔接；不重复上传，不自动重建已关联审核。原文档审核页继续作为正式任务操作入口。待回归/完整原服务验证。

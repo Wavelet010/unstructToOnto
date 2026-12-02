@@ -1,0 +1,287 @@
+diff --git a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+--- a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
++++ b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+@@ -2622,6 +2622,7 @@
+         chunking: Optional[str] = Form(None),
+         profile: Optional[str] = Form(None),
+         skip_graph: bool = Form(False),
++        ontology_plan: Optional[str] = Form(None),
+     ):
+         """
+         Upload a file to the input directory and index it.
+@@ -2703,6 +2704,10 @@
+                 conflict or scan-classifying / destructive job in
+                 flight, 413 file too large, 500 other errors.
+         """
++        from unstruct_to_onto.native_upload import validate_upload_plan, reserve_upload_plan, complete_upload_plan
++        plan = await validate_upload_plan(rag, ontology_plan)
++        if plan is not None:
++            skip_graph = True
+         slot_reserved = False
+         try:
+             # Reject upload while a scan is in its CLASSIFICATION
+@@ -2855,6 +2860,14 @@
+                 )
+ 
+             track_id = generate_track_id("upload")
++            if plan is not None:
++                try:
++                    await reserve_upload_plan(rag, track_id, safe_filename, plan)
++                except Exception:
++                    # This file was written by this upload; do not leave an
++                    # untracked input file if intent persistence failed.
++                    file_path.unlink(missing_ok=True)
++                    raise
+ 
+             # Bg task: enqueue + trigger processing, then release the slot.
+             # ``pipeline_index_file`` does both: it calls
+@@ -2882,6 +2895,8 @@
+                     await _release_enqueue_slot(rag)
+ 
+             background_tasks.add_task(_indexing_task)
++            if plan is not None:
++                background_tasks.add_task(complete_upload_plan, rag, track_id)
+             # Ownership of the slot transferred to the bg task — the
+             # finally block below must NOT release it again.
+             slot_reserved = False
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+@@ -912,13 +912,15 @@
+   onUploadProgress?: (percentCompleted: number) => void,
+   chunking?: string,
+   profile?: string,
+-  skipGraph?: boolean
++  skipGraph?: boolean,
++  ontologyPlan?: string
+ ): Promise<DocActionResponse> => {
+   const formData = new FormData()
+   formData.append('file', file)
+   if (chunking) formData.append('chunking', chunking)
+   if (profile) formData.append('profile', profile)
+-  if (skipGraph) formData.append('skip_graph', 'true')
++  if (skipGraph || ontologyPlan) formData.append('skip_graph', 'true')
++  if (ontologyPlan) formData.append('ontology_plan', ontologyPlan)
+ 
+   const response = await axiosInstance.post('/documents/upload', formData, {
+     headers: {
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+@@ -10,6 +10,7 @@
+   DialogTrigger
+ } from '@/components/ui/Dialog'
+ import FileUploader from '@/components/ui/FileUploader'
++import OntologyUploadSelector, { type UploadPlan } from './OntologyUploadSelector'
+ import { toast } from 'sonner'
+ import { errorMessage, cn } from '@/lib/utils'
+ import { uploadDocument, getProfiles } from '@/api/lightrag'
+@@ -43,6 +44,8 @@
+   const [profilesLoading, setProfilesLoading] = useState(false)
+   const [chunkingParamsJson, setChunkingParamsJson] = useState('')
+   const [skipGraph, setSkipGraph] = useState(false)
++  const [ontologyEnabled,setOntologyEnabled]=useState(false)
++  const [ontologyPlan,setOntologyPlan]=useState<UploadPlan|null>(null)
+ 
+   const handleRejectedFiles = useCallback(
+     (rejectedFiles: FileRejection[]) => {
+@@ -96,6 +99,10 @@
+ 
+   const handleDocumentsUpload = useCallback(
+     async (filesToUpload: File[]) => {
++      if (ontologyEnabled && !ontologyPlan) {
++        toast.error('请先选择有效本体及抽取模式')
++        return
++      }
+       setIsUploading(true)
+       let hasSuccessfulUpload = false
+ 
+@@ -160,7 +167,8 @@
+             },
+               chunkingJson,
+               effectiveProfile,
+-              skipGraph
++              skipGraph || ontologyEnabled,
++              ontologyEnabled && ontologyPlan ? JSON.stringify(ontologyPlan) : undefined
+             )
+ 
+             if (result.status !== 'success') {
+@@ -250,7 +258,7 @@
+         setIsUploading(false)
+       }
+     },
+-    [setIsUploading, setProgresses, setFileErrors, t, onDocumentsUploaded, onUploadBatchAccepted, chunkingStrategy, profileName, chunkingParamsJson, skipGraph]
++    [setIsUploading, setProgresses, setFileErrors, t, onDocumentsUploaded, onUploadBatchAccepted, chunkingStrategy, profileName, chunkingParamsJson, skipGraph, ontologyEnabled, ontologyPlan]
+   )
+ 
+   return (
+@@ -264,6 +272,8 @@
+           setProgresses({})
+           setFileErrors({})
+           setSkipGraph(false)
++          setOntologyEnabled(false)
++          setOntologyPlan(null)
+         }
+         setOpen(open)
+       }}
+@@ -273,7 +283,7 @@
+           <UploadIcon /> {t('documentPanel.uploadDocuments.button')}
+         </Button>
+       </DialogTrigger>
+-      <DialogContent className="sm:max-w-xl" onCloseAutoFocus={(e) => e.preventDefault()}>
++      <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto" onCloseAutoFocus={(e) => e.preventDefault()}>
+         <DialogHeader>
+           <DialogTitle>{t('documentPanel.uploadDocuments.title')}</DialogTitle>
+           <DialogDescription>
+@@ -353,9 +363,9 @@
+             <input
+               type="checkbox"
+               id="skip-graph-upload"
+-              checked={skipGraph}
++              checked={skipGraph || ontologyEnabled}
+               onChange={(e) => setSkipGraph(e.target.checked)}
+-              disabled={isUploading}
++              disabled={isUploading || ontologyEnabled}
+               className="h-4 w-4"
+             />
+             <label htmlFor="skip-graph-upload" className="text-sm cursor-pointer select-none">
+@@ -364,6 +374,8 @@
+           </div>
+         </div>
+ 
++        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ontologyEnabled} disabled={isUploading} onChange={e=>{setOntologyEnabled(e.target.checked);setOntologyPlan(null)}}/>按本体抽取（跳过普通图谱）</label>
++        {ontologyEnabled&&<OntologyUploadSelector onChange={setOntologyPlan} disabled={isUploading}/>}
+         <FileUploader
+           maxFileCount={Infinity}
+           maxSize={200 * 1024 * 1024}
+@@ -372,7 +384,7 @@
+           onReject={handleRejectedFiles}
+           progresses={progresses}
+           fileErrors={fileErrors}
+-          disabled={isUploading}
++          disabled={isUploading || (ontologyEnabled && !ontologyPlan)}
+         />
+       </DialogContent>
+     </Dialog>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -18,6 +18,7 @@
+ import OntologyReviewDialog from '@/components/documents/OntologyReviewDialog'
+ import OntologyCatalogDialog from '@/components/documents/OntologyCatalogDialog'
+ import OntologyProfileDialog from '@/components/documents/OntologyProfileDialog'
++import OntologyUploadStatusDialog from '@/components/documents/OntologyUploadStatusDialog'
+ import ClearDocumentsDialog from '@/components/documents/ClearDocumentsDialog'
+ import DeleteDocumentsDialog from '@/components/documents/DeleteDocumentsDialog'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -1444,6 +1445,7 @@
+             ) : null}
+             <OntologyCatalogDialog />
+             <OntologyProfileDialog />
++            <OntologyUploadStatusDialog />
+             <UploadDocumentsDialog
+               onUploadBatchAccepted={() => startActivityProbe('upload')}
+               onDocumentsUploaded={async () => { refreshDocumentsThrottled() }}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
+@@ -0,0 +1,48 @@
++import { useEffect, useState } from 'react'
++import Button from '@/components/ui/Button'
++import Checkbox from '@/components/ui/Checkbox'
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++import type { Scope } from './OntologyScopeEditor'
++
++type Mode='hybrid'|'ontology'|'profile'|'fixed'
++type Ref={profile_id:string;version:string}
++type Catalog=Scope&{matchable:boolean}
++type Profile=Ref&{eligible:boolean;config:{name:string;ontologies:Scope[]}}
++export type UploadPlan={scope:Scope[];review:{ontology_ids:string[];mode:Mode;fixed_profile:Ref|null};operation:'match'|'auto'}
++export default function OntologyUploadSelector({onChange,disabled}:{onChange:(plan:UploadPlan|null)=>void;disabled:boolean}){
++  const [catalog,setCatalog]=useState<Catalog[]>([])
++  const [profiles,setProfiles]=useState<Profile[]>([])
++  const [selected,setSelected]=useState<string[]>([])
++  const [mode,setMode]=useState<Mode>('hybrid')
++  const [fixed,setFixed]=useState('')
++  const [operation,setOperation]=useState<'match'|'auto'>('match')
++  const [error,setError]=useState('')
++  const [loading,setLoading]=useState(true)
++  const [generation,setGeneration]=useState(0)
++  useEffect(()=>{
++    let live=true
++    onChange(null)
++    Promise.all([request<Catalog[]>('GET','/ontology/schemas'),request<Profile[]>('GET','/ontology/profiles')]).then(([c,p])=>{
++      if(live){setCatalog(c.filter(s=>s.matchable));setProfiles(p);setSelected([]);setFixed('');setError('')}
++    }).catch(e=>{if(live)setError(errorMessage(e))}).finally(()=>{if(live)setLoading(false)})
++    return ()=>{live=false}
++  },[generation,onChange])
++  useEffect(()=>{
++    const scope=catalog.filter(s=>selected.includes(s.ontology_id)).map(s=>({ontology_id:s.ontology_id,version:s.version}))
++    const p=profiles.find(p=>p.profile_id===fixed&&p.eligible&&p.config.ontologies.every(o=>scope.some(s=>s.ontology_id===o.ontology_id&&s.version===o.version)))
++    onChange(!loading&&!error&&scope.length&&(mode!=='fixed'||p)?{scope,review:{ontology_ids:scope.map(s=>s.ontology_id),mode,fixed_profile:mode==='fixed'&&p?{profile_id:p.profile_id,version:p.version}:null},operation}:null)
++  },[catalog,profiles,selected,mode,fixed,operation,loading,error,onChange])
++  const eligible=profiles.filter(p=>p.eligible&&p.config.ontologies.every(o=>catalog.some(s=>selected.includes(s.ontology_id)&&s.ontology_id===o.ontology_id&&s.version===o.version)))
++  return <section className="border rounded p-2 space-y-2">
++    <div className="flex items-center gap-2"><strong className="text-sm">授权本体版本</strong><Button size="sm" variant="ghost" disabled={disabled||loading} onClick={()=>{setLoading(true);setGeneration(v=>v+1)}}>刷新</Button></div>
++    {loading&&<p>读取本体与预设…</p>}{error&&<p role="alert" className="text-destructive">{error}</p>}
++    {catalog.map(s=><label key={s.ontology_id} className="flex gap-2 items-center text-sm"><Checkbox disabled={disabled||loading} checked={selected.includes(s.ontology_id)} onCheckedChange={v=>{setSelected(prev=>v===true?[...prev,s.ontology_id]:prev.filter(id=>id!==s.ontology_id));setFixed('')}}/>{s.ontology_id} · {s.version.slice(0,10)}</label>)}
++    {!loading&&!catalog.length&&<p className="text-sm">请先上传可用 TTL。</p>}
++    <Select value={mode} disabled={disabled||loading} onValueChange={v=>{setMode(v as Mode);setFixed('')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="hybrid">本体与预设联合匹配</SelectItem><SelectItem value="ontology">自动本体匹配</SelectItem><SelectItem value="profile">自动预设匹配</SelectItem><SelectItem value="fixed">固定预设</SelectItem></SelectContent></Select>
++    {mode==='fixed'&&<Select value={fixed} disabled={disabled||loading} onValueChange={setFixed}><SelectTrigger><SelectValue placeholder="选择已授权预设"/></SelectTrigger><SelectContent>{eligible.map(p=><SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select>}
++    <Select value={operation} disabled={disabled||loading} onValueChange={v=>{if(v==='auto'&&!window.confirm('允许自动确认有效自动建议并执行抽取？未匹配块仍暂停审核。'))return;setOperation(v as 'match'|'auto')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="match">自动匹配，人工审核后抽取</SelectItem><SelectItem value="auto">自动匹配并抽取（明确免审）</SelectItem></SelectContent></Select>
++    <p className="text-xs text-muted-foreground">每个文件独立登记上传任务，原分块结束后自动建立审核与任务。关闭页面不丢失计划；版本发生变化则暂停失败，不自动替换。</p>
++  </section>
++}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
+@@ -0,0 +1,45 @@
++import { useEffect,useState } from 'react'
++import Button from '@/components/ui/Button'
++import PaginationControls from '@/components/ui/PaginationControls'
++import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger } from '@/components/ui/Dialog'
++import { Table,TableBody,TableCell,TableHead,TableHeader,TableRow } from '@/components/ui/Table'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++type Row={track_id:string;filename:string;state:string;error:string|null;document_id:string|null;review_id:string|null;job?:{state:string;phase:string;error:string|null;progress:Record<string,unknown>};plan:{operation:string;review:{mode:string}}}
++const states:Record<string,string>={queued:'等待原生处理',waiting:'等待原生分块',failed:'衔接失败',linked:'已建立审核任务'}
++const jobs:Record<string,string>={queued:'排队',running:'执行中',awaiting_review:'待人工审核',completed:'完成',failed:'失败',canceled:'取消',abandoned:'放弃',cancel_requested:'等待取消'}
++export default function OntologyUploadStatusDialog(){
++  const [open,setOpen]=useState(false)
++  const [rows,setRows]=useState<Row[]>([])
++  const [error,setError]=useState('')
++  const [busy,setBusy]=useState(false)
++  const [offset,setOffset]=useState(0)
++  const [size,setSize]=useState(20)
++  const [generation,setGeneration]=useState(0)
++  const [total,setTotal]=useState(0)
++  useEffect(()=>{
++    if(!open)return
++    let live=true,inFlight=false
++    async function read(){
++      if(inFlight)return
++      inFlight=true
++      try{const data=await request<{items:Row[];total:number}>('GET','/ontology/uploads?offset='+offset+'&limit='+size);if(live){setRows(data.items);setTotal(data.total);setError('')}}catch(e){if(live)setError(errorMessage(e))}finally{inFlight=false}
++    }
++    void read()
++    const timer=setInterval(()=>void read(),3000)
++    return ()=>{live=false;clearInterval(timer)}
++  },[open,offset,size,generation])
++  async function retry(row:Row){
++    if(busy||!window.confirm('重新衔接原上传记录？不会重复上传或重建已关联审核。仅用于失败或异常残留任务。'))return
++    setBusy(true);setError('')
++    try{await request('POST','/ontology/uploads/'+encodeURIComponent(row.track_id)+'/retry');setGeneration(g=>g+1)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
++  }
++  return <Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button size="sm" variant="outline">本体上传任务</Button></DialogTrigger>
++  <DialogContent className="w-[94vw] max-w-[94vw] max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>本体上传任务</DialogTitle><DialogDescription>独立于浏览器的上传配置与首次匹配/抽取任务。后续审核和重试正式抽取在原文档行的本体审核中操作。</DialogDescription></DialogHeader>
++    {error&&<p role="alert" className="text-destructive break-all">{error}</p>}
++    <Table><TableHeader><TableRow><TableHead>文件 / track</TableHead><TableHead>模式</TableHead><TableHead>状态</TableHead><TableHead>审核 / 操作</TableHead></TableRow></TableHeader><TableBody>
++    {rows.map(r=><TableRow key={r.track_id}><TableCell className="break-all">{r.filename}<div className="text-xs">{r.track_id}</div></TableCell><TableCell>{r.plan.review.mode} · {r.plan.operation==='auto'?'免审':'人工审核'}</TableCell><TableCell>{states[r.state]??r.state}{r.job&&<div>{jobs[r.job.state]??r.job.state} · {r.job.phase}<p className="text-xs">扫描 {String(r.job.progress.scanned)}/{String(r.job.progress.total)} · 新抽取 {String(r.job.progress.extracted)}</p></div>}{(r.error||r.job?.error)&&<p className="text-destructive text-xs break-all">{r.error||r.job?.error}</p>}</TableCell><TableCell>{r.review_id?<div className="text-xs break-all">文档 {r.document_id}<div>审核 {r.review_id}</div></div>:<Button size="sm" variant="outline" disabled={busy} onClick={()=>void retry(r)}>重新衔接</Button>}</TableCell></TableRow>)}
++    </TableBody></Table>
++    <PaginationControls compact currentPage={Math.floor(offset/size)+1} totalPages={Math.max(1,Math.ceil(total/size))} pageSize={size} totalCount={total} isLoading={busy} onPageChange={p=>setOffset((p-1)*size)} onPageSizeChange={s=>{setSize(Math.min(s,100));setOffset(0)}}/>
++  </DialogContent></Dialog>
++}
