@@ -80,3 +80,10 @@
 - M2 本体管理/解析/版本登记/候选匹配的后端功能及适配层回归验收完成。新增样例 `examples/device.ttl` 和手动联调命令，见 docs/M2-ontology.md。
 - 仍未完成：M1 私有 LightRAG 真实上传、分块、服务启动及真实模型联调；M2 图形页面、持久化匹配审核、索引持久化与后台任务、复杂 OWL 公理及跨文件引用；M3～M7 尚未构建。M2 的原版依赖扩展仅一次，不是完整 OWL 推理。
 - 下一轮从 M3 开始：预设以 M2 已登记的本体 ID + 版本 + 完整元素 URI 为基准，先实现可保存/更新/停用/历史的预设配置及示例验证，再接入 M4 双路召回和人工确认；复用已实现的本体登记及 EmbeddingFunc/TrustGraph 向量检索，禁止重新写解析、向量匹配或 UI 基础组件。需要在具有私有 LightRAG 仓库权限的机器补做 M1/M2 真实服务验收。
+
+## M3a / 预设模型、校验与版本登记
+
+- 核对原 LightRAG `edp/profile_manager.py` 管理 YAML 解析配置，不是业务抽取预设；TrustGraph `prompt/template/service.py` 管理提示模板执行，不能代替版本化抽取范围。
+- 新增 profile_models/profile_validation/profile_registry：按本体 ID+版本+完整 URI 指定类、按类属性、关系，保存匹配/抽取/排除规则、正负例及证据。沿用 M2 的 SQLite 连接与本体登记（同一事务），版本不可变，停用不删历史，绑定过期时禁止自动采用。
+- 复用 TrustGraph TripleConverter 原始类继承匹配方法（生成源码一致性检查）；RDFLib 负责字面量类型。新增的仅是用户 allowlist、示例引用、证据与版本检查；无新解析器、无新数据库服务。实际模型试抽取留 M5。
+- 当前核心代码已实现，API/向量候选及回归测试尚待完成，本次提交未声称通过测试。

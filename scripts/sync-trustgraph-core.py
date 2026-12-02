@@ -20,7 +20,10 @@ def generate():
     src = (SOURCE / "trustgraph-flow/trustgraph/ontology/service.py").read_text(encoding="utf-8")
     cli = (SOURCE / "trustgraph-cli/trustgraph/cli/put_ontology.py").read_text(encoding="utf-8")
     vector = (SOURCE / "trustgraph-flow/trustgraph/extract/kg/ontology/vector_store.py").read_text(encoding="utf-8")
+    converter = (SOURCE / "trustgraph-flow/trustgraph/extract/kg/ontology/triple_converter.py").read_text(encoding="utf-8")
     return {
+        "class_constraints.py": HEADER + "from typing import Set\n\n\nclass ClassConstraints:\n"
+        + section(converter, "    def _get_ancestor_classes(", "    def convert_all("),
         "vector_store.py": HEADER + vector.rstrip() + "\n",
         "service_core.py": HEADER + (
             "import json\nimport logging\nimport numpy as np\n\n"
