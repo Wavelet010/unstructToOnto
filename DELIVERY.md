@@ -59,3 +59,10 @@
 - 提取 TrustGraph service.py 原 `_embed_ontology`、`_element_text`、`_resolve_dependencies` 和原 FAISS vector_store；使用 LightRAG 已配置 embedding_func（document/query context），不重写向量检索。按本体版本缓存，部分失败不发布；分组避免跨文件 local name 覆盖。
 - /ontology/documents/{doc_id}/chunks/{chunk_id}/match 读取原 M1 文本块、用户选中的当前本体版本，返回原始 TopK cosine 分数、向量化文本、阈值及自动扩展子集；低分无匹配时不静默使用全部本体。匹配期间校验源版本变化。
 - 尚未执行 M2 测试；接下来加入回归测试和 CI，验证源文件一致性、真实 FAISS（本地缺 faiss）、注册及匹配契约。无 UI 或预设实现，未声称完整联调。
+
+## M2 / 测试与交付补充
+
+- 增加 tests/test_ontology.py：真实 parser/SQLite/FastAPI 验证、真实 FAISS + 可控向量（非真实 Embedding 模型）验证、范围隔离、失败不缓存、无匹配不回退、相对 IRI。
+- 增加 GitHub Actions 测试：检出固定子模块，检查生成源码与原版一致，安装最小依赖、执行 adapter 测试。本地仍无法访问 GitHub，且无 faiss；此处不声称测试已通过，见 Actions 实际结果与后续记录。
+- 本体版本存储采用 SQLite 是因为原 LightRAG KV 没有原子版本事务；未复制文档或图谱，也未部署新服务。生成的上游代码没有重新实现；兼容性检查、生命周期管理、原始分数展示是原版缺失的整合边界。
+- 下一步：先完成 M1 真实联调和 M2 测试验收，再进行 M3 预设持久化与校验，复用 M2 schema URI 和版本；M4 实现匹配记录/人工选择，M5 才接入正式抽取。当前不应把 M2 匹配输出当作最终图谱。

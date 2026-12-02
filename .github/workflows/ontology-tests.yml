@@ -1,0 +1,22 @@
+name: Ontology adapter tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  adapter-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python scripts/sync-trustgraph-core.py --check
+      - run: python -m pip install -r requirements-ontology.txt pytest fastapi httpx python-multipart
+      - run: python -c "import faiss; print(faiss.__version__)"
+      - run: python -m pytest -q
