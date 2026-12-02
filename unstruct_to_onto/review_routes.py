@@ -1,0 +1,67 @@
+"""Authenticated M4 review API; all model work goes through existing indexes."""
+from fastapi import APIRouter, HTTPException, Query
+from .chunks import DocumentNotFound, DocumentNotReady
+from .ontology_index import IncompatibleScope, IndexUnavailable
+from .ontology_registry import OntologyNotFound
+from .profile_validation import InvalidProfile
+from .profile_registry import ProfileNotFound, ProfileConflict
+from .review_models import ReviewCreate, MatchBatch, ReviewAction, ApplyProfileBatch
+from .review_registry import ReviewRegistry, ReviewConflict, ReviewNotFound
+from .review_service import ReviewService
+
+
+def create_review_routes(rag, get_profiles, get_index, get_profile_index):
+    router = APIRouter()
+    service = None
+
+    def get_service():
+        nonlocal service
+        if service is None:
+            service = ReviewService(rag, ReviewRegistry(get_profiles()), get_index(), get_profile_index())
+        return service
+
+    async def invoke(method, *args):
+        try:
+            return await getattr(get_service(), method)(*args)
+        except (DocumentNotFound, ReviewNotFound, OntologyNotFound, ProfileNotFound) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        except (DocumentNotReady, ReviewConflict, ProfileConflict) as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (InvalidProfile, IncompatibleScope) as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except IndexUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    @router.post("/documents/{doc_id}/reviews")
+    async def create(doc_id: str, request: ReviewCreate):
+        return await invoke("create", doc_id, request)
+
+    @router.get("/documents/{doc_id}/reviews")
+    async def list_reviews(doc_id: str):
+        return await invoke("call", "list", doc_id)
+
+    @router.get("/reviews/{review_id}")
+    async def detail(review_id: str):
+        return await invoke("call", "get", review_id)
+
+    @router.get("/reviews/{review_id}/chunks")
+    async def chunks(review_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
+        return await invoke("page", review_id, offset, limit)
+
+    @router.post("/reviews/{review_id}/match")
+    async def match(review_id: str, request: MatchBatch):
+        return await invoke("match", review_id, request)
+
+    @router.put("/reviews/{review_id}/chunks/{chunk_id}")
+    async def action(review_id: str, chunk_id: str, request: ReviewAction):
+        return await invoke("action", review_id, chunk_id, request)
+
+    @router.post("/reviews/{review_id}/apply-profile")
+    async def apply(review_id: str, request: ApplyProfileBatch):
+        return await invoke("apply_profile", review_id, request)
+
+    @router.get("/reviews/{review_id}/chunks/{chunk_id}/final")
+    async def final(review_id: str, chunk_id: str):
+        return await invoke("final", review_id, chunk_id)
+
+    return router

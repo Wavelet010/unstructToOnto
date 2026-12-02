@@ -1,0 +1,205 @@
+"""Coordinate existing chunk, ontology and profile modules. No LLM extraction here."""
+from starlette.concurrency import run_in_threadpool
+from .chunks import prepared_snapshot, source_revision, read_prepared_chunk_ids, DocumentNotReady
+from .ontology_index import IncompatibleScope
+from .profile_models import ProfileConfig
+from .profile_validation import InvalidProfile
+from .review_registry import ReviewConflict, ReviewNotFound, fingerprint, refs
+from .review_scope import auto_selections, merge_selections, freeze_assignment, proposal
+
+
+def expected_snapshot(session):
+    s = session["source_revision"]
+    return s["updated_at"], s["content_hash"], tuple(session["chunk_ids"])
+
+
+def chunk_fingerprint(row):
+    # Native original text and its source mapping, not the embedding text.
+    return fingerprint({k: row.get(k) for k in (
+        "chunk_id", "full_doc_id", "content", "chunk_text", "heading", "heading_breadcrumb",
+        "sidecar", "chunk_order_index", "tokens", "file_path")})
+
+
+class ReviewService:
+    def __init__(self, rag, registry, ontology_index, profile_index):
+        self.rag = rag
+        self.registry = registry
+        self.ontology_index = ontology_index
+        self.profile_index = profile_index
+
+    async def call(self, method, *args, **kwargs):
+        return await run_in_threadpool(lambda: getattr(self.registry, method)(*args, **kwargs))
+
+    async def active(self, ids):
+        return await run_in_threadpool(self.registry.profiles.eligible_snapshot, ids)
+
+    async def create(self, doc_id, request):
+        _, source = await prepared_snapshot(self.rag, doc_id)
+        if not source[2]:
+            raise InvalidProfile("Document has no prepared chunks")
+        config = request.model_dump(mode="json")
+        config["ontology_ids"] = sorted(set(request.ontology_ids))
+        schemas, profiles = await self.active(config["ontology_ids"])
+        if any(not s["matchable"] for s in schemas):
+            raise IncompatibleScope("Review scope contains incompatible ontology")
+        if (await prepared_snapshot(self.rag, doc_id))[1] != source:
+            raise DocumentNotReady("Document changed during review creation")
+        return await self.call("create", doc_id, source_revision(source), source[2], schemas, config)
+
+    async def load(self, review_id, ids):
+        session = await self.call("get", review_id)
+        if len(ids) != len(set(ids)):
+            raise ReviewConflict("Duplicate chunk in batch")
+        if not set(ids).issubset(session["chunk_ids"]):
+            raise ReviewNotFound("Chunk not in review")
+        rows = await read_prepared_chunk_ids(self.rag, session["document_id"], ids,
+                                             expected_snapshot=expected_snapshot(session))
+        records = await self.call("records", review_id, ids)
+        for row, record in zip(rows, records):
+            if record["source_fingerprint"] is not None and record["source_fingerprint"] != chunk_fingerprint(row):
+                raise DocumentNotReady("Chunk source changed; create a new review")
+        return session, rows, records
+
+    async def scope(self, session):
+        schemas, profiles = await self.active([s["ontology_id"] for s in session["scope"]])
+        if [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in schemas] != session["scope"]:
+            raise ReviewConflict("Ontology scope changed; create a new review")
+        return schemas, profiles
+
+    async def assert_source(self, session, rows):
+        ids = [row["chunk_id"] for row in rows]
+        latest = await read_prepared_chunk_ids(self.rag, session["document_id"], ids,
+                                               expected_snapshot=expected_snapshot(session))
+        if [chunk_fingerprint(row) for row in latest] != [chunk_fingerprint(row) for row in rows]:
+            raise DocumentNotReady("Chunk changed during review operation")
+
+    @staticmethod
+    def check_revision(record, expected, *, unlocking=False):
+        if record["revision"] != expected:
+            raise ReviewConflict("Chunk revision changed; reload")
+        if record["locked"] and not unlocking:
+            raise ReviewConflict("Chunk is locked; unlock first")
+
+    async def page(self, review_id, offset, limit):
+        session = await self.call("get", review_id)
+        ids = session["chunk_ids"][offset:offset + limit]
+        _, rows, records = await self.load(review_id, ids)
+        # Source text is returned from native storage, not duplicated in SQLite.
+        return {"review_id": review_id, "total": len(session["chunk_ids"]),
+                "offset": offset, "limit": limit,
+                "chunks": [{"chunk": row, "review": record} for row, record in zip(rows, records)]}
+
+    async def match(self, review_id, request):
+        ids = [c.chunk_id for c in request.chunks]
+        session, rows, records = await self.load(review_id, ids)
+        for item, record in zip(request.chunks, records):
+            self.check_revision(record, item.expected_revision)
+            if record["state"] in ("confirmed", "skipped") or (
+                    record["assignment"] and record["assignment"]["origin"].startswith("manual")):
+                raise ReviewConflict("Reset the manual or confirmed decision before rematching")
+        schemas, profiles = await self.scope(session)
+        mapped = {s["ontology_id"]: s for s in schemas}
+        config = session["config"]
+        if any(not row["content"].strip() for row in rows):
+            raise IncompatibleScope("Cannot match a blank chunk; skip or select manually")
+        indexed = await self.ontology_index._index(schemas)
+        # One batched query call, one vector per native chunk, reused across both paths.
+        queries = await self.ontology_index.embedding.vectors([row["content"] for row in rows], "query")
+        updates = []
+        for row, record, query in zip(rows, records, queries):
+            ontology = await self.ontology_index.match(schemas, row["content"],
+                config["ontology_top_k"], config["ontology_threshold"], query=query, indexed=indexed)
+            preset = await self.profile_index.match(schemas, profiles, row["content"],
+                config["profile_top_k"], config["profile_threshold"], query=query, ontology_store=indexed[0])
+            proposed = proposal(ontology, preset, profiles, mapped, config)
+            record.update(state="draft" if proposed else "pending",
+                source_fingerprint=chunk_fingerprint(row),
+                candidates={"ontology": ontology, "profiles": preset, "eligible_profiles": refs(profiles)},
+                proposal=proposed, assignment=proposed)
+            updates.append((record["revision"], record, False))
+        await self.assert_source(session, rows)
+        return await self.call("save", review_id, updates, expected_profiles=refs(profiles))
+
+    async def profile_assignment(self, review_id, record, ref, selections, schemas, profile=None):
+        profile = profile if profile is not None else await self.call("get_profile", review_id, ref)
+        cfg = ProfileConfig.model_validate(profile["config"])
+        expanded = False
+        if selections is None:
+            selections = cfg.ontologies
+            if cfg.scope_policy == "expand" and record["candidates"]:
+                selections = merge_selections(selections,
+                    auto_selections(record["candidates"]["ontology"], schemas))
+                expanded = True
+        return freeze_assignment(selections, schemas, profile,
+                                 origin="manual_profile", expanded=expanded)
+
+    async def action(self, review_id, chunk_id, request):
+        session, rows, records = await self.load(review_id, [chunk_id])
+        record = records[0]
+        action = request.action
+        self.check_revision(record, request.expected_revision, unlocking=action == "unlock")
+        schemas, _ = await self.scope(session)
+        mapped = {s["ontology_id"]: s for s in schemas}
+        required = []
+        if action == "profile":
+            ref = request.profile.model_dump(mode="json")
+            record["assignment"] = await self.profile_assignment(review_id, record, ref, request.selections, mapped)
+            required.append(ref)
+            record["state"] = "draft"
+        elif action == "custom":
+            record["assignment"] = freeze_assignment(request.selections, mapped, origin="manual_custom")
+            record["state"] = "draft"
+        elif action == "auto":
+            record["assignment"] = record["proposal"]
+            record["state"] = "draft" if record["proposal"] else "pending"
+            if record["assignment"] and record["assignment"]["profile"]:
+                required.append(record["assignment"]["profile"])
+        elif action == "skip":
+            record.update(state="skipped", assignment=None)
+        elif action == "confirm":
+            if record["state"] != "draft" or not record["assignment"]:
+                raise ReviewConflict("Only a nonempty draft assignment can be confirmed")
+            record["state"] = "confirmed"
+            if record["assignment"]["profile"]:
+                required.append(record["assignment"]["profile"])
+        elif action == "lock":
+            if record["state"] not in ("confirmed", "skipped"):
+                raise ReviewConflict("Confirm or skip before locking")
+            record["locked"] = True
+        elif action == "unlock":
+            if not record["locked"]:
+                raise ReviewConflict("Chunk is not locked")
+            record["locked"] = False
+        record["source_fingerprint"] = chunk_fingerprint(rows[0])
+        await self.assert_source(session, rows)
+        saved = await self.call("save", review_id, [(request.expected_revision, record, action == "unlock")],
+                                require_profiles=required)
+        return saved[0]
+
+    async def apply_profile(self, review_id, request):
+        ids = [c.chunk_id for c in request.chunks]
+        session, rows, records = await self.load(review_id, ids)
+        for item, record in zip(request.chunks, records):
+            self.check_revision(record, item.expected_revision)
+        schemas, _ = await self.scope(session)
+        mapped = {s["ontology_id"]: s for s in schemas}
+        ref = request.profile.model_dump(mode="json")
+        profile = await self.call("get_profile", review_id, ref)
+        updates = []
+        for row, record in zip(rows, records):
+            record.update(state="draft", source_fingerprint=chunk_fingerprint(row),
+                assignment=await self.profile_assignment(review_id, record, ref, None, mapped, profile=profile))
+            updates.append((record["revision"], record, False))
+        await self.assert_source(session, rows)
+        return await self.call("save", review_id, updates, require_profiles=[ref])
+
+    async def final(self, review_id, chunk_id):
+        session, rows, records = await self.load(review_id, [chunk_id])
+        await self.scope(session)
+        record = records[0]
+        if record["state"] not in ("confirmed", "skipped"):
+            raise ReviewConflict("Chunk must be confirmed or skipped before extraction")
+        # Profile revisions are immutable. A newer profile does not rewrite a confirmed snapshot.
+        return {"review_id": review_id, "document_id": session["document_id"],
+                "source_revision": session["source_revision"], "chunk": rows[0],
+                "review": record}
