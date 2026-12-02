@@ -313,3 +313,22 @@ def test_abandoned_attempt_cannot_publish_and_review_revision_cas(two_chunks):
         assert out["state"]=="stale" and out["result"] is None
         llm.side_effect=None
         assert extract(client,s,("c1",3))[0]["state"]=="succeeded"
+
+
+def test_reset_does_not_resurrect_old_facts(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,p,v=setup(client,rag,data)
+        old=extract(client,s,("c1",2))[0]
+        action(client,s,"c1",2,"reset")
+        assert ok(client.get(url(s,"/extractions")))["chunks"][0]["current"] is None
+        action(client,s,"c1",3,"profile",profile=profile_ref(p))
+        action(client,s,"c1",4,"confirm")
+        assert ok(client.get(url(s,"/extractions")))["chunks"][0]["current"] is None
+        ok(client.post(url(s,"/fusion"),json={}),409)
+        current=extract(client,s,("c1",5))[0]
+        assert current["attempt_id"]!=old["attempt_id"] and llm.await_count==2
+        assert len(ok(client.get(url(s,"/chunks/c1/extraction-history"))))==2
+        action(client,s,"c1",5,"lock")
+        assert ok(client.get(url(s,"/extractions")))["chunks"][0]["current"]["attempt_id"]==current["attempt_id"]

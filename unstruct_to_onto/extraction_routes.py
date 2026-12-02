@@ -9,8 +9,7 @@ from .profile_registry import ProfileNotFound, ProfileConflict
 from .ontology_registry import OntologyNotFound
 from .extraction_prompt import ExtractionInputError
 from .extraction_result import InvalidExtraction
-from .extraction_service import ExtractionService, ModelUnavailable
-from .extraction_registry import ExtractionRegistry
+from .extraction_service import ModelUnavailable
 
 
 class ExtractBatch(StrictModel):
@@ -24,18 +23,9 @@ class ProfileTrial(StrictModel):
     preview_only: bool = False
 
 
-def create_extraction_routes(rag,get_review_service,runtime=None):
+def create_extraction_routes(runtime):
     router = APIRouter()
-    service = None
-
-    def get_service():
-        nonlocal service
-        if runtime is not None:
-            return runtime.extraction()
-        if service is None:
-            review = get_review_service()
-            service = ExtractionService(rag,review,ExtractionRegistry(review.registry))
-        return service
+    get_service = runtime.extraction
 
     async def invoke(method,*args):
         try:
@@ -86,8 +76,7 @@ def create_extraction_routes(rag,get_review_service,runtime=None):
     from .fusion_routes import create_fusion_routes
     router.include_router(create_fusion_routes(get_service))
     from .job_routes import create_job_routes
-    router.include_router(create_job_routes(get_service,ExtractBatch,get_job_service=runtime.jobs if runtime else None))
-    if runtime is not None:
-        from .upload_routes import create_upload_routes
-        router.include_router(create_upload_routes(runtime))
+    router.include_router(create_job_routes(runtime))
+    from .upload_routes import create_upload_routes
+    router.include_router(create_upload_routes(runtime))
     return router

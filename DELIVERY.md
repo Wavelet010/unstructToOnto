@@ -312,3 +312,7 @@
 - 最终验证代码 `db17b71322b53bb1c058dfd3497a569f8708e109`，[CI 46822543074](https://github.com/Wavelet010/unstructToOnto/actions/runs/46822543074)：**112 passed,206 warnings in 14.27s**，adapter-tests 与 trustgraph-source-check 均通过（原107项+离线打包5项）。上一提交 CI 46822466778 同样112项通过。实际新增页面 Git 顺序 apply（0002–0009 对新增 UI 文件）、10份补丁格式、TrustGraph 源码一致性成功。另使用固定 LightRAG 源文件，核对0001–0008的14个涉及文件/52个hunk、0009–0010的7个原始文件/64个hunk均上下文及行数吻合；0009对两份新增UI的修改已由CI真实Git apply验证。上述不是完整私有checkout、TypeScript/Vite build或浏览器验证。
 - 本轮新增离线包构建/校验/部署入口，保留原完整Dockerfile、uv锁文件、Bun构建、entrypoint、单服务Compose与数据路径。新适配层不重建原分块/抽取模型基础设施。仅在成功完整构建、实际断网镜像检查及Compose验证后发布输出目录。构建从已提交Git归档生成隔离目录，未提交业务数据或配置不打包；目标禁止pull/build，外部数据库及LLM/Embedding仍须准备。默认本地存储与本地端口绑定，不默认部署Milvus。可选私有源码手动验证workflow仅main，不上传私有产物或详细日志；未配置token、未执行。
 - 本环境再次核查：无docker/Bun、github.com DNS无法解析、无真实模型服务。因此本轮没有生成image.tar，未完成实际镜像构建、Docker启动、完整前端编译、浏览器或真实模型烟测；不得称离线部署通过。原M7总体仍未勾选。优先在授权联网同架构机器执行 scripts/build-offline.sh 或私有源码验证；处理真实tsc/uv/docker等错误，实际启动后执行 smoke-live.py，核对抽取质量与性能。后续功能优先考虑文档块编辑/拆分/合并（保留原始块及证据映射、冻结审核版本，不直接改原存储），再接可选LLM候选精排；人工消歧/跨文档及自动恢复仍待。固定两上游不变，不引入GPTONTO。
+
+## 综合审计第一批 / 修正严格预设与决策生命周期
+
+- 发现原 strict 人工范围可新增预设外但本体授权内的类/属性/关系；新增唯一的 profile_bounds 校验，保存/确认、历史冻结结果读取/正式抽取/导出共同复用，历史违规配置可解锁重置但不继续发布。原 expand 仍允许授权内人工扩展。新增真正 reset（清空候选、建议、决定；锁定须先解锁），与采用旧自动建议 auto 区分；decision_generation 防止重置或改变后选择相同范围时旧结果重新成为当前事实，保留历史；lock/unlock 不使事实失效。删除 M7 Runtime 接入后 review/extraction/job 路由未使用的重复构建分支。新增4项回归，待 CI。UI reset 待下一提交。

@@ -6,21 +6,12 @@ from .ontology_registry import OntologyNotFound
 from .profile_validation import InvalidProfile
 from .profile_registry import ProfileNotFound, ProfileConflict
 from .review_models import ReviewCreate, MatchBatch, ReviewAction, ApplyProfileBatch
-from .review_registry import ReviewRegistry, ReviewConflict, ReviewNotFound
-from .review_service import ReviewService
+from .review_registry import ReviewConflict, ReviewNotFound
 
 
-def create_review_routes(rag, get_profiles, get_index, get_profile_index, runtime=None):
+def create_review_routes(runtime):
     router = APIRouter()
-    service = None
-
-    def get_service():
-        nonlocal service
-        if runtime is not None:
-            return runtime.reviews()
-        if service is None:
-            service = ReviewService(rag, ReviewRegistry(get_profiles()), get_index(), get_profile_index())
-        return service
+    get_service = runtime.reviews
 
     async def invoke(method, *args):
         try:
@@ -67,5 +58,5 @@ def create_review_routes(rag, get_profiles, get_index, get_profile_index, runtim
         return await invoke("final", review_id, chunk_id)
 
     from .extraction_routes import create_extraction_routes
-    router.include_router(create_extraction_routes(rag,get_service,runtime=runtime))
+    router.include_router(create_extraction_routes(runtime))
     return router

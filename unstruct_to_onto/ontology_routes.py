@@ -117,5 +117,5 @@ def create_schema_routes(rag):
     from .profile_routes import create_profile_routes
     router.include_router(create_profile_routes(get_profiles, get_profile_index))
     from .review_routes import create_review_routes
-    router.include_router(create_review_routes(rag, get_profiles, get_index, get_profile_index, runtime=runtime))
+    router.include_router(create_review_routes(runtime))
     return router

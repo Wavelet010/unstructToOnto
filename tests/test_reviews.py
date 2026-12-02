@@ -270,3 +270,66 @@ def test_switch_automatic_paths_without_another_model_call(two_chunks):
         ok(client.post(url(s, "/match"), json={"chunks":items(("c1",3))}), 409)
         restored = action(client, s, "c1", 3, "auto")
         assert restored["assignment"] == original["proposal"]
+
+
+def test_strict_manual_scope_and_reset(two_chunks):
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        full=config(v)
+        narrow=deepcopy(full)
+        narrow["ontologies"][0]["classes"]=[{"uri":URI+"Device","attributes":[]}]
+        narrow["ontologies"][0]["relations"]=[]
+        narrow["examples"]=[]
+        p=save(client,narrow)
+        s=start(client)
+        action(client,s,"c1",0,"profile",422,profile=profile_ref(p),selections=full["ontologies"])
+        extra_attr=deepcopy(narrow["ontologies"])
+        extra_attr[0]["classes"][0]["attributes"]=[URI+"temperature"]
+        action(client,s,"c1",0,"profile",422,profile=profile_ref(p),selections=extra_attr)
+        a=action(client,s,"c1",0,"profile",profile=profile_ref(p))
+        assert a["assignment"]["selections"]==narrow["ontologies"]
+        action(client,s,"c1",1,"confirm")
+        action(client,s,"c1",2,"lock")
+        action(client,s,"c1",3,"reset",409)
+        action(client,s,"c1",3,"unlock")
+        reset=action(client,s,"c1",4,"reset")
+        assert reset["state"]=="pending" and reset["assignment"] is None
+        assert reset["proposal"] is None and reset["candidates"] is None
+        assert reset["revision"]==5
+
+
+def test_strict_relation_and_other_ontology_bounds(two_chunks):
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        other=upload(client,"other",SECOND)
+        cfg=config(v)
+        cfg["examples"]=[]
+        cfg["ontologies"][0]["relations"]=[]
+        p=save(client,cfg)
+        s=start(client,ontology_ids=["devices","other"])
+        relation=deepcopy(cfg["ontologies"])
+        relation[0]["relations"]=[URI+"locatedIn"]
+        action(client,s,"c1",0,"profile",422,profile=profile_ref(p),selections=relation)
+        expanded=deepcopy(cfg["ontologies"])
+        expanded.append({"ontology_id":"other","version":other["version"],"classes":[
+            {"uri":"https://example.org/other#Device","attributes":[]}],"relations":[]})
+        action(client,s,"c1",0,"profile",422,profile=profile_ref(p),selections=expanded)
+        cfg["scope_policy"]="expand"
+        q=save(client,cfg,expected=p["version"])
+        edited=action(client,s,"c1",0,"profile",profile=profile_ref(q),selections=expanded)
+        assert edited["assignment"]["selections"]==expanded
+
+
+def test_reset_rematch(two_chunks):
+    pytest.importorskip("faiss")
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        p=save(client,config(v))
+        s=start(client)
+        action(client,s,"c1",0,"profile",profile=profile_ref(p))
+        action(client,s,"c1",1,"reset")
+        result=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",2))}))[0]
+        assert result["revision"]==3 and result["state"]=="draft"

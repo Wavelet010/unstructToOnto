@@ -4,26 +4,15 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from .profile_models import StrictModel
 from .review_registry import ReviewConflict, ReviewNotFound
 from .chunks import DocumentNotFound, DocumentNotReady
-from .job_registry import JobRegistry
-from .job_service import JobService
 
 
 class JobRequest(StrictModel):
     operation: Literal["match","extract","auto"]
 
 
-def create_job_routes(get_extraction_service, extract_batch, get_job_service=None):
+def create_job_routes(runtime):
     router = APIRouter()
-    service = None
-
-    def get_service():
-        nonlocal service
-        if get_job_service is not None:
-            return get_job_service()
-        if service is None:
-            extraction = get_extraction_service()
-            service = JobService(extraction,JobRegistry(extraction.reviews.registry),extract_batch)
-        return service
+    get_service = runtime.jobs
 
     async def invoke(method,*args,**kwargs):
         try:
