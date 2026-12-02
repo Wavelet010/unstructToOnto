@@ -1,4 +1,6 @@
 from copy import deepcopy
+from pathlib import Path
+import json
 import pytest
 from test_ontology import TTL, SECOND, rag, client_for, upload
 
@@ -112,7 +114,15 @@ def test_invalid_config_or_example(rag, fault):
             scope["classes"].append(deepcopy(scope["classes"][0]))
         elif fault == "unselected":
             scope["classes"][0]["attributes"] = []
-        save(client, cfg, status=422)
+        error = save(client, cfg, status=422)
+        expected = {
+            "class": "Unknown class", "attribute": "not valid for class",
+            "domain": "not valid for class", "direction": "violates domain/range",
+            "reference": "unknown ontology or entity", "evidence": "occur verbatim",
+            "datatype": "Numeric attribute", "negative": "Negative example",
+            "duplicate": "Duplicate class URI", "unselected": "outside profile selection",
+        }[fault]
+        assert expected in str(error), error
         assert client.get("/ontology/profiles").json() == []
 
 
@@ -185,3 +195,41 @@ def test_scope_authorization_and_embedding_retry(rag):
         assert client.post("/ontology/profiles/match", json=request).status_code == 503
         rag.embedding_func.fail = False
         assert client.post("/ontology/profiles/match", json=request).status_code == 200
+
+
+def test_chinese_delivered_example_is_valid(rag):
+    root = Path(__file__).resolve().parents[1]
+    with client_for(rag) as client:
+        version = upload(client, raw=(root / "examples/device.ttl").read_bytes())["version"]
+        cfg = json.loads((root / "examples/inspection-profile.json").read_text(encoding="utf-8"))["config"]
+        cfg["ontologies"][0]["version"] = version
+        result = save(client, cfg)
+        assert result["eligible"]
+
+
+def test_inherited_domain_and_multiontology_scope(rag):
+    with client_for(rag) as client:
+        version = upload(client, raw=TTL + b"ex:Camera a owl:Class ; rdfs:subClassOf ex:Device .")["version"]
+        other = upload(client, "other", SECOND)["version"]
+        cfg = config(version)
+        cfg["ontologies"][0]["classes"][0]["uri"] = URI+"Camera"
+        cfg["examples"][0]["result"]["entities"][0]["class_uri"] = URI+"Camera"
+        cfg["ontologies"].append({"ontology_id": "other", "version": other,
+            "classes": [{"uri": "https://example.org/other#Device", "attributes": []}], "relations": []})
+        save(client, cfg)
+        preview = client.get("/ontology/profiles/inspection/preview").json()
+        assert [a["uri"] for a in preview["selected_schema"][0]["ancestor_context"]] == [URI+"Device"]
+        assert client.post("/ontology/profiles/match", json={
+            "text": "camera", "ontology_ids": ["devices"]}).json()["eligible_count"] == 0
+
+
+def test_datatype_lexical_validation():
+    from unstruct_to_onto.profile_validation import validate_literal, InvalidProfile
+    from rdflib.namespace import XSD
+    for value, dtype in [(31.5, XSD.decimal), (1e-9, XSD.decimal), (3, XSD.integer),
+                         (True, XSD.boolean), ("D-001", XSD.string), ("2026-12-01", XSD.date)]:
+        validate_literal(value, {"range_uris": [str(dtype)]})
+    for value, dtype in [("abc", XSD.decimal), (True, XSD.decimal), (1.25, XSD.integer),
+                         (1, XSD.boolean), ("2026-13-01", XSD.date), (42, XSD.string)]:
+        with pytest.raises(InvalidProfile):
+            validate_literal(value, {"range_uris": [str(dtype)]})

@@ -99,3 +99,8 @@
 
 - 新增 tests/test_profiles.py、examples/inspection-profile.json、docs/M3-profiles.md；预设例子明确需要替换实际本体版本。
 - 回归覆盖版本及历史、复制、停用、持久化、非法类/属性/关系/证据/数据类型、过期绑定、真实 FAISS 分数及共享 M2 缓存、失败重试。待 CI 实际运行，不预报通过。
+
+## M3 / 首次 CI 修正
+
+- [CI 46799535918](https://github.com/Wavelet010/unstructToOnto/actions/runs/46799535918)：TrustGraph 生成源码检查通过；适配层 35 passed、5 failed。失败均为 RDFLib 对 Python 数值构造的 typed Literal 未设置 ill_typed；改为以明确词法形式调用 RDFLib 验证（decimal 不使用指数形式）。
+- 逐项非法示例测试现在检查具体错误原因，避免其他错误造成假通过；新增中文交付样例、继承/多本体授权及类型边界测试。匹配不再读原始 TTL blob。待修正后 CI 结果。

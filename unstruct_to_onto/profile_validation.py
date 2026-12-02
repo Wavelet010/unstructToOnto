@@ -1,4 +1,5 @@
 """Validate profile allowlists and examples against M2 immutable schemas."""
+from decimal import Decimal
 from types import SimpleNamespace
 from rdflib import Literal, URIRef
 from rdflib.namespace import XSD, RDF
@@ -44,7 +45,15 @@ def validate_literal(value, definition):
             raise InvalidProfile("Numeric attribute requires a JSON number")
         if isinstance(value, bool) and uri != str(XSD.boolean):
             raise InvalidProfile("Unexpected boolean attribute")
-        literal = Literal(value, datatype=URIRef(uri), normalize=False)
+        # RDFLib validates the lexical form when supplied as text. Python
+        # numeric objects may leave Literal.ill_typed unset even for known XSD types.
+        if uri == str(XSD.decimal):
+            lexical = format(Decimal(str(value)), "f")
+        elif isinstance(value, bool):
+            lexical = "true" if value else "false"
+        else:
+            lexical = str(value)
+        literal = Literal(lexical, datatype=URIRef(uri), normalize=False)
         if literal.ill_typed is True:
             raise InvalidProfile(f"Attribute value violates datatype {uri}")
         if literal.ill_typed is None and uri != str(RDF.langString):

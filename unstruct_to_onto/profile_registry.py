@@ -143,7 +143,14 @@ class ProfileRegistry:
         """One read snapshot for authorized ontology revisions and profiles."""
         with self.ontologies._connect() as db:
             db.execute("BEGIN")
-            schemas = [self.ontologies._view(self.ontologies._record(db, oid)) for oid in ontology_ids]
+            schemas = []
+            for oid in ontology_ids:
+                row = db.execute("""SELECT v.ontology_id,v.version,v.schema_json,v.created_at
+                                    FROM ontology_versions v JOIN ontology_active a USING(ontology_id,version)
+                                    WHERE v.ontology_id=?""", (oid,)).fetchone()
+                if row is None:
+                    raise OntologyNotFound(oid)
+                schemas.append(self.ontologies._view(row))
             authorized = {s["ontology_id"]: s["version"] for s in schemas}
             rows = db.execute("""SELECT v.* FROM profile_versions v JOIN profile_active a
                                 USING(profile_id,version) ORDER BY profile_id""").fetchall()
