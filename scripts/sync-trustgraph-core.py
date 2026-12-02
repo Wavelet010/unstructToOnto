@@ -21,7 +21,18 @@ def generate():
     cli = (SOURCE / "trustgraph-cli/trustgraph/cli/put_ontology.py").read_text(encoding="utf-8")
     vector = (SOURCE / "trustgraph-flow/trustgraph/extract/kg/ontology/vector_store.py").read_text(encoding="utf-8")
     converter = (SOURCE / "trustgraph-flow/trustgraph/extract/kg/ontology/triple_converter.py").read_text(encoding="utf-8")
+    extract_dir = SOURCE / "trustgraph-flow/trustgraph/extract/kg/ontology"
+    manager = (SOURCE / "trustgraph-flow/trustgraph/template/prompt_manager.py").read_text(encoding="utf-8")
+    extract = (extract_dir / "extract.py").read_text(encoding="utf-8")
     return {
+        "simplified_parser.py": HEADER + (extract_dir / "simplified_parser.py").read_text(encoding="utf-8").rstrip() + "\n",
+        "entity_normalizer.py": HEADER + (extract_dir / "entity_normalizer.py").read_text(encoding="utf-8").rstrip() + "\n",
+        "extraction_core.py": HEADER + (
+            "import json\nimport logging\nimport re\nfrom typing import Dict, Any\n"
+            "from types import SimpleNamespace as OntologySubset\n\n"
+            "logger = logging.getLogger(__name__)\n\n\nclass ExtractionCore:\n"
+        ) + section(manager, "    def parse_jsonl(", "    def render(")
+        + section(extract, "    def build_extraction_variables(", "    def parse_and_validate_triples("),
         "class_constraints.py": HEADER + "from typing import Set\n\n\nclass ClassConstraints:\n"
         + section(converter, "    def _get_ancestor_classes(", "    def convert_all("),
         "vector_store.py": HEADER + vector.rstrip() + "\n",

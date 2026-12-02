@@ -151,3 +151,10 @@
 - 交付：原方案逐项审计、复用 M1 原分块、M2/M3 共享 query/FAISS、本体+预设候选、任务及每块持久化、手选所有授权预设、strict/expand、直接采用两路候选、范围编辑、批量、CAS/锁/确认、跳过及冻结配置；原 DocumentManager 增加真实 API 驱动审核弹窗，复用原 Axios/原 UI 组件。没有重写解析、检索、继承校验、文档管理。
 - 限制：模型测试为可控向量，原存储为契约模拟，真实私有 LightRAG 整体服务及前端没有完成 checkout/build。M4 需通过 M2/M3 API 先配置本体和预设；上传窗口模式设置、全自动免审、后台任务及实时进度、专用分块拆分/合并/修改、LLM 精排、正式提示词预览/试抽取仍未完成。M4 目前以原 content 匹配，标题/原 embedding_text 的选择与模型 token 预算需实测；不是证据提取。不同 scope 仍可能重复建索引，源文档存储与 SQLite 不能原子提交；M5 写事实前必须校验 source/revision。
 - 下一轮 M5：先核对 TrustGraph extract.py、原 extract-with-ontologies prompt/JSONL parser、TripleConverter/entity_normalizer 与 provenance，复用而非自写整套抽取。用 M4 ReviewService.final 提供已确认快照，支持逐块确认/跳过，正式任务必须先验证所选审核任务的文档、scope 及全部待抽块就绪；不在正式抽取中重新匹配。以冻结完整 URI、允许类型/类级属性/关系、祖先上下文、预设业务/排除规则及有效正负例构建提示；同名跨本体必须隔离，示例不得成为正式事实。原始 TrustGraph JSONL 无证据字段，应扩展最小契约，逐实体/属性/关系保存可定位原文证据并区分来源/非原文。使用 LightRAG 已有 LLM 调度，模型错误不得静默空结果；记录抽取状态、review_id/chunk_id/assignment revision/source fingerprint，重抽结果与旧版本隔离，M6 归并/替换。新增试抽取与真实提示词预览，仍需实际模型/前端验收。
+
+## M5a / 正式抽取核心与证据契约
+
+- 核对固定 TrustGraph extract.py 使用 build_extraction_variables → prompt-request → parse_extraction_response → TripleConverter；原 PromptManager.parse_jsonl 可跳坏行，原 extract_with_simplified_format 吞异常为空。直接复用原变量构建、JSONL 解码、simplified_parser 及 entity_normalizer；新增严格结束标记与逐事实校验，不使用吞错的 transport。原运行态 extract-with-ontologies 模板正文未在固定仓库找到，按原 JSONL 技术规范扩展本地系统提示，不冒称复制完整模板。
+- 冻结 M4 类级范围、完整 URI、每个本体 ID、业务规则、正负例；实例局部 ID 独立，禁止归一化名称直接当唯一身份。兼容示例按已保存命中排序（手选无命中时确定性选取），最多3个，token预算超限不裁剪原文/本体。
+- 复用 M3 validate_selection/validate_examples 和 TrustGraph 继承判断；保留原始 scalar 类型而非原转换器的字符串投影。证据在 LightRAG 持久化 parsed chunk content 中逐字定位，保存全部匹配区间，不能冒充原文件字节/页码；拒绝生成型图/表/公式独立描述块。RDF/PROV-O 投影留 M6，不能因此省略事实证据。
+- 本次核心代码已提交，模型接口、持久化任务及测试待接入。
