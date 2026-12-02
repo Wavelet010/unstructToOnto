@@ -207,3 +207,7 @@
 ## M6c / 回归、预览一致性及契约
 
 - 增加预览 snapshot_id 校验，防止下载时无提示切换结果；身份规则排序稳定化。新增 tests/test_fusion.py，实际 API/SQLite/原 parser/RDFLib 验证身份归并、多值、多个谓词、全部证据、同名不合并、功能关系冲突、局部重抽替换、skip、版本/来源变化、running 门槛、TTL 解析；待实际 CI。docs/M6-fusion.md 记录格式、保守策略及边界。
+
+## M6d / 原审核界面接入
+
+新增顺序补丁 0004-fusion-ui.patch：文档级实际归并预览、身份字段选择、覆盖与冲突统计、分页实体/属性/关系及证据、快照一致性下载 JSON/TTL。复用现有 UI/认证；未重写文档管理。原 useLightragGraph 绑定普通非多重无向图及 queryGraphs，不能直接承载多谓词有向事实；M7 保留原组件并适配有向多重图，不重复造图谱页面。完整私有前端未编译。待 CI。

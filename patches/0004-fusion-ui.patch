@@ -1,0 +1,149 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -7,7 +7,8 @@
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+ import { errorMessage } from '@/lib/utils'
+-import OntologyExtractionPanel from './OntologyExtractionPanel'
++import OntologyExtractionPanel from './OntologyExtractionPanel'
++import OntologyFusionPanel from './OntologyFusionPanel'
+ 
+ type Ref = { profile_id: string; version: string }
+ type Scope = { ontology_id: string; version: string }
+@@ -12,7 +13,7 @@
+ type Ref = { profile_id: string; version: string }
+ type Scope = { ontology_id: string; version: string }
+ type Selection = Scope & { classes: { uri: string; attributes: string[] }[]; relations: string[] }
+-type Definition = { uri: string; labels: { value: string; lang?: string }[]; domain?: string; range?: string; comment?: string }
++type Definition = { uri: string; labels: { value: string; lang?: string }[]; domain?: string; range?: string; comment?: string; domain_uris?: string[]; parent_uris?: string[] }
+ type SchemaSummary = Scope & { matchable: boolean }
+ type Schema = Scope & { classes: Record<string, Definition>; datatype_properties: Record<string, Definition>; object_properties: Record<string, Definition> }
+ type Profile = Ref & { eligible: boolean; config: { name: string; ontologies: Selection[]; extraction_instruction: string; scope_policy: string } }
+@@ -161,7 +162,8 @@
+           <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中块 ({checked.length})</Button>
+           <Button size="sm" variant="outline" disabled={busy || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
+         </div>
+-        <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
++        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy}/>
++        <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
+           <div className="min-w-0 space-y-2">
+             <Table><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>
+             {page.chunks.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -0,0 +1,112 @@
++import { useState } from 'react'
++import Button from '@/components/ui/Button'
++import Checkbox from '@/components/ui/Checkbox'
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++
++type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain_uris?:string[]; parent_uris?:string[] }
++type Schema = { ontology_id:string;version:string;classes:Record<string,Definition>;datatype_properties:Record<string,Definition> }
++type Rule = {ontology_id:string;version:string;class_uri:string;key_attributes:string[]}
++type Evidence={quote:string;chunk_id:string;attempt_id:string;spans:{start:number;end:number}[]}
++type Result={snapshot_id:string;coverage:{total_chunks:number;extracted_chunks:number;skipped_chunks:number};
++  entities:{id:string;name:string;ontology_id:string;class_uri:string;identity_status:string;mentions:unknown[];evidence:Evidence[];
++    attributes:{uri:string;multiple_values:boolean;values:{value:string|number|boolean;unit?:string|null;evidence:Evidence[]}[]}[]}[];
++  relations:{id:string;uri:string;source:string;target:string;evidence:Evidence[]}[];
++  conflicts:{kind:string;entity_id:string;uri:string}[];
++  disambiguation_candidates:{ontology_id:string;class_uri:string;name_hint:string;candidate_ids:string[]}[]}
++const local=(uri:string)=>uri.split(/[#/]/).pop()||uri
++const label=(d:Definition)=>d.labels.find(l=>l.lang==='zh')?.value||d.labels[0]?.value||local(d.uri)
++const pageSize=20
++function EvidenceList({items}:{items:Evidence[]}) {
++  return <details><summary className="text-xs cursor-pointer">原文证据 {items.length} 条</summary>
++    {items.map((e,i)=><p key={e.attempt_id+':'+i} className="text-xs whitespace-pre-wrap break-all">块 {e.chunk_id} · {e.quote} · {e.spans.map(s=>'['+s.start+','+s.end+')').join('、')}</p>)}
++  </details>
++}
++function validAttributes(schema:Schema,cls:Definition) {
++  const classes=new Map(Object.values(schema.classes).map(c=>[c.uri,c]))
++  const lineage=new Set<string>()
++  let node:Definition|undefined=cls
++  while(node&&!lineage.has(node.uri)){lineage.add(node.uri);node=classes.get(node.parent_uris?.[0]??'')}
++  return Object.values(schema.datatype_properties).filter(a=>(a.domain_uris??[]).every(d=>lineage.has(d)))
++}
++export default function OntologyFusionPanel({reviewId,schemas,reviewBusy}:{reviewId:string;schemas:Schema[];reviewBusy:boolean}) {
++  const [rules,setRules]=useState<Rule[]>([])
++  const [result,setResult]=useState<Result|null>(null)
++  const [busy,setBusy]=useState(false)
++  const [error,setError]=useState('')
++  const [entityPage,setEntityPage]=useState(0)
++  const [relationPage,setRelationPage]=useState(0)
++  const path='/ontology/reviews/'+encodeURIComponent(reviewId)
++  const disabled=busy||reviewBusy
++  function toggle(schema:Schema,cls:string,uri:string,yes:boolean) {
++    setResult(null)
++    setRules(previous=>{
++      const existing=previous.find(r=>r.ontology_id===schema.ontology_id&&r.class_uri===cls)
++      const attributes=existing?.key_attributes??[]
++      const keys=yes?Array.from(new Set([...attributes,uri])):attributes.filter(a=>a!==uri)
++      return [...previous.filter(r=>r!==existing),...(keys.length?[{ontology_id:schema.ontology_id,version:schema.version,class_uri:cls,key_attributes:keys}]:[])]
++    })
++  }
++  async function run(fn:()=>Promise<void>) {
++    if(disabled)return
++    setBusy(true);setError('')
++    try{await fn()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
++  }
++  async function preview() {
++    setResult(null)
++    setResult(await request<Result>('POST',path+'/fusion',{identity_rules:rules}))
++    setEntityPage(0);setRelationPage(0)
++  }
++  async function download(format:'json'|'ttl') {
++    if(!result)return
++    const payload=await request<unknown>('POST',path+'/export?format='+format,{identity_rules:rules,expected_snapshot_id:result.snapshot_id})
++    const text=typeof payload==='string'?payload:JSON.stringify(payload,null,2)
++    const blob=new Blob([text],{type:format==='json'?'application/json':'text/turtle'})
++    const objectUrl=URL.createObjectURL(blob)
++    const a=document.createElement('a')
++    a.href=objectUrl;a.download='ontology-instances.'+format
++    document.body.appendChild(a);a.click();a.remove()
++    setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)
++  }
++  const names=new Map(result?.entities.map(e=>[e.id,e.name])??[])
++  return <details className="rounded border p-3 space-y-3"><summary className="font-medium cursor-pointer">文档级归并与最终导出</summary>
++    <p className="text-sm text-muted-foreground">仅使用当前有效抽取结果。请为确实唯一的业务标识选择属性（例如设备编号）；同类的多选属性组成复合键。未配置或缺失键的实例保留独立，不按同名合并。规则仅作用于此次导出。</p>
++    <div className="max-h-64 overflow-auto space-y-2">
++      {schemas.map(schema=><details key={schema.ontology_id} className="border rounded p-2"><summary>{schema.ontology_id}</summary>
++        {Object.values(schema.classes).map(cls=><div key={cls.uri} className="mt-2">
++          <div className="text-sm font-medium">{label(cls)} <span className="text-xs break-all">{cls.uri}</span></div>
++          {validAttributes(schema,cls).map(a=><label key={a.uri} className="flex items-center gap-2 text-sm">
++            <Checkbox disabled={disabled} checked={!!rules.find(r=>r.ontology_id===schema.ontology_id&&r.class_uri===cls.uri)?.key_attributes.includes(a.uri)} onCheckedChange={v=>toggle(schema,cls.uri,a.uri,v===true)}/>{label(a)} <span className="text-xs break-all">{a.uri}</span>
++          </label>)}
++        </div>)}
++      </details>)}
++    </div>
++    <div className="flex flex-wrap gap-2">
++      <Button size="sm" disabled={disabled} onClick={()=>void run(preview)}>预览当前完整结果</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('json'))}>下载 JSON</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('ttl'))}>下载 TTL</Button>
++      <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>{setRules([]);setResult(null)}}>清空身份规则</Button>
++    </div>
++    {error&&<p role="alert" className="text-sm text-destructive whitespace-pre-wrap break-all">{error}</p>}
++    {result&&<>
++      <p className="text-sm">覆盖 {result.coverage.extracted_chunks}/{result.coverage.total_chunks} 块，明确跳过 {result.coverage.skipped_chunks} · 实例 {result.entities.length} · 关系 {result.relations.length} · 多值/功能关系冲突 {result.conflicts.length} · 消歧候选 {result.disambiguation_candidates.length}</p>
++      <p className="text-xs break-all text-muted-foreground">预览快照 {result.snapshot_id}；下载时服务器复核，发生变化必须重新预览。</p>
++      <Table><TableHeader><TableRow><TableHead>实例</TableHead><TableHead>属性及证据</TableHead></TableRow></TableHeader><TableBody>
++        {result.entities.slice(entityPage*pageSize,(entityPage+1)*pageSize).map(e=><TableRow key={e.id}>
++          <TableCell className="align-top break-all"><div>{e.name}</div><div className="text-xs">{e.ontology_id} · {local(e.class_uri)} · {e.identity_status} · {e.mentions.length} 次提及</div><EvidenceList items={e.evidence}/></TableCell>
++          <TableCell>{e.attributes.map(a=><div key={a.uri} className="mb-2 break-all"><strong className="text-sm">{local(a.uri)}{a.multiple_values?'（多值保留）':''}</strong>
++            {a.values.map((v,i)=><div key={i} className="text-sm">{String(v.value)} {v.unit??''}<EvidenceList items={v.evidence}/></div>)}
++          </div>)}</TableCell>
++        </TableRow>)}
++      </TableBody></Table>
++      <div className="flex gap-2 items-center"><Button size="sm" variant="outline" disabled={entityPage===0} onClick={()=>setEntityPage(p=>p-1)}>上一页</Button><span className="text-xs">{entityPage+1}/{Math.max(1,Math.ceil(result.entities.length/pageSize))}</span><Button size="sm" variant="outline" disabled={(entityPage+1)*pageSize>=result.entities.length} onClick={()=>setEntityPage(p=>p+1)}>下一页</Button></div>
++      <Table><TableHeader><TableRow><TableHead>有向关系</TableHead><TableHead>证据</TableHead></TableRow></TableHeader><TableBody>
++        {result.relations.slice(relationPage*pageSize,(relationPage+1)*pageSize).map(r=><TableRow key={r.id}><TableCell className="break-all">{names.get(r.source)} → {local(r.uri)} → {names.get(r.target)}</TableCell><TableCell><EvidenceList items={r.evidence}/></TableCell></TableRow>)}
++      </TableBody></Table>
++      <div className="flex gap-2 items-center"><Button size="sm" variant="outline" disabled={relationPage===0} onClick={()=>setRelationPage(p=>p-1)}>上一页</Button><span className="text-xs">{relationPage+1}/{Math.max(1,Math.ceil(result.relations.length/pageSize))}</span><Button size="sm" variant="outline" disabled={(relationPage+1)*pageSize>=result.relations.length} onClick={()=>setRelationPage(p=>p+1)}>下一页</Button></div>
++      <details><summary>多值及功能关系冲突（前50项，完整结果在JSON）</summary>{result.conflicts.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{names.get(c.entity_id)} · {local(c.uri)} · {c.kind}</p>)}</details>
++      <details><summary>同名消歧候选（前50项，暂不自动合并）</summary>{result.disambiguation_candidates.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{c.ontology_id} · {local(c.class_uri)} · {c.name_hint} · {c.candidate_ids.length} 个不同实例</p>)}</details>
++    </>}
++  </details>
++}

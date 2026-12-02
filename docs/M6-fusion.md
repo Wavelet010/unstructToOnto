@@ -22,3 +22,7 @@ TTL 用原 TripleConverter 生成 type/property/关系，注入 M6 已确定的 
 
 ## 一致性
 完整导出只针对一个 review，所有确认块必须有当前成功结果；明确 skipped 不需要调用模型或另建 attempt。存在 running 禁止导出。按100块复用原 source 校验，单一 SQLite 事务获取当前贡献；序列化后再次校验所有原文和 manifest。原 LightRAG 存储与 SQLite 无共同事务，因此是乐观检查，不声称分布式原子。每次按当前贡献重新构建，旧历史不会残留；不重新调用模型。大规模长文档全量合并和序列化仍需内存，待实测。当前模型输出为受控测试。
+
+## M6 页面
+
+0004 在已有 M4/M5 审核 Dialog 加入文档级融合预览：从实际本体 schema 选择身份字段（复合键）、显示实际覆盖/冲突/同名候选、分页查看实例/属性/关系及证据，按 preview snapshot 下载 JSON/TTL。复用原 Button/Checkbox/Table/认证 Axios，未重新编写文档管理。原 useLightragGraph.tsx 非多重无向图（UndirectedGraph）且 queryGraphs 绑定原图存储；直接复用原图合并会压缩谓词/方向，故 M7 再适配原 Sigma 图组件到有向多重图，M6 不伪造图形页面。补丁源上下文已从 0002+0003 顺序重建验证；未完成实际私有前端编译。
