@@ -35,6 +35,6 @@ bash scripts/build-offline.sh ../unstruct-offline
 | M7 原 UI/上传任务/图谱/离线 | [集成验收](docs/M7-integration.md) |
 | 综合审计 | [方案核对、复用清单、后续工作](docs/PLAN-AUDIT-M7.md) |
 
-H 选项 `hierarchical_event` 复用原 S 标题解析、原 R 递归分块和原 token guard；不会替换 F/R/V/P/S。事件指检测到的标题区间，不是语义事件识别。保留前导摘要、标题位置和精确解析文档偏移。旧文本块若无可信映射，仅提供块内证据。strict 预设只允许缩小范围，expand 允许授权范围内扩展；重置使旧有效抽取失效，保留历史。人工编辑/拆分/合并文本本身仍待开发。
+H 选项 `hierarchical_event` 复用原 S 标题解析、原 R 递归分块和原 token guard；不会替换 F/R/V/P/S。事件指检测到的标题区间，不是语义事件识别。保留前导摘要、标题位置和精确解析文档偏移。旧文本块若无可信映射，仅提供块内证据。strict 预设只允许缩小范围，expand 允许授权范围内扩展；重置使旧有效抽取失效，保留历史。人工分块修订已接入，支持拆分、相邻合并、调整边界、保留原文切片映射及局部失效；任意改写原文不属于本功能。见 [人工分块](docs/M7-manual-chunks.md)。
 
 示例：[TTL](examples/device.ttl)、[抽取预设](examples/inspection-profile.json)。继续开发先读 [AGENTS.md](AGENTS.md) 和 [DELIVERY.md](DELIVERY.md)；避免重新实现原有能力，不允许以占位或模拟结果冒充真实验收。第三方代码见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

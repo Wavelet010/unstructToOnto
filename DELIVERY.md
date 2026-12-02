@@ -322,3 +322,10 @@
 详见 [docs/PLAN-AUDIT-M7.md](docs/PLAN-AUDIT-M7.md)，包含原计划追踪、复用与冗余审计、缺口和优先级。新增 H 标题事件边界（0011，原 S+R+hard guard+sidecar，非语义事件识别），真实 native 检查纳入离线 image gate 但尚未执行。新增解析文档偏移（可验证才保存，JSON/TTL 证据；非原文件坐标）、自动流程排除生成 drawing 等非原文文本。严格预设/重置及旧事实 generation 修复、统一 Runtime、共享 ontology snapshot 和避免加载 TTL/无关预设。新增 0012 重置界面，第一次补丁 CI 失败后修正上下文。当前已知 CI 46825552665 为 126 passed（不含后续重置 UI 和 SQL 回归）；最终 CI 见下一记录。README 改为现状说明，历史保留于阶段文档。本轮无 Docker/Bun，github.com DNS 不可解析，私有完整构建、真实模型、浏览器和实际离线镜像尚未验证。下一优先级为实际构建/烟测和有原文映射的人工分块修订，再做 LLM 精排及跨块语义补全；不应扩大为独立基础设施。
 
 最终代码回归（7a0e151）：[CI 46825954396](https://github.com/Wavelet010/unstructToOnto/actions/runs/46825954396)，adapter-tests、trustgraph-source-check 均成功，127 passed, 222 warnings in 17.41s。新增测试包含严格预设/重置、H 边界契约、证据映射、自动任务非原文保护和元数据查询；真实新增 UI 补丁链顺序 apply（含 0012）通过。H 的真实 LightRAG S/R 模型环境检查仅已加入离线镜像验收门，尚未实际执行。此后的提交仅更新审计/说明文档。M7 不标记完整验收。
+
+
+## M7 第五批 / 人工分块修订
+
+- 固定上游没有人工调整原生分块的现成 API，复用原 text_chunks 读取、原 tokenizer、原审核/匹配/抽取/导出/任务及原 UI 组件。不修改 native storage，不额外保存原文、不新建模型队列。新增 review_chunk_derivations 与 review_layout_edits，仅保存不可变原文切片配方、版本及替换历史。当前 review 的有效 chunk_ids 与 native_chunk_ids 分离；精确重叠校验、明确人工分隔符、Unicode 偏移、32块/字符/token 限制；锁定/活跃任务拒绝，预览哈希和乐观版本校验。
+- 变更块新 UUID 并重新待匹配；同一编辑选区内完全不变的块原 ID/决定/抽取结果不动；退役块历史保留，当前 readiness/progress/融合/export/graph 仅使用有效布局。原有匹配及正式抽取不增加新逻辑，证据新增 native_source_spans 映射，人工接缝不可引用，可信连续文档位置保留。新增 0013 前端面板（原组件、同页选相邻块、光标切分点及历史）；实际浏览器未验收。
+- 后端第一轮 134 项通过（CI 46827617786）；新增 UI 补丁链 CI 46827906912 success。随后补充活跃任务/attempt 防护、过期预览与布局、原生 token/多模态限制、过期导出快照回归及界面预览一致性，最终回归见下一记录。未实现任意原文改写、跨页界面选区、一键撤销；没有声称真实原服务或模型通过。详见 docs/M7-manual-chunks.md。

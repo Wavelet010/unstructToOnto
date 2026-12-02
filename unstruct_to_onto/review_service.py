@@ -116,7 +116,10 @@ class ReviewService:
         limit=getattr(self.rag,"embedding_token_limit",None)
         if tokenizer is not None and limit and limit>0:
             bounds=[0,*request.cuts,len(preview["text"])]
-            if any(len(tokenizer.encode(preview["text"][a:b]))>limit for a,b in zip(bounds,bounds[1:])):
+            def actual_piece(a,b):
+                parts=[m for m in preview["source_segments"] if m["chunk_end"]>a and m["chunk_start"]<b]
+                return preview["text"][max(a,parts[0]["chunk_start"]):min(b,parts[-1]["chunk_end"])]
+            if any(len(tokenizer.encode(actual_piece(a,b)))>limit for a,b in zip(bounds,bounds[1:])):
                 raise InvalidProfile("New chunk exceeds native embedding token limit; add a split")
         # Keep unchanged selected chunks (including confirmed facts). Never
         # resurrect IDs retired by an earlier edit.

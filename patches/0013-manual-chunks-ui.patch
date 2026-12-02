@@ -23,9 +23,10 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 @@ -156,13 +157,14 @@
            <Button size="sm" variant="outline" disabled={busy || jobActive || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
          </div>
-         <OntologyJobPanel key={session.review_id} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
+-        <OntologyJobPanel key={session.review_id} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
++        <OntologyJobPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
 -        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
-+        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
++        <OntologyFusionPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
 +        <OntologyChunkEditPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} disabled={busy||jobActive} selected={chosenRows.map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))} current={current&&!current.review.locked?{chunk_id:current.chunk.chunk_id,expected_revision:current.review.revision}:undefined} onApplied={async edit=>{await loadPage(session,Math.floor(edit.offset/pageSize)+1,pageSize,edit.replacement_chunk_ids[0]); await loadCatalog()}}/>
          <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
            <div className="min-w-0 space-y-2">
@@ -50,7 +51,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 new file mode 100644
 --- /dev/null
 +++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,114 @@
 +import { useRef, useState } from 'react'
 +import Button from '@/components/ui/Button'
 +import Textarea from '@/components/ui/Textarea'
@@ -81,7 +82,13 @@ new file mode 100644
 +  const path = '/ontology/reviews/'+encodeURIComponent(reviewId)+'/chunk-edits'
 +  const chars = Array.from(preview?.text ?? '')
 +  const bounds = [0,...cuts,chars.length]
-+  const pieces = bounds.slice(0,-1).map((a,i)=>chars.slice(a,bounds[i+1]).join(''))
++  const pieces = bounds.slice(0,-1).map((a,i)=>{
++    const b=bounds[i+1]
++    const overlapping=(preview?.source_segments??[]).filter(m=>m.chunk_end>a && m.chunk_start<b)
++    // Only synthetic edge separators are discarded by the server; original whitespace stays.
++    return overlapping.length?chars.slice(Math.max(a,overlapping[0].chunk_start),
++      Math.min(b,overlapping[overlapping.length-1].chunk_end)).join(''):''
++  })
 +  const stale = preview !== null && preview.layout_revision !== layoutRevision
 +
 +  async function run(fn:()=>Promise<void>) {
@@ -120,8 +127,9 @@ new file mode 100644
 +    if (!window.confirm('保存后仅变更块需重新匹配与抽取，旧结果保留在历史但不再导出。确认修改？')) return
 +    await run(async()=> {
 +      const edit=await request<Edit>('POST',path,{chunks:chosen,expected_layout_revision:preview.layout_revision,preview_hash:preview.preview_hash,cuts})
-+      setPreview(null); setOpen(false)
-+      await onApplied(edit)
++      setPreview(null)
++      try { await onApplied(edit); setOpen(false) }
++      catch(e) { throw new Error("分块已保存，请关闭窗口并刷新审核页："+errorMessage(e)) }
 +    })
 +  }
 +  return <div className="flex flex-wrap gap-2 items-center">
