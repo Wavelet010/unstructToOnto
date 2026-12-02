@@ -6,8 +6,11 @@ from .review_registry import canonical, fingerprint, ReviewConflict, ReviewNotFo
 
 def decision_key(record):
     # Lock/unlock is not a fact change; a different frozen assignment is.
-    return fingerprint({"state":record["state"], "source_fingerprint":record["source_fingerprint"],
-                        "assignment":record["assignment"]})
+    value = {"state":record["state"], "source_fingerprint":record["source_fingerprint"],
+             "assignment":record["assignment"]}
+    if record.get("decision_generation",0):
+        value["generation"] = record["decision_generation"]
+    return fingerprint(value)
 
 
 class ExtractionRegistry:
@@ -70,7 +73,8 @@ class ExtractionRegistry:
             summary = self._ready(db,session)
             records = db.execute("""SELECT chunk_id,json_extract(record_json,'$.state') AS state,
                 json_extract(record_json,'$.source_fingerprint') AS source_fingerprint,
-                json_extract(record_json,'$.assignment') AS assignment
+                json_extract(record_json,'$.assignment') AS assignment,
+                coalesce(json_extract(record_json,'$.decision_generation'),0) AS decision_generation
                 FROM review_chunks WHERE review_id=?""",(review_id,)).fetchall()
             keys = {}
             for r in records:
@@ -104,12 +108,14 @@ class ExtractionRegistry:
             if not self._ready(db, session)["ready"]:
                 raise ReviewConflict("Confirm or skip all document chunks before formal extraction")
             results = []
+            profile_cache = {}
             for record, details in prepared:
                 cid = record["chunk_id"]
                 old = self.reviews._record(db, session, cid)
                 key = decision_key(record)
                 if old["revision"] != record["revision"] or decision_key(old) != key:
                     raise ReviewConflict("Review changed before extraction")
+                self.reviews._validate_record_profile(db,old,profile_cache)
                 if db.execute("SELECT 1 FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND state='running'",
                               (review_id,cid)).fetchone():
                     raise ReviewConflict("Chunk extraction already running; inspect or abandon the attempt")
@@ -172,6 +178,7 @@ class ExtractionRegistry:
 
     def _current_rows(self, db, session, records, *, manifest_only=False):
         results = []
+        profile_cache = {}
         for record in records:
             cid = record["chunk_id"]
             latest = self.reviews._record(db,session,cid)
@@ -181,6 +188,7 @@ class ExtractionRegistry:
             if record["state"] not in ("confirmed","skipped"):
                 results.append(None)
                 continue
+            self.reviews._validate_record_profile(db,latest,profile_cache)
             columns = "attempt_id,state" if manifest_only else "*"
             row = db.execute(f"""SELECT {columns} FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND decision_key=?
                 AND state IN ('succeeded','skipped') ORDER BY rowid DESC LIMIT 1""",

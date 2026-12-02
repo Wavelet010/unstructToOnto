@@ -181,6 +181,8 @@ class ReviewService:
             record["state"] = "draft" if record["proposal"] else "pending"
             if record["assignment"] and record["assignment"]["profile"]:
                 required.append(record["assignment"]["profile"])
+        elif action == "reset":
+            record.update(state="pending", candidates=None, proposal=None, assignment=None)
         elif action == "skip":
             record.update(state="skipped", assignment=None)
         elif action == "confirm":
@@ -226,6 +228,7 @@ class ReviewService:
         record = records[0]
         if record["state"] not in ("confirmed", "skipped"):
             raise ReviewConflict("Chunk must be confirmed or skipped before extraction")
+        await self.call("validate_record_profile",review_id,chunk_id,record["revision"])
         # Profile revisions are immutable. A newer profile does not rewrite a confirmed snapshot.
         return {"review_id": review_id, "document_id": session["document_id"],
                 "source_revision": session["source_revision"], "chunk": rows[0],

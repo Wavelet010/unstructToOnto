@@ -49,12 +49,31 @@ def merge_selections(base, extra):
             for oid, group in sorted(combined.items())]
 
 
+def validate_profile_bounds(selections, config):
+    """Strict permits narrowing only; expand remains bounded by review scope."""
+    if config.scope_policy != "strict":
+        return
+    base = {o.ontology_id:o for o in config.ontologies}
+    for sel in selections:
+        permitted = base.get(sel.ontology_id)
+        if permitted is None or permitted.version != sel.version:
+            raise InvalidProfile("Strict profile cannot add an ontology or version")
+        classes = {c.uri:set(c.attributes) for c in permitted.classes}
+        for c in sel.classes:
+            if c.uri not in classes or not set(c.attributes) <= classes[c.uri]:
+                raise InvalidProfile("Strict profile cannot add classes or attributes")
+        if not set(sel.relations) <= set(permitted.relations):
+            raise InvalidProfile("Strict profile cannot add relations")
+
+
 def freeze_assignment(selections, schemas, profile=None, *, origin, expanded=False):
     """Freeze exact permissions, definitions and compatible examples for M5."""
     scopes = validate_selection(selections, schemas)
     if not selections:
         raise InvalidProfile("Final extraction scope is empty")
     base = ProfileConfig.model_validate(profile["config"]) if profile else None
+    if base:
+        validate_profile_bounds(selections, base)
     examples = []
     excluded = []
     for example in base.examples if base else []:

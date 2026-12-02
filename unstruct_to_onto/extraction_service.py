@@ -53,6 +53,7 @@ class ExtractionService:
         record = records[0]
         if record["state"] not in ("draft","confirmed") or not record["assignment"]:
             raise ReviewConflict("Select a nonempty assignment before preview")
+        await self.reviews.call("validate_record_profile",review_id,chunk_id,record["revision"])
         prompt = self.prompt(rows[0],record["assignment"],record["candidates"])
         return {"review_id":review_id,"chunk_id":chunk_id,"review_revision":record["revision"],
                 "model":self.model_config(),**prompt}

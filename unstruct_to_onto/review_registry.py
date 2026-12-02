@@ -28,7 +28,7 @@ def refs(profiles):
 def blank(chunk_id):
     return {"chunk_id": chunk_id, "revision": 0, "state": "pending", "locked": False,
             "source_fingerprint": None, "candidates": None, "proposal": None,
-            "assignment": None}
+            "assignment": None, "decision_generation": 0}
 
 
 class ReviewRegistry:
@@ -115,6 +115,37 @@ class ReviewRegistry:
             session = self._session(db, review_id)
             return [self._record(db, session, cid) for cid in chunk_ids]
 
+    def _validate_record_profile(self, db, record, cache=None):
+        # Pre-audit assignments could bypass strict bounds. Preserve history
+        # and allow reset, but never publish or reuse such facts.
+        assignment = record.get("assignment")
+        if not assignment or not assignment.get("profile"):
+            return
+        from .profile_models import ProfileConfig, OntologySelection
+        from .profile_registry import ProfileNotFound
+        from .profile_validation import InvalidProfile
+        from .review_scope import validate_profile_bounds
+        ref = assignment["profile"]
+        key = (ref["profile_id"],ref["version"])
+        cache = {} if cache is None else cache
+        try:
+            if key not in cache:
+                row = self.profiles._record(db,*key)
+                cache[key] = ProfileConfig.model_validate_json(row["config_json"])
+            cfg = cache[key]
+            validate_profile_bounds([OntologySelection.model_validate(s) for s in assignment["selections"]],cfg)
+        except (InvalidProfile,ProfileNotFound) as exc:
+            raise ReviewConflict("Frozen profile scope is invalid; reset or narrow the assignment") from exc
+
+    def validate_record_profile(self, review_id, chunk_id, expected_revision):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session = self._session(db,review_id)
+            record = self._record(db,session,chunk_id)
+            if record["revision"] != expected_revision:
+                raise ReviewConflict("Review changed; reload")
+            self._validate_record_profile(db,record)
+
     def get_profile(self, review_id, ref):
         with self.ontologies._connect() as db:
             db.execute("BEGIN")
@@ -138,6 +169,7 @@ class ReviewRegistry:
                 self._active_profile(db, session, ref)
             seen = set()
             saved = []
+            profile_cache = {}
             for expected, record, unlock in updates:
                 cid = record["chunk_id"]
                 if cid in seen:
@@ -149,6 +181,13 @@ class ReviewRegistry:
                 if old["locked"] and not unlock:
                     raise ReviewConflict(f"Chunk {cid} is locked")
                 record = deepcopy(record)
+                if not unlock:
+                    self._validate_record_profile(db,record,profile_cache)
+                # Lock/unlock alone does not change facts. Once a decision or
+                # source changes, returning to it must not revive old facts.
+                changed = any(old.get(k)!=record.get(k) for k in
+                              ("state","assignment","source_fingerprint","candidates"))
+                record["decision_generation"] = old.get("decision_generation",0)+int(changed)
                 record["revision"] = expected + 1
                 db.execute("""INSERT INTO review_chunks(review_id,chunk_id,revision,record_json)
                     VALUES (?,?,?,?) ON CONFLICT(review_id,chunk_id) DO UPDATE
