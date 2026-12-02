@@ -1,0 +1,60 @@
+import subprocess
+import sys
+from pathlib import Path
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "apply-lightrag-patches.py"
+
+
+def git(repo,*args):
+    return subprocess.check_output(["git","-C",str(repo),*args],text=True).strip()
+
+
+@pytest.fixture
+def chain(tmp_path):
+    repo=tmp_path/"repo"
+    repo.mkdir()
+    git(repo,"init","-q")
+    git(repo,"config","user.name","Test")
+    git(repo,"config","user.email","test@example.invalid")
+    (repo/"base.txt").write_text("base\n")
+    git(repo,"add",".")
+    git(repo,"commit","-qm","base")
+    pin=git(repo,"rev-parse","HEAD")
+    p1=tmp_path/"1.patch"
+    p1.write_text("diff --git a/panel.tsx b/panel.tsx\nnew file mode 100644\n--- /dev/null\n+++ b/panel.tsx\n@@ -0,0 +1 @@\n+original panel\n")
+    p2=tmp_path/"2.patch"
+    p2.write_text("diff --git a/panel.tsx b/panel.tsx\n--- a/panel.tsx\n+++ b/panel.tsx\n@@ -1 +1 @@\n-original panel\n+extended panel\n")
+    return repo,pin,p1,p2
+
+
+def run(chain,*patches):
+    repo,pin,_,_=chain
+    return subprocess.run([sys.executable,str(SCRIPT),str(repo),pin,*map(str,patches)],capture_output=True,text=True)
+
+
+def test_clean_and_repeated_apply(chain):
+    repo,pin,p1,p2=chain
+    assert run(chain,p1,p2).returncode==0
+    assert (repo/"panel.tsx").read_text()=="extended panel\n"
+    assert run(chain,p1,p2).returncode==0
+    assert git(repo,"rev-parse","HEAD")==pin
+
+
+def test_incremental_apply_preserves_unrelated_edits(chain):
+    repo,_,p1,p2=chain
+    assert run(chain,p1).returncode==0
+    (repo/"base.txt").write_text("unrelated local edit\n")
+    assert run(chain,p1,p2).returncode==0
+    assert (repo/"base.txt").read_text()=="unrelated local edit\n"
+    assert (repo/"panel.tsx").read_text()=="extended panel\n"
+
+
+def test_refuses_edits_to_patched_file(chain):
+    repo,_,p1,p2=chain
+    assert run(chain,p1).returncode==0
+    (repo/"panel.tsx").write_text("user modification\n")
+    result=run(chain,p1,p2)
+    assert result.returncode!=0
+    assert "local edits" in result.stderr
+    assert (repo/"panel.tsx").read_text()=="user modification\n"

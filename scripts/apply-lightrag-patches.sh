@@ -7,12 +7,4 @@ if [[ ! -f "$src/fixed-pkg/lightrag/lightrag/api/lightrag_server.py" ]] || [[ "$
     echo "Initialize pinned LightRAG submodule first: git submodule update --init --recursive" >&2
     exit 1
 fi
-for patch in "$root"/patches/*.patch; do
-    if git -C "$src" apply --reverse --check "$patch"; then
-        echo "Already applied: $patch"
-    else
-        git -C "$src" apply --check "$patch"
-        git -C "$src" apply "$patch"
-        echo "Applied: $patch"
-    fi
-done
+exec python "$root/scripts/apply-lightrag-patches.py" "$src" "$pin" "$root"/patches/*.patch
