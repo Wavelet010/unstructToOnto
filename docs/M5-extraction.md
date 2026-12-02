@@ -42,3 +42,7 @@ GET /ontology/reviews/{review_id}/extractions 获取实例、属性、关系及�
 ### 补丁链升级修复
 
 0003 修改 0002 创建的文件，原逐个 reverse-check 的脚本不能可靠识别已应用完整链。启动脚本现在只从固定 git commit 在临时目录重建补丁涉及的文件，比较实际源码是否为某个完整前缀，再应用缺失后缀。重复启动、M4→M5 增量升级、保留非补丁文件本地改动、拒绝覆盖补丁文件的未知本地改动均有回归测试。没有 reset/checkout/强制覆盖源码或运行数据；现有补丁均是普通文本修改。
+
+## 最终验证
+
+[CI 46803655359](https://github.com/Wavelet010/unstructToOnto/actions/runs/46803655359)（代码 `56f29d2a4256f73ee0975c65d85ba2de75a8c9e2`）：79 passed, 151 warnings in 8.62s；原 TrustGraph 源码检查、三个补丁格式检查成功，含三个真实临时 Git 仓库补丁链回归。真实 LLM、私有 LightRAG 完整服务与浏览器前端尚未验收。M6 必须以当前有效块级结果作为唯一事实贡献源，完整导出需重新验证全量来源及版本，不能直接使用历史尝试。
