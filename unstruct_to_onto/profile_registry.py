@@ -1,7 +1,7 @@
 """Profile revisions in the existing M2 SQLite registry, with atomic scope checks."""
 import hashlib
 import json
-from .ontology_registry import OntologyNotFound, OntologyConflict, validate_id
+from .ontology_registry import OntologyNotFound, validate_id
 from .profile_models import ProfileConfig
 from .profile_validation import InvalidProfile, validate_profile, selected_schema
 
@@ -69,7 +69,7 @@ class ProfileRegistry:
                 "scope_current": scope_current, "eligible": is_active and scope_current,
                 "config": config.model_dump(mode="json")}
 
-    def put(self, profile_id, config, expected_version=None):
+    def put(self, profile_id, config, expected_version=None, create_only=False):
         validate_id(profile_id)
         data = json.dumps(config.model_dump(mode="json"), ensure_ascii=False,
                           sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -80,6 +80,8 @@ class ProfileRegistry:
             db.execute("BEGIN IMMEDIATE")
             row = db.execute("SELECT version FROM profile_active WHERE profile_id=?", (profile_id,)).fetchone()
             current = row["version"] if row else None
+            if create_only and db.execute("SELECT 1 FROM profile_versions WHERE profile_id=? LIMIT 1", (profile_id,)).fetchone():
+                raise ProfileConflict("Target profile ID already exists")
             if current != version and current != expected_version:
                 raise ProfileConflict("Active profile changed; supply current expected_version")
             schemas = self._schemas(db, config, require_active=True)
@@ -126,7 +128,7 @@ class ProfileRegistry:
         config = ProfileConfig.model_validate(source["config"])
         if name is not None:
             config = config.model_copy(update={"name": name})
-        return self.put(target_id, config)
+        return self.put(target_id, config, create_only=True)
 
     def preview(self, profile_id, version=None):
         """Resolve frozen definitions for prompt construction; no model call."""

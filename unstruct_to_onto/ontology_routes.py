@@ -29,6 +29,13 @@ def create_schema_routes(rag):
             registry = OntologyRegistry(Path(rag.working_dir) / (rag.workspace or "") / "ontology-registry.sqlite3")
         return registry
 
+    def get_index():
+        nonlocal index
+        if index is None:
+            from .ontology_index import OntologyIndex
+            index = OntologyIndex(rag.embedding_func)
+        return index
+
     async def registry_call(method, *args):
         try:
             return await run_in_threadpool(lambda: getattr(get_registry(), method)(*args))
@@ -77,8 +84,7 @@ def create_schema_routes(rag):
 
     @router.post("/documents/{doc_id}/chunks/{chunk_id}/match")
     async def match_chunk(doc_id: str, chunk_id: str, request: MatchRequest):
-        nonlocal index
-        from .ontology_index import OntologyIndex, IncompatibleScope, IndexUnavailable
+        from .ontology_index import IncompatibleScope, IndexUnavailable
         try:
             # Use the original M1 bridge, preserving its revision and ownership checks.
             status = await rag.doc_status.get_by_id(doc_id)
@@ -94,10 +100,8 @@ def create_schema_routes(rag):
             chunk = page["chunks"][0]
             scope = sorted(set(request.ontology_ids))
             snapshot = await registry_call("active_snapshot", scope)
-            if index is None:
-                index = OntologyIndex(rag.embedding_func)
             # Match native text only; title metadata can be configured later.
-            result = await index.match(snapshot, chunk["content"], request.top_k, request.threshold)
+            result = await get_index().match(snapshot, chunk["content"], request.top_k, request.threshold)
             latest = await list_prepared_chunks(rag, doc_id, offset=offset, limit=1)
             if (latest["source_revision"] != page["source_revision"] or not latest["chunks"]
                     or latest["chunks"][0] != chunk):
@@ -121,4 +125,6 @@ def create_schema_routes(rag):
         except IndexUnavailable as exc:
             raise HTTPException(503, str(exc)) from exc
 
+    from .profile_routes import create_profile_routes
+    router.include_router(create_profile_routes(get_registry, get_index))
     return router
