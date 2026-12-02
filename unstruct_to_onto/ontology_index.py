@@ -85,15 +85,16 @@ class OntologyIndex(ServiceCore):
                 self.cache.popitem(last=False)
             return data
 
-    async def match(self, snapshot, text, top_k=20, threshold=0.3):
+    async def match(self, snapshot, text, top_k=20, threshold=0.3, *, query=None, indexed=None):
         if not snapshot:
             raise IncompatibleScope("Select at least one active ontology")
         if not text.strip():
             raise IncompatibleScope("Chunk text is empty")
         if not 1 <= top_k <= 200 or not -1 <= threshold <= 1:
             raise IncompatibleScope("Invalid top_k or threshold")
-        store, states, schemas = await self._index(snapshot)
-        query = (await self.embedding.vectors([text], "query"))[0]
+        store, states, schemas = indexed if indexed is not None else await self._index(snapshot)
+        if query is None:
+            query = (await self.embedding.vectors([text], "query"))[0]
         # Use original normalized FAISS cosine search; preserve scores below
         # the user threshold as well, including negative scores.
         results = store.search(query, top_k=top_k, threshold=-1.0001)

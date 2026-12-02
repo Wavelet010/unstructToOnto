@@ -7,9 +7,8 @@ from .ontology_registry import OntologyNotFound
 from .ontology_schema import InvalidOntology
 from .ontology_index import IncompatibleScope, IndexUnavailable
 from .profile_models import StrictModel, Identifier, Version, ProfileWrite, ProfileCopy
-from .profile_registry import ProfileRegistry, ProfileNotFound, ProfileConflict
+from .profile_registry import ProfileNotFound, ProfileConflict
 from .profile_validation import InvalidProfile
-from .profile_index import ProfileIndex
 
 
 class ProfileMatchRequest(StrictModel):
@@ -19,20 +18,11 @@ class ProfileMatchRequest(StrictModel):
     threshold: float = Field(0.3, ge=-1, le=1)
 
 
-def create_profile_routes(get_registry, get_index):
+def create_profile_routes(get_profiles, get_profile_index):
     router = APIRouter(prefix="/profiles")
-    registry = None
-    index = None
-
-    def profiles():
-        nonlocal registry
-        if registry is None:
-            registry = ProfileRegistry(get_registry())
-        return registry
-
     async def call(method, *args):
         try:
-            return await run_in_threadpool(lambda: getattr(profiles(), method)(*args))
+            return await run_in_threadpool(lambda: getattr(get_profiles(), method)(*args))
         except (InvalidProfile, InvalidOntology) as exc:
             raise HTTPException(422, str(exc)) from exc
         except (ProfileNotFound, OntologyNotFound) as exc:
@@ -46,13 +36,10 @@ def create_profile_routes(get_registry, get_index):
 
     @router.post("/match")
     async def match_profiles(request: ProfileMatchRequest):
-        nonlocal index
         scope = sorted(set(request.ontology_ids))
         schemas, active = await call("eligible_snapshot", scope)
-        if index is None:
-            index = ProfileIndex(get_index())
         try:
-            result = await index.match(schemas, active, request.text, request.top_k, request.threshold)
+            result = await get_profile_index().match(schemas, active, request.text, request.top_k, request.threshold)
         except IncompatibleScope as exc:
             raise HTTPException(422, str(exc)) from exc
         except IndexUnavailable as exc:

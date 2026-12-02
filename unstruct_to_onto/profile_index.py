@@ -50,7 +50,7 @@ class ProfileIndex:
                 self.cache.popitem(last=False)
             return store
 
-    async def match(self, schemas, profiles, text, top_k=10, threshold=0.3):
+    async def match(self, schemas, profiles, text, top_k=10, threshold=0.3, *, query=None, ontology_store=None):
         if not text.strip():
             raise IncompatibleScope("Matching text is empty")
         if len(profiles) > 128:
@@ -65,10 +65,12 @@ class ProfileIndex:
         # OntologyIndex's existing cache and original batch indexing machinery.
         needed = {s["ontology_id"] for p in profiles for s in p["config"]["ontologies"]}
         scoped = [s for s in schemas if s["ontology_id"] in needed]
-        ontology_store, _, _ = await self.ontology_index._index(scoped)
+        if ontology_store is None:
+            ontology_store, _, _ = await self.ontology_index._index(scoped)
         profile_store = await self._index(profiles)
-        # One query embedding reused for both indexes.
-        query = (await self.embedding.vectors([text], "query"))[0]
+        # Joint matching supplies the same query and authorized ontology store.
+        if query is None:
+            query = (await self.embedding.vectors([text], "query"))[0]
         profile_hits = profile_store.search(query, top_k=profile_store.size(), threshold=-1.0001)
         ontology_hits = ontology_store.search(query, top_k=ontology_store.size(), threshold=-1.0001)
         descriptions = {}

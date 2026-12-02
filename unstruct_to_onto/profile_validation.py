@@ -65,13 +65,13 @@ def evidence_in(text, quote):
         raise InvalidProfile("Example evidence must occur verbatim in example text")
 
 
-def validate_profile(config, schemas):
-    unique([x.ontology_id for x in config.ontologies], "ontology selection")
-    unique([x.id for x in config.examples], "example ID")
-    unique(config.keywords, "keyword")
+def validate_selection(selections, schemas):
+    unique([x.ontology_id for x in selections], "ontology selection")
     scopes = {}
-    for selection in config.ontologies:
-        schema = schemas[selection.ontology_id]
+    for selection in selections:
+        schema = schemas.get(selection.ontology_id)
+        if schema is None or schema["version"] != selection.version:
+            raise InvalidProfile("Selection is outside authorized ontology versions")
         if not schema["matchable"]:
             raise InvalidProfile(f"Ontology {selection.ontology_id} is not matchable")
         classes, attrs, rels = (by_uri(schema, group) for group in
@@ -98,7 +98,19 @@ def validate_profile(config, schemas):
                 raise InvalidProfile(f"Relation {uri} has no selected range class")
         scopes[selection.ontology_id] = (allowed, attrs, rels, set(selection.relations), constraints)
 
-    for example in config.examples:
+    return scopes
+
+
+def validate_profile(config, schemas):
+    unique([x.id for x in config.examples], "example ID")
+    unique(config.keywords, "keyword")
+    scopes = validate_selection(config.ontologies, schemas)
+    validate_examples(config.examples, scopes)
+    return scopes
+
+
+def validate_examples(examples, scopes):
+    for example in examples:
         entities = {}
         for entity in example.result.entities:
             if entity.id in entities:

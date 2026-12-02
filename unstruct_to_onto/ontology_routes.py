@@ -21,6 +21,8 @@ def create_schema_routes(rag):
     router = APIRouter()
     registry = None
     index = None
+    profiles = None
+    profile_index = None
 
     def get_registry():
         nonlocal registry
@@ -35,6 +37,20 @@ def create_schema_routes(rag):
             from .ontology_index import OntologyIndex
             index = OntologyIndex(rag.embedding_func)
         return index
+
+    def get_profiles():
+        nonlocal profiles
+        if profiles is None:
+            from .profile_registry import ProfileRegistry
+            profiles = ProfileRegistry(get_registry())
+        return profiles
+
+    def get_profile_index():
+        nonlocal profile_index
+        if profile_index is None:
+            from .profile_index import ProfileIndex
+            profile_index = ProfileIndex(get_index())
+        return profile_index
 
     async def registry_call(method, *args):
         try:
@@ -126,5 +142,5 @@ def create_schema_routes(rag):
             raise HTTPException(503, str(exc)) from exc
 
     from .profile_routes import create_profile_routes
-    router.include_router(create_profile_routes(get_registry, get_index))
+    router.include_router(create_profile_routes(get_profiles, get_profile_index))
     return router

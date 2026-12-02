@@ -112,3 +112,9 @@
 - 复用反思：未重复编写继承判断/TTL parser/余弦相似度/Embedding 调度；复用原 M2 SQLite 与本体 FAISS cache，仅新增业务特有预设索引及加权排名。匹配时只读取有效 schema/version，不重复读取 TTL 或解析；同一预设范围内 query embedding 只调用一次。未制作占位 UI 或虚假抽取结果。
 - 限制：本体版本仍为 M2 支持的简单 OWL 子集；示例证据检查仅原文包含与结构合法性，不证明事实语义蕴含。预设保存即发布，无独立草稿；expand、排除规则、负例的运行态决策留 M4/M5；实际模型试抽取与前端尚未实现。预设索引进程内缓存最多 4 组，单次最多 128 个 eligible presets；较大范围的精确检索与长文本 token 预算仍需实测。权重及阈值尚未用真实语料校准。原 M1 私有 LightRAG 服务/真实模型联调仍待具备权限的环境完成。
 - 下次从 M4 开始：读取 M1 原文分块与 revision，复用 M2 `OntologyIndex`、M3 `ProfileIndex` 及 `ProfileRegistry`。应把双路候选作为同一匹配任务保存，避免 M2/M3 分别重复 query embedding；候选原始分数、人工最终配置、锁定状态独立记录，支持手动从全部 eligible profiles 选择（不受 TopK 限制）、批量应用、恢复自动、跳过，按本体版本及文档 revision 校验，变更时只使受影响块失效；严格 scope 不自动扩展，expand 仅在授权范围内扩展。再进入 M5 原 TrustGraph prompt/JSONL parser 与 LLM 抽取，复用当前预设示例及规则；不得重新实现已有页面基础组件或另建分块流程。
+
+## M4a / 原始方案审查与复用改造
+
+- 新增 docs/PLAN-AUDIT-M4.md：逐项核对最初方案与真实实现；整体路线一致，UI/实际模型/完整抽取/证据输出等均未完成，不能算完整平台。
+- 将 M2/M3 的匹配入口改为可共享 query 与 ontology store，统一 M3 ProfileRegistry/ProfileIndex 实例；抽出既有 allowlist/示例校验供审核模块直接使用，不重复实现。
+- 下一提交实现持久化审核、人工选择及冻结配置；本次尚未运行新增回归。
