@@ -304,3 +304,5 @@
 
 - tests/test_offline_packaging.py：真实临时 Git 仓库 archive/apply/构建目录，忽略工作树未提交改动与非跟踪 .env/data，原 Compose 转换、wrong pin/坏补丁/重复目标拒绝、shell syntax、校验损坏/缺少配置拒绝；仅脚本契约测试，不是实际 Docker build。
 - 新增可选手动 Private native build validation，仅 main，用户提供私有库只读 LIGHTRAG_READ_TOKEN secret 后可 stage/webui/image；不上传私有产物、不修改访问权限。公开仓库日志可见，建议本机执行真实构建。现未运行私有 CI。README 与 M7 文档新增离线使用入口；待回归。
+
+- 公开仓库的手动私有验证工作流将源码 patch/tsc/build 详细日志转入 runner 临时文件，只输出成功/失败，不上传日志或产物；避免错误诊断中出现私有源码内容。仍建议本地完整构建。

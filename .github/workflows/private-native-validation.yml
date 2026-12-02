@@ -41,14 +41,32 @@ jobs:
         with:
           python-version: '3.12'
       - name: Apply actual complete patch chain in isolated stage
-        run: python scripts/stage-offline.py "$RUNNER_TEMP/native-stage" --arch amd64
+        run: |
+          if python scripts/stage-offline.py "$RUNNER_TEMP/native-stage" --arch amd64 >"$RUNNER_TEMP/native-validation.log" 2>&1; then
+            echo "Validation step passed"
+          else
+            echo "Validation step failed. Reproduce locally for detailed private-source diagnostics." >&2
+            exit 1
+          fi
       - uses: oven-sh/setup-bun@v2
         if: inputs.mode == 'webui'
       - name: Native TypeScript and Vite build
         if: inputs.mode == 'webui'
-        run: bash scripts/build-webui.sh
+        run: |
+          if bash scripts/build-webui.sh >"$RUNNER_TEMP/native-validation.log" 2>&1; then
+            echo "Validation step passed"
+          else
+            echo "Validation step failed. Reproduce locally for detailed private-source diagnostics." >&2
+            exit 1
+          fi
       - name: Full native image and network-disabled checks
         if: inputs.mode == 'image'
-        run: bash scripts/build-offline.sh "$RUNNER_TEMP/offline-bundle"
+        run: |
+          if bash scripts/build-offline.sh "$RUNNER_TEMP/offline-bundle" >"$RUNNER_TEMP/native-validation.log" 2>&1; then
+            echo "Validation step passed"
+          else
+            echo "Validation step failed. Reproduce locally for detailed private-source diagnostics." >&2
+            exit 1
+          fi
       # The repository is public. Do not publish private source, built image,
       # compiled JS, logs as artifacts, or a registry image.

@@ -64,4 +64,4 @@ python scripts/smoke-live.py --url http://127.0.0.1:9621 --allow-write
 
 见 [deploy/README-offline.md](../deploy/README-offline.md)。联网 Linux 构建机须与目标 Docker 架构一致，使用 scripts/build-offline.sh NEW_OUTPUT_DIRECTORY。脚本按当前已提交 HEAD 和固定 LightRAG gitlink 构建隔离目录，原工作树不修改，完整 Git apply、原 TypeScript/Vite、uv lock、原 entrypoint、依赖兼容校验和真实断网容器检查均为门槛；失败不发布输出目录。默认原单服务/本地存储，模型和外部数据库不包含在镜像包中。生成 image.tar 及 SHA256SUMS，离线端校验后 --pull never --no-build。已有数据和 .env 不自动覆盖。首次部署默认宿主机127.0.0.1绑定，远程访问需显式配置认证。现环境尚未执行真实 build。
 
-可选 GitHub Actions 手动 Private native build validation（仅 main，stage/webui/image），需所有者设置只读 LIGHTRAG_READ_TOKEN secret 能读取固定私有 lightrag-edp；默认公开仓库 CI token 不够。不要在公开仓库发布私有源码、镜像或构建产物。该工作流尚未运行。推荐在有权限的本机构建，避免公开日志可能暴露私有源码编译错误。
+可选 GitHub Actions 手动 Private native build validation（仅 main，stage/webui/image），需所有者设置只读 LIGHTRAG_READ_TOKEN secret 能读取固定私有 lightrag-edp；默认公开仓库 CI token 不够。不要在公开仓库发布私有源码、镜像或构建产物。该工作流尚未运行。工作流将补丁/编译/镜像构建详情重定向至 runner 临时日志，只输出通过或失败，不上传日志；若失败在有权限的本机复现并排查。
