@@ -103,3 +103,17 @@ def test_job_registry_duplicate_cancel_and_abandon(two_chunks):
         assert registry.cancel(s["review_id"],second["job_id"],abandon=True)["state"]=="abandoned"
         assert registry.claim(s["review_id"],second["job_id"]) is None
         assert len(registry.list(s["review_id"]))==2
+
+
+def test_generated_drawing_is_never_auto_confirmed(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,p=setup(client,rag,data)
+        data["c2"]["sidecar"]={"type":"drawing"}
+        result=job(client,s,"auto")
+        assert result["state"]=="awaiting_review",result
+        assert result["progress"]["matched"]==1
+        assert result["progress"]["auto_confirmed"]==1
+        assert result["progress"]["remaining_review"]==1
+        assert not llm.called

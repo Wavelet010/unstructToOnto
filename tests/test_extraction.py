@@ -332,3 +332,21 @@ def test_reset_does_not_resurrect_old_facts(two_chunks):
         assert len(ok(client.get(url(s,"/chunks/c1/extraction-history"))))==2
         action(client,s,"c1",5,"lock")
         assert ok(client.get(url(s,"/extractions")))["chunks"][0]["current"]["attempt_id"]==current["attempt_id"]
+
+
+def test_document_evidence_mapping(two_chunks):
+    from unstruct_to_onto.extraction_result import locate
+    rag,data=two_chunks
+    mock_model(rag)
+    with client_for(rag) as client:
+        data["c1"]["parsed_source_span"]={"start":100,"end":100+len(SOURCE),
+            "basis":"native_parsed_document_unicode_codepoints"}
+        s,p,v=setup(client,rag,data)
+        out=extract(client,s,("c1",2))[0]
+        assert out["state"]=="succeeded",out
+        ev=out["result"]["entities"][0]["evidence"]
+        assert ev["document_offset_basis"]=="native_parsed_document_unicode_codepoints"
+        assert ev["document_spans"]==[{"start":100+x["start"],"end":100+x["end"]} for x in ev["spans"]]
+        assert out["source"]["parsed_source_span"]["start"]==100
+        assert "document_spans" not in locate(SOURCE,"D-001",{"start":100,"end":101,"basis":"native_parsed_document_unicode_codepoints"})
+        assert "document_spans" not in locate(SOURCE,"D-001")

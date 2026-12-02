@@ -22,8 +22,17 @@ for name in ("cl100k_base","o200k_base","p50k_base","r50k_base"):
 from unstruct_to_onto.ontology_schema import parse_ttl
 _,schema=parse_ttl("smoke",Path("/app/ontology-smoke/examples/device.ttl").read_bytes())
 assert schema["matchable"],schema["issues"]
+# Exercise the real pinned heading detector and recursive splitter, not mocks.
+from unstruct_to_onto.hybrid_chunking import chunking_by_hierarchical_event, retain_exact_source_spans
+sample="前导摘要。\n\n# 一、事件\n\n"+("设备检查正常。"+ "温度记录已核对。")*40+"\n\n## （一）细节\n记录甲。\n\n# 二、事件\n记录乙。"
+hrows=chunking_by_hierarchical_event(tiktoken.get_encoding("cl100k_base"),sample,64,chunk_overlap_token_size=4)
+assert hrows and hrows[0]["content"]=="前导摘要。"
+assert len({r["section_id"] for r in hrows})>=4
+assert max(r["tokens"] for r in hrows)<=64
+retain_exact_source_spans(hrows,sample)
+assert all(sample[r["parsed_source_span"]["start"]:r["parsed_source_span"]["end"]]==r["content"] for r in hrows)
 web=Path("/app/lightrag/api/webui")
 assert (web/"index.html").stat().st_size>0
 assert any((web/"assets").glob("*.js"))
 print(json.dumps({"faiss":faiss.__version__,"rdflib":rdflib.__version__,
-    "numpy":np.__version__,"offline_tokenizers":4,"webui":True}))
+    "numpy":np.__version__,"offline_tokenizers":4,"native_h_chunks":len(hrows),"webui":True}))
