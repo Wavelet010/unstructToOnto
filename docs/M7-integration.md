@@ -59,3 +59,9 @@ python scripts/smoke-live.py --url http://127.0.0.1:9621 --allow-write
 ## 本体图谱
 
 完整归并预览后点击查看本体图谱。POST /ontology/reviews/{id}/graph 需要 expected_snapshot_id，返回原 LightRAG graph payload + snapshot_id；同一对实例的不同谓词、方向、自环、证据全部保留。不写原普通图谱。复用原 GraphViewer、FA2、布局/缩放/搜索/图例/PropertiesView；有向多重图使用稳定边 ID 与平行曲线。图谱是当前预览时刻的只读快照，更新须返回审核重新预览；从图谱返回普通模式会重新加载原数据。自环在 graphology 与属性面板保留，节点 ↻ 标记，零长度边不直接绘制。大图沿用原边点击事件性能门槛，可从节点关系详情查看边。源切换清空旧图并以 epoch 拒绝旧异步结果，禁止本体图编辑、原查询扩展与剪枝。新增 graph-projection.json 烟测产物。完整私有前端编译/实际图形交互未验收。
+
+## 离线完整镜像构建（第三批）
+
+见 [deploy/README-offline.md](../deploy/README-offline.md)。联网 Linux 构建机须与目标 Docker 架构一致，使用 scripts/build-offline.sh NEW_OUTPUT_DIRECTORY。脚本按当前已提交 HEAD 和固定 LightRAG gitlink 构建隔离目录，原工作树不修改，完整 Git apply、原 TypeScript/Vite、uv lock、原 entrypoint、依赖兼容校验和真实断网容器检查均为门槛；失败不发布输出目录。默认原单服务/本地存储，模型和外部数据库不包含在镜像包中。生成 image.tar 及 SHA256SUMS，离线端校验后 --pull never --no-build。已有数据和 .env 不自动覆盖。首次部署默认宿主机127.0.0.1绑定，远程访问需显式配置认证。现环境尚未执行真实 build。
+
+可选 GitHub Actions 手动 Private native build validation（仅 main，stage/webui/image），需所有者设置只读 LIGHTRAG_READ_TOKEN secret 能读取固定私有 lightrag-edp；默认公开仓库 CI token 不够。不要在公开仓库发布私有源码、镜像或构建产物。该工作流尚未运行。推荐在有权限的本机构建，避免公开日志可能暴露私有源码编译错误。

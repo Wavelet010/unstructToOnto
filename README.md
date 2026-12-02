@@ -55,3 +55,16 @@ M6 最终回归：[CI 46805756265](https://github.com/Wavelet010/unstructToOnto/
 [真实构建与验收入口](docs/M7-integration.md)：在原文档工具栏新增本体/预设管理，复用范围编辑；文档级持久化匹配/抽取/明确免审任务；提供原 UI TypeScript/Vite 构建和实际服务 smoke 脚本。**尚未完成完整私有源码构建及真实模型验收**，上传时选模式、图谱与离线镜像仍待后续。
 
 M7 第一批最终回归：[CI 46812830779](https://github.com/Wavelet010/unstructToOnto/actions/runs/46812830779) **96 tests passed**，七份补丁格式、实际新增 UI 顺序 apply、TrustGraph 源码一致性成功。M7 整体仍未完成。
+
+## M7 第二、三批：上传即配置、图谱与离线部署
+
+上传时选择版本化本体、预设、审核策略，原 track_id 自动衔接；M6 完整快照接入原有向多重图显示。[CI 46820294149](https://github.com/Wavelet010/unstructToOnto/actions/runs/46820294149) 107 tests passed，实际浏览器/真实模型仍未验收。
+
+离线部署（联网同架构 Linux 构建机、Docker Compose v2、私有 LightRAG 仓库访问权限）：
+
+```bash
+git submodule update --init --recursive
+bash scripts/build-offline.sh /path/to/new-offline-bundle
+```
+
+完整成功后复制整个输出目录，按 [离线部署说明](deploy/README-offline.md) 配置模型并启动。原 Dockerfile/Bun/uv/entrypoint/单服务 Compose 复用，输出镜像包含本体适配层及全部前端补丁。此环境无 Docker，尚未实际生成镜像或运行真实模型。可选手动 Private native build validation 工作流需自行配置私有库只读 token，禁止公开镜像和私有源码。
