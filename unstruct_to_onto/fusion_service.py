@@ -4,8 +4,8 @@ from .fusion import assemble
 from .fusion_rdf import to_turtle
 from .review_registry import ReviewConflict, canonical
 from .extraction_registry import decision_key
-from .review_service import chunk_fingerprint, expected_snapshot
-from .chunks import read_prepared_chunk_ids, DocumentNotReady
+from .review_service import chunk_fingerprint
+from .chunks import DocumentNotReady
 
 
 class FusionService:
@@ -40,8 +40,7 @@ class FusionService:
         # Verify all source fingerprints again, then verify complete manifest in
         # a single fresh SQLite transaction, including new successful re-extracts.
         for offset in range(0,len(ids),100):
-            rows = await read_prepared_chunk_ids(self.reviews.rag,session["document_id"],
-                     ids[offset:offset+100],expected_snapshot=expected_snapshot(session))
+            rows = await self.reviews.read_rows(session,ids[offset:offset+100])
             if any(chunk_fingerprint(row)!=record["source_fingerprint"]
                    for row,record in zip(rows,records[offset:offset+100])):
                 raise DocumentNotReady("Source changed during export; retry")

@@ -51,7 +51,7 @@ class ExtractionRegistry:
     def _ready(self, db, session):
         # Read only readiness, not candidate/proposal blobs.
         counts = dict(db.execute("""SELECT json_extract(record_json,'$.state'),count(*)
-            FROM review_chunks WHERE review_id=? GROUP BY 1""", (session["review_id"],)).fetchall())
+            FROM review_chunks WHERE review_id=? AND chunk_id IN (SELECT value FROM json_each(?)) GROUP BY 1""", (session["review_id"],canonical(session["chunk_ids"]))).fetchall())
         total = len(session["chunk_ids"])
         confirmed, skipped = counts.get("confirmed",0), counts.get("skipped",0)
         return {"total":total,"confirmed":confirmed,"skipped":skipped,
@@ -75,7 +75,7 @@ class ExtractionRegistry:
                 json_extract(record_json,'$.source_fingerprint') AS source_fingerprint,
                 json_extract(record_json,'$.assignment') AS assignment,
                 coalesce(json_extract(record_json,'$.decision_generation'),0) AS decision_generation
-                FROM review_chunks WHERE review_id=?""",(review_id,)).fetchall()
+                FROM review_chunks WHERE review_id=? AND chunk_id IN (SELECT value FROM json_each(?))""",(review_id,canonical(session["chunk_ids"]))).fetchall()
             keys = {}
             for r in records:
                 if r["state"] in ("confirmed","skipped"):
@@ -167,7 +167,9 @@ class ExtractionRegistry:
     def history(self, review_id, chunk_id, offset=0, limit=50):
         with self.ontologies._connect() as db:
             session = self.reviews._session(db,review_id)
-            self.reviews._record(db,session,chunk_id)
+            # Retired chunks remain available as historical attempts, never current facts.
+            if chunk_id not in session["chunk_ids"] and not db.execute("SELECT 1 FROM review_chunks WHERE review_id=? AND chunk_id=?",(review_id,chunk_id)).fetchone():
+                raise ReviewNotFound(chunk_id)
             rows = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=?
                 ORDER BY rowid DESC LIMIT ? OFFSET ?""",(review_id,chunk_id,limit,offset)).fetchall()
             return [self._view(row) for row in rows]

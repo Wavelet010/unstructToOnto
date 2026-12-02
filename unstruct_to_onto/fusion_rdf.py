@@ -149,6 +149,8 @@ def to_turtle(result,schemas):
                 g.add((ev_uri,U.span,span_uri))
                 g.add((span_uri,URIRef(P.TG_SOURCE_CHAR_OFFSET),Literal(span["start"])))
                 g.add((span_uri,URIRef(P.TG_SOURCE_CHAR_LENGTH),Literal(span["end"]-span["start"])))
+            if "native_source_spans" in ev:
+                g.add((ev_uri,U.nativeSourceSpans,Literal(canonical(ev["native_source_spans"]))))
             if "document_spans" in ev:
                 g.add((ev_uri,U.documentOffsetBasis,Literal(ev["document_offset_basis"])))
                 for span in ev["document_spans"]:

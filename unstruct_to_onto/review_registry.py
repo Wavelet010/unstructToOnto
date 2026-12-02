@@ -49,6 +49,17 @@ class ReviewRegistry:
                     PRIMARY KEY(review_id, chunk_id),
                     FOREIGN KEY(review_id) REFERENCES review_sessions(review_id)
                 );
+                CREATE TABLE IF NOT EXISTS review_chunk_derivations (
+                    review_id TEXT NOT NULL, chunk_id TEXT NOT NULL, recipe_json TEXT NOT NULL,
+                    PRIMARY KEY(review_id,chunk_id),
+                    FOREIGN KEY(review_id) REFERENCES review_sessions(review_id)
+                );
+                CREATE TABLE IF NOT EXISTS review_layout_edits (
+                    review_id TEXT NOT NULL, layout_revision INTEGER NOT NULL, edit_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                    PRIMARY KEY(review_id,layout_revision),
+                    FOREIGN KEY(review_id) REFERENCES review_sessions(review_id)
+                );
             """)
 
     def _session(self, db, review_id):
@@ -56,6 +67,69 @@ class ReviewRegistry:
         if row is None:
             raise ReviewNotFound(review_id)
         return {**json.loads(row["session_json"]), "created_at": row["created_at"]}
+
+    def recipes(self, review_id, ids):
+        with self.ontologies._connect() as db:
+            result={}
+            for cid in ids:
+                row=db.execute("SELECT recipe_json FROM review_chunk_derivations WHERE review_id=? AND chunk_id=?",
+                               (review_id,cid)).fetchone()
+                if row:
+                    result[cid]=json.loads(row["recipe_json"])
+            return result
+
+    def layout_history(self, review_id, offset=0, limit=50):
+        with self.ontologies._connect() as db:
+            self._session(db,review_id)
+            rows=db.execute("""SELECT layout_revision,edit_json,created_at FROM review_layout_edits
+                WHERE review_id=? ORDER BY layout_revision DESC LIMIT ? OFFSET ?""",
+                (review_id,limit,offset)).fetchall()
+            return [{**json.loads(r["edit_json"]),"layout_revision":r["layout_revision"],
+                     "created_at":r["created_at"]} for r in rows]
+
+    def replace_layout(self, review_id, expected_layout, expected_records, recipes, preview_hash):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session=self._session(db,review_id)
+            self._current_scope(db,session)
+            if session.get("layout_revision",0)!=expected_layout:
+                raise ReviewConflict("Chunk layout changed; reload")
+            ids=[r["chunk_id"] for r in expected_records]
+            try:
+                start=session["chunk_ids"].index(ids[0])
+            except ValueError as exc:
+                raise ReviewConflict("Selected chunk was replaced; reload") from exc
+            if session["chunk_ids"][start:start+len(ids)]!=ids:
+                raise ReviewConflict("Select adjacent chunks in document order")
+            # SQLite transaction fences both job creation and attempt reservation.
+            for table,states in (("review_jobs",("queued","running","cancel_requested")),
+                                 ("extraction_attempts",("running",))):
+                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                    marks=",".join("?" for _ in states)
+                    if db.execute(f"SELECT 1 FROM {table} WHERE review_id=? AND state IN ({marks}) LIMIT 1",
+                                  (review_id,*states)).fetchone():
+                        raise ReviewConflict("Finish/cancel the active job or extraction before editing chunks")
+            for record in expected_records:
+                old=self._record(db,session,record["chunk_id"])
+                if old["revision"]!=record["revision"] or old["locked"]:
+                    raise ReviewConflict("Selected decision changed or is locked")
+            session.setdefault("native_chunk_ids",list(session["chunk_ids"]))
+            new_ids=[]
+            for recipe in recipes:
+                cid="manual-"+uuid.uuid4().hex
+                db.execute("INSERT INTO review_chunk_derivations VALUES (?,?,?)",
+                           (review_id,cid,canonical(recipe)))
+                new_ids.append(cid)
+            session["chunk_ids"][start:start+len(ids)]=new_ids
+            session["layout_revision"]=expected_layout+1
+            edit={"retired_chunk_ids":ids,"new_chunk_ids":new_ids,"preview_hash":preview_hash,
+                  "retired_revisions":[{"chunk_id":r["chunk_id"],"revision":r["revision"]} for r in expected_records]}
+            db.execute("INSERT INTO review_layout_edits(review_id,layout_revision,edit_json) VALUES (?,?,?)",
+                       (review_id,session["layout_revision"],canonical(edit)))
+            db.execute("UPDATE review_sessions SET session_json=? WHERE review_id=?",
+                       (canonical({k:v for k,v in session.items() if k!="created_at"}),review_id))
+            return {**edit,"layout_revision":session["layout_revision"],"total":len(session["chunk_ids"]),
+                    "offset":start}
 
     def _current_scope(self, db, session):
         for s in session["scope"]:

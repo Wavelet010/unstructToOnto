@@ -104,7 +104,7 @@ class ExtractionService:
                        "prompt_hash":prompt["prompt_hash"] if prompt else None,
                        "example_ids":prompt["example_ids"] if prompt else [],
                        "result":None,"error":None}
-            for key in ("parsed_source_span","section_id","parent_section_id","chunking_strategy","event_part","event_parts"):
+            for key in ("parsed_source_span","section_id","parent_section_id","chunking_strategy","event_part","event_parts","source_segments"):
                 if key in chunk:
                     details["source"][key]=chunk[key]
             details["execution_key"] = fingerprint({"prompt":details["prompt_hash"],"model":details["model"],

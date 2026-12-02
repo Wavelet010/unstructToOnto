@@ -5,7 +5,7 @@ from .ontology_index import IncompatibleScope, IndexUnavailable
 from .ontology_registry import OntologyNotFound
 from .profile_validation import InvalidProfile
 from .profile_registry import ProfileNotFound, ProfileConflict
-from .review_models import ReviewCreate, MatchBatch, ReviewAction, ApplyProfileBatch
+from .review_models import ReviewCreate, MatchBatch, ReviewAction, ApplyProfileBatch, ChunkEditPreview, ChunkEdit
 from .review_registry import ReviewConflict, ReviewNotFound
 
 
@@ -40,6 +40,18 @@ def create_review_routes(runtime):
     @router.get("/reviews/{review_id}/chunks")
     async def chunks(review_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
         return await invoke("page", review_id, offset, limit)
+
+    @router.post("/reviews/{review_id}/chunk-edits/preview")
+    async def preview_edit(review_id: str, request: ChunkEditPreview):
+        return await invoke("preview_edit",review_id,request)
+
+    @router.post("/reviews/{review_id}/chunk-edits")
+    async def apply_edit(review_id: str, request: ChunkEdit):
+        return await invoke("apply_edit",review_id,request)
+
+    @router.get("/reviews/{review_id}/chunk-edits")
+    async def edit_history(review_id: str, offset: int = Query(0,ge=0), limit: int = Query(50,ge=1,le=100)):
+        return await invoke("call","layout_history",review_id,offset,limit)
 
     @router.post("/reviews/{review_id}/match")
     async def match(review_id: str, request: MatchBatch):

@@ -82,6 +82,8 @@ def compile_prompt(chunk, assignment, candidates=None, tokenizer=None):
                "exclusion_instruction":assignment.get("exclusion_instruction", ""),
                "heading_context_not_evidence":chunk.get("heading_breadcrumb") or "",
                "examples_not_evidence":[], "current_source":text}
+    if "source_segments" in chunk:
+        payload["artificial_join_offsets_not_evidence"]=[m["chunk_start"]-1 for m in chunk["source_segments"] if m["separator"]]
     def render():
         return "Use the following JSON input. CURRENT SOURCE is the current_source field.\n" + canonical(payload)
     max_tokens = int(os.getenv("MAX_EXTRACT_INPUT_TOKENS", "20480"))

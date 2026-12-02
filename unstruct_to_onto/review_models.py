@@ -56,3 +56,13 @@ class ReviewAction(StrictModel):
 class ApplyProfileBatch(StrictModel):
     chunks: list[ChunkRevision] = Field(min_length=1, max_length=100)
     profile: ProfileRef
+
+
+class ChunkEditPreview(StrictModel):
+    expected_layout_revision: int = Field(ge=0)
+    chunks: list[ChunkRevision] = Field(min_length=1,max_length=20)
+
+
+class ChunkEdit(ChunkEditPreview):
+    preview_hash: Version
+    cuts: list[int] = Field(default_factory=list,max_length=31)

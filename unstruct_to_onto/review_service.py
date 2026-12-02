@@ -7,11 +7,12 @@ from .profile_models import ProfileConfig
 from .profile_validation import InvalidProfile
 from .review_registry import ReviewConflict, ReviewNotFound, fingerprint, refs
 from .review_scope import auto_selections, merge_selections, freeze_assignment, proposal
+from . import manual_chunks
 
 
 def expected_snapshot(session):
     s = session["source_revision"]
-    return s["updated_at"], s["content_hash"], tuple(session["chunk_ids"])
+    return s["updated_at"], s["content_hash"], tuple(session.get("native_chunk_ids",session["chunk_ids"]))
 
 
 def chunk_fingerprint(row):
@@ -23,6 +24,8 @@ def chunk_fingerprint(row):
     for key in ("parsed_source_span", "section_id", "parent_section_id", "chunking_strategy", "event_part", "event_parts"):
         if key in row and (key == "parsed_source_span" or row.get("chunking_strategy") == "H"):
             data[key] = row[key]
+    if "source_segments" in row:
+        data["source_segments"]=row["source_segments"]
     return fingerprint(data)
 
 
@@ -58,13 +61,64 @@ class ReviewService:
             raise ReviewConflict("Duplicate chunk in batch")
         if not set(ids).issubset(session["chunk_ids"]):
             raise ReviewNotFound("Chunk not in review")
-        rows = await read_prepared_chunk_ids(self.rag, session["document_id"], ids,
-                                             expected_snapshot=expected_snapshot(session))
+        rows = await self.read_rows(session,ids)
         records = await self.call("records", review_id, ids)
         for row, record in zip(rows, records):
             if record["source_fingerprint"] is not None and record["source_fingerprint"] != chunk_fingerprint(row):
                 raise DocumentNotReady("Chunk source changed; create a new review")
         return session, rows, records
+
+    async def read_rows(self, session, ids):
+        if not set(ids).issubset(session["chunk_ids"]):
+            raise ReviewConflict("Chunk layout changed; reload")
+        native_ids=set(session.get("native_chunk_ids",session["chunk_ids"]))
+        recipes=await self.call("recipes",session["review_id"],[cid for cid in ids if cid not in native_ids])
+        required=list(dict.fromkeys(nid for cid in ids for nid in
+            ([cid] if cid in native_ids else [p["native_chunk_id"] for p in recipes.get(cid,[])])))
+        if any(cid not in native_ids and cid not in recipes for cid in ids):
+            raise ReviewConflict("Derived chunk recipe missing")
+        original=await read_prepared_chunk_ids(self.rag,session["document_id"],required,
+                                               expected_snapshot=expected_snapshot(session))
+        native={r["chunk_id"]:r for r in original}
+        return [native[cid] if cid in native_ids else manual_chunks.row_for(cid,recipes[cid],native,
+                chunk_fingerprint,getattr(self.rag,"tokenizer",None)) for cid in ids]
+
+    async def edit_preview(self, review_id, request):
+        ids=[c.chunk_id for c in request.chunks]
+        session,rows,records=await self.load(review_id,ids)
+        await self.scope(session)
+        if session.get("layout_revision",0)!=request.expected_layout_revision:
+            raise ReviewConflict("Chunk layout changed; reload")
+        start=session["chunk_ids"].index(ids[0])
+        if session["chunk_ids"][start:start+len(ids)]!=ids:
+            raise InvalidProfile("Select adjacent chunks in document order")
+        for item,record in zip(request.chunks,records):
+            self.check_revision(record,item.expected_revision)
+        text,mappings=manual_chunks.combine(rows,chunk_fingerprint)
+        preview_hash=fingerprint([session.get("layout_revision",0),ids,
+            [r["revision"] for r in records],[chunk_fingerprint(r) for r in rows],text,mappings])
+        return session,rows,records,{"text":text,"source_segments":mappings,"preview_hash":preview_hash,
+                                    "layout_revision":session.get("layout_revision",0),"offset":start}
+
+    async def preview_edit(self, review_id, request):
+        return (await self.edit_preview(review_id,request))[3]
+
+    async def apply_edit(self, review_id, request):
+        session,rows,records,preview=await self.edit_preview(review_id,request)
+        if preview["preview_hash"]!=request.preview_hash:
+            raise ReviewConflict("Preview changed; refresh before applying")
+        if len(rows)==1 and not request.cuts:
+            raise InvalidProfile("Split one chunk or select multiple adjacent chunks to merge")
+        recipes=manual_chunks.partition(preview["text"],preview["source_segments"],request.cuts)
+        # Native tokenization is reused, and no artificial free-text is accepted.
+        tokenizer=getattr(self.rag,"tokenizer",None)
+        limit=getattr(self.rag,"embedding_token_limit",None)
+        if tokenizer is not None and limit and limit>0:
+            bounds=[0,*request.cuts,len(preview["text"])]
+            if any(len(tokenizer.encode(preview["text"][a:b]))>limit for a,b in zip(bounds,bounds[1:])):
+                raise InvalidProfile("New chunk exceeds native embedding token limit; add a split")
+        await self.assert_source(session,rows)
+        return await self.call("replace_layout",review_id,request.expected_layout_revision,records,recipes,request.preview_hash)
 
     async def scope(self, session, include_profiles=False):
         ids = [s["ontology_id"] for s in session["scope"]]
@@ -82,8 +136,7 @@ class ReviewService:
 
     async def assert_source(self, session, rows):
         ids = [row["chunk_id"] for row in rows]
-        latest = await read_prepared_chunk_ids(self.rag, session["document_id"], ids,
-                                               expected_snapshot=expected_snapshot(session))
+        latest = await self.read_rows(session,ids)
         if [chunk_fingerprint(row) for row in latest] != [chunk_fingerprint(row) for row in rows]:
             raise DocumentNotReady("Chunk changed during review operation")
 
@@ -99,7 +152,7 @@ class ReviewService:
         ids = session["chunk_ids"][offset:offset + limit]
         _, rows, records = await self.load(review_id, ids)
         # Source text is returned from native storage, not duplicated in SQLite.
-        return {"review_id": review_id, "total": len(session["chunk_ids"]),
+        return {"review_id": review_id, "layout_revision":session.get("layout_revision",0), "total": len(session["chunk_ids"]),
                 "offset": offset, "limit": limit,
                 "chunks": [{"chunk": row, "review": record} for row, record in zip(rows, records)]}
 
