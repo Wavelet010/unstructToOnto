@@ -47,3 +47,7 @@ PUT /reviews/{review_id}/chunks/{chunk_id}:
 在有私有子模块权限的环境先 `bash scripts/apply-lightrag-patches.sh`，再按原 LightRAG 前端构建方法从 fixed-pkg/lightrag/lightrag_webui 构建并使用原 server。页面编译、交互和端到端仍待实际运行，不标记已验收。补丁不直接改 gitlink。
 
 单块切换补充：action=ontology 直接采用已保存的原本体候选（经类级校验）；action=recommended_profile 直接采用已保存、过阈值且仍有效的首个预设候选。均视为人工决策，不重复调用 Embedding，保留原分数；auto 仍是恢复该任务原自动建议。页面对应三个按钮。无候选时返回 409，不扩大本体。
+
+## 最终验证
+
+[CI 46801672204](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801672204)（代码 `4cec369b3a1869b267548c5f3c00be6dfc05f8f6`）：53 passed, 105 warnings in 4.03s，原 TrustGraph 生成源码核验通过，补丁格式检查通过。另从固定 LightRAG GitHub API 原文件核验 UI 补丁四个 hunk 上下文一致。不是完整前端编译或真实模型端到端测试。匹配任务按块写入，尚无自动免审、后台匹配任务或文档级抽取进度；M5 必须在正式抽取前确认就绪并复核来源与配置 revision。

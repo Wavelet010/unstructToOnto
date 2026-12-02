@@ -27,3 +27,7 @@
 6. 原文来源：原 pipeline 保存 `chunks_list`、`text_chunks` 和 skip_kg metadata；继续读取 M1，不另造分块，不在匹配时用改写后的 embedding_text 冒充证据。源文档跨存储事务不可原子冻结，M4 用 revision + chunk fingerprint，M5 必须再校验。
 
 7. 已追查原 `utils_pipeline.py::build_chunks_dict_from_chunking_result`：原版本优先显式 chunk_id（文档前缀）、其次顺序 ID，发生碰撞才 hash。M1 不需重新发明 chunk ID；仅验证持久化记录的归属和内容来源。极端碰撞、原存储后端分页行为仍须真实回归。
+
+## 本轮审查后的状态
+
+已修复双路重复 query、范围校验、持久化/锁、直接采用两路候选、首个实际原文档审核入口。当前仍未补齐最初计划中独立本体/预设管理页面、文档上传即指定模式、自动免审、独立分块拆分/合并、任务后台进度、可选 LLM 精排、按标题或原 embedding_text 的匹配策略、模型试抽取/提示词预览、事实级证据和导出。以上列为真实差距，不用后端单测代替用户验收；M5 优先完成正式抽取及证据链，M6 归并导出，M7 真实 UI/离线端联调。

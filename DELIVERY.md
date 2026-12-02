@@ -28,7 +28,7 @@
 - [ ] M1 原版 LightRAG 分块接入、测试；保留 heading/sidecar、S；接入分块阶段停点，不先调用默认开放抽取。
 - [x] M2 TTL 本体后端管理、解析兼容性、索引、候选 API 及适配层回归；实际模型、持久化候选审核和 UI 待后续。
 - [x] M3 预设后端：本体版本/URI、类级属性、关系、正负例、历史及匹配预览；真实 LLM 试抽取、人工选择和 UI 待 M4/M5/M7。
-- [ ] M4 双路匹配审核：原始相似度、预设手选、锁定、属性关系编辑、低分回退。
+- [x] M4 双路匹配/持久化审核后端、适配回归；首个实际 UI 补丁已接入，完整私有前端构建、实际模型及自动免审仍待验收。
 - [ ] M5 TrustGraph 抽取适配：冻结配置、Few-shot、结构化输出、属性及关系证据。
 - [ ] M6 校验、跨块归并、旧事实替换、标准 JSON/TTL 导出。
 - [ ] M7 扩展原 UI，真实模型、离线部署和端到端回归。
@@ -144,3 +144,10 @@
 
 - UI 补丁 commit 1f0a93ef6bc373e5659faa319bbeff8e380719e6 的 [CI 46801490298](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801490298) 双任务通过，52 passed；git apply --numstat 两个补丁通过（仅格式检查，非实际前端编译）。
 - 按原方案补充单块直接切换采用本体候选或推荐预设，不重新向量化；保留任务默认建议、候选原分数和手动锁。新增回归用例，最终 CI 待核对。
+
+## M4 / 本轮最终交付
+
+- 最终验证代码 `4cec369b3a1869b267548c5f3c00be6dfc05f8f6`；[CI 46801672204](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801672204)：adapter-tests、trustgraph-source-check 均通过，**53 passed, 105 warnings in 4.03s**（M1–M3 原43项 + M4新10项，零失败/跳过）。两个 git patch 的 numstat 通过；通过 GitHub API 获取固定 LightRAG 原始文件，逐行核对 0002 全部4个 hunk 的旧上下文与行数完全匹配（不是完整 git checkout/apply 或前端编译）。
+- 交付：原方案逐项审计、复用 M1 原分块、M2/M3 共享 query/FAISS、本体+预设候选、任务及每块持久化、手选所有授权预设、strict/expand、直接采用两路候选、范围编辑、批量、CAS/锁/确认、跳过及冻结配置；原 DocumentManager 增加真实 API 驱动审核弹窗，复用原 Axios/原 UI 组件。没有重写解析、检索、继承校验、文档管理。
+- 限制：模型测试为可控向量，原存储为契约模拟，真实私有 LightRAG 整体服务及前端没有完成 checkout/build。M4 需通过 M2/M3 API 先配置本体和预设；上传窗口模式设置、全自动免审、后台任务及实时进度、专用分块拆分/合并/修改、LLM 精排、正式提示词预览/试抽取仍未完成。M4 目前以原 content 匹配，标题/原 embedding_text 的选择与模型 token 预算需实测；不是证据提取。不同 scope 仍可能重复建索引，源文档存储与 SQLite 不能原子提交；M5 写事实前必须校验 source/revision。
+- 下一轮 M5：先核对 TrustGraph extract.py、原 extract-with-ontologies prompt/JSONL parser、TripleConverter/entity_normalizer 与 provenance，复用而非自写整套抽取。用 M4 ReviewService.final 提供已确认快照，支持逐块确认/跳过，正式任务必须先验证所选审核任务的文档、scope 及全部待抽块就绪；不在正式抽取中重新匹配。以冻结完整 URI、允许类型/类级属性/关系、祖先上下文、预设业务/排除规则及有效正负例构建提示；同名跨本体必须隔离，示例不得成为正式事实。原始 TrustGraph JSONL 无证据字段，应扩展最小契约，逐实体/属性/关系保存可定位原文证据并区分来源/非原文。使用 LightRAG 已有 LLM 调度，模型错误不得静默空结果；记录抽取状态、review_id/chunk_id/assignment revision/source fingerprint，重抽结果与旧版本隔离，M6 归并/替换。新增试抽取与真实提示词预览，仍需实际模型/前端验收。

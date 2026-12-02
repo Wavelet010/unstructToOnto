@@ -35,3 +35,5 @@ M3 验收：[CI 46799658766](https://github.com/Wavelet010/unstructToOnto/action
 [原方案核对](docs/PLAN-AUDIT-M4.md)；[审核 API 与冻结配置](docs/M4-review.md)。从已准备的原始文档创建审核任务；双路匹配、手选、确认、锁定与批量 API 已接入，尚无真实页面/LLM 抽取。
 
 M4 后端 [CI 46801062870](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801062870) 52 项通过。新增原 LightRAG DocumentManager 审核入口补丁，实际前端构建与页面验收仍需私有仓库权限。
+
+M4 最终回归：[CI 46801672204](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801672204) **53 tests passed**；补丁格式、TrustGraph 原源码一致性通过，完整 LightRAG 前端构建仍未验收。
