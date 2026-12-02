@@ -27,3 +27,5 @@ M2 适配层回归：[CI 46798037884](https://github.com/Wavelet010/unstructToOn
 ## M3 文本抽取模式预设
 
 新增版本化业务预设及冻结范围预览、示例校验和匹配 API。使用 [M3 接入说明](docs/M3-profiles.md) 和 [预设示例](examples/inspection-profile.json)。真实模型试抽取及人工确认仍待 M4/M5。
+
+M3 验收：[CI 46799658766](https://github.com/Wavelet010/unstructToOnto/actions/runs/46799658766) **43 tests passed**，TrustGraph 生成源码校验通过；真实模型试抽取、M4 人工确认及前端仍待实现。

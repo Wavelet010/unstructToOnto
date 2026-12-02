@@ -33,3 +33,7 @@
 
 ## 验收
 tests/test_profiles.py 新增版本、复制、停用、数据持久化、示例合法性、过期排除、实际 FAISS、共用 M2 索引、失败重试测试。实际 CI 结果见 DELIVERY.md。
+
+### 实际回归记录
+
+代码 commit `c0a36da5488decb1673ba3befd89dc90dd39707c`；[CI 46799658766](https://github.com/Wavelet010/unstructToOnto/actions/runs/46799658766)：43 passed, 81 warnings in 2.20s，两个 job 均成功。首次 CI 5 项失败来自 RDFLib Python numeric typed literal 校验状态，已修正为 RDFLib 词法验证并增加独立类型回归。实际模型尚未联调，排名测试使用确定性向量；中文样例已经真实 API、SQLite、RDFLib 通过保存校验。

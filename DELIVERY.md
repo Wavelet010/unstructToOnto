@@ -27,7 +27,7 @@
 
 - [ ] M1 原版 LightRAG 分块接入、测试；保留 heading/sidecar、S；接入分块阶段停点，不先调用默认开放抽取。
 - [x] M2 TTL 本体后端管理、解析兼容性、索引、候选 API 及适配层回归；实际模型、持久化候选审核和 UI 待后续。
-- [ ] M3 预设管理：授权本体 URI、类/属性/关系、规则、正负例、版本和试运行。
+- [x] M3 预设后端：本体版本/URI、类级属性、关系、正负例、历史及匹配预览；真实 LLM 试抽取、人工选择和 UI 待 M4/M5/M7。
 - [ ] M4 双路匹配审核：原始相似度、预设手选、锁定、属性关系编辑、低分回退。
 - [ ] M5 TrustGraph 抽取适配：冻结配置、Few-shot、结构化输出、属性及关系证据。
 - [ ] M6 校验、跨块归并、旧事实替换、标准 JSON/TTL 导出。
@@ -104,3 +104,11 @@
 
 - [CI 46799535918](https://github.com/Wavelet010/unstructToOnto/actions/runs/46799535918)：TrustGraph 生成源码检查通过；适配层 35 passed、5 failed。失败均为 RDFLib 对 Python 数值构造的 typed Literal 未设置 ill_typed；改为以明确词法形式调用 RDFLib 验证（decimal 不使用指数形式）。
 - 逐项非法示例测试现在检查具体错误原因，避免其他错误造成假通过；新增中文交付样例、继承/多本体授权及类型边界测试。匹配不再读原始 TTL blob。待修正后 CI 结果。
+
+## M3 / 本轮最终交付（适配层验收通过）
+
+- 验证 commit：`c0a36da5488decb1673ba3befd89dc90dd39707c`；[GitHub Actions 46799658766](https://github.com/Wavelet010/unstructToOnto/actions/runs/46799658766) 的 adapter-tests、trustgraph-source-check 均成功。日志记录 **43 passed, 81 warnings in 2.20s**，无失败/跳过。包含 M1/M2 原 25 项及 M3 新 18 项；真实 FAISS、RDFLib、SQLite、FastAPI；Embedding 输入为确定性测试向量而非实际模型。生成的 TrustGraph 继承约束方法与固定源码逐字节检查通过。
+- 已交付：预设 CRUD、复制、停用、历史版本、授权本体 scope 与类级属性/关系校验、正负例/证据/类型校验、冻结范围预览、真实向量分项排名和阈值结果。中文示例 JSON 已实际经 API 验证。
+- 复用反思：未重复编写继承判断/TTL parser/余弦相似度/Embedding 调度；复用原 M2 SQLite 与本体 FAISS cache，仅新增业务特有预设索引及加权排名。匹配时只读取有效 schema/version，不重复读取 TTL 或解析；同一预设范围内 query embedding 只调用一次。未制作占位 UI 或虚假抽取结果。
+- 限制：本体版本仍为 M2 支持的简单 OWL 子集；示例证据检查仅原文包含与结构合法性，不证明事实语义蕴含。预设保存即发布，无独立草稿；expand、排除规则、负例的运行态决策留 M4/M5；实际模型试抽取与前端尚未实现。预设索引进程内缓存最多 4 组，单次最多 128 个 eligible presets；较大范围的精确检索与长文本 token 预算仍需实测。权重及阈值尚未用真实语料校准。原 M1 私有 LightRAG 服务/真实模型联调仍待具备权限的环境完成。
+- 下次从 M4 开始：读取 M1 原文分块与 revision，复用 M2 `OntologyIndex`、M3 `ProfileIndex` 及 `ProfileRegistry`。应把双路候选作为同一匹配任务保存，避免 M2/M3 分别重复 query embedding；候选原始分数、人工最终配置、锁定状态独立记录，支持手动从全部 eligible profiles 选择（不受 TopK 限制）、批量应用、恢复自动、跳过，按本体版本及文档 revision 校验，变更时只使受影响块失效；严格 scope 不自动扩展，expand 仅在授权范围内扩展。再进入 M5 原 TrustGraph prompt/JSONL parser 与 LLM 抽取，复用当前预设示例及规则；不得重新实现已有页面基础组件或另建分块流程。
