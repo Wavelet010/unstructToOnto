@@ -170,23 +170,51 @@ class ExtractionRegistry:
         with self.ontologies._connect() as db:
             return self._view(self._attempt(db,review_id,attempt_id))
 
+    def _current_rows(self, db, session, records):
+        results = []
+        for record in records:
+            cid = record["chunk_id"]
+            latest = self.reviews._record(db,session,cid)
+            if latest["revision"] != record["revision"] or decision_key(latest) != decision_key(record):
+                raise ReviewConflict("Review changed during result read")
+            if record["state"] not in ("confirmed","skipped"):
+                results.append(None)
+                continue
+            row = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND decision_key=?
+                AND state IN ('succeeded','skipped') ORDER BY rowid DESC LIMIT 1""",
+                (session["review_id"],cid,decision_key(record))).fetchone()
+            results.append(self._view(row) if row else None)
+        return results
+
     def current(self, review_id, records):
-        """For M6: only successes that match the current decision, never stale facts."""
+        """Only successes that match the current decision, never stale facts."""
         with self.ontologies._connect() as db:
             db.execute("BEGIN")
             session = self.reviews._session(db,review_id)
             self.reviews._current_scope(db,session)
-            results = []
-            for record in records:
-                cid = record["chunk_id"]
-                latest = self.reviews._record(db,session,cid)
-                if latest["revision"] != record["revision"] or decision_key(latest) != decision_key(record):
-                    raise ReviewConflict("Review changed during result read")
-                if record["state"] not in ("confirmed","skipped"):
-                    results.append(None)
-                    continue
-                row = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=? AND decision_key=?
-                    AND state IN ('succeeded','skipped') ORDER BY rowid DESC LIMIT 1""",
-                    (review_id,cid,decision_key(record))).fetchone()
-                results.append(self._view(row) if row else None)
-            return results
+            return self._current_rows(db,session,records)
+
+    def export_snapshot(self, review_id, records):
+        """One SQLite read transaction for the entire selected review, not page-wise snapshots."""
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session = self.reviews._session(db,review_id)
+            self.reviews._current_scope(db,session)
+            if [r["chunk_id"] for r in records] != session["chunk_ids"]:
+                raise ReviewConflict("Export requires every document chunk in source order")
+            current = self._current_rows(db,session,records)
+            missing = [r["chunk_id"] for r,a in zip(records,current)
+                       if r["state"] not in ("confirmed","skipped") or
+                       (r["state"] == "confirmed" and (a is None or a["state"] != "succeeded" or a["result"] is None)) or
+                       (r["state"] == "skipped" and a is not None and a["state"] != "skipped")]
+            if missing:
+                raise ReviewConflict(f"Export requires a complete review and successful extraction of all confirmed chunks; missing {len(missing)}: {', '.join(missing[:10])}")
+            # Explicitly skipped decisions need no model call or separate extraction attempt.
+            running = db.execute("SELECT count(*) FROM extraction_attempts WHERE review_id=? AND state='running'",(review_id,)).fetchone()[0]
+            if running:
+                raise ReviewConflict("Extraction is running; finish or abandon it before exporting")
+            manifest = [{"chunk_id":r["chunk_id"],"review_revision":r["revision"],
+                         "source_fingerprint":r["source_fingerprint"],"decision_key":decision_key(r),
+                         "state":r["state"],"attempt_id":a["attempt_id"] if a else None}
+                        for r,a in zip(records,current)]
+            return current, manifest
