@@ -146,7 +146,7 @@ def assemble(session, attempts, manifest, rules, schemas):
     return {"schema_version":"unstruct-fusion-v1","review_id":session["review_id"],
             "document_id":session["document_id"],"source_revision":session["source_revision"],
             "ontology_scope":session["scope"],"complete":True,
-            "snapshot_id":fingerprint([manifest,[r.model_dump(mode="json") for r in rules]]),
+            "snapshot_id":fingerprint([session["review_id"],manifest,[r.model_dump(mode="json") for r in rules]]),
             "identity_rules":[r.model_dump(mode="json") for r in rules],
             "coverage":{"total_chunks":len(manifest),"extracted_chunks":sum(m["state"]=="confirmed" for m in manifest),
                         "skipped_chunks":sum(m["state"]=="skipped" for m in manifest)},

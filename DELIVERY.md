@@ -198,3 +198,8 @@
 - 审查原 LightRAG operate.py::_merge_nodes_then_upsert 按实体名称查找、_merge_edges_then_upsert 按两端查找且跳过自环，原图谱摘要/来源限额不适合严格 URI、多谓词有向关系和完整事实证据。不能将该合并算法作为本体事实仓库，继续复用原文档/分块及现有 M4/M5 结果读取。
 - 抽出原 M5 current 的事务内部读取供完整导出复用，整 review 单一 SQLite 快照，确认块必须有当前成功结果，人工 skip 可不调用模型，拒绝 running；不读取旧历史事实。
 - 新增显式版本绑定身份规则（本体ID/版本/类型URI/一个或多个属性URI）；复用 M3 SchemaConstraints、by_uri、校验及 TrustGraph normalize_entity_name（仅提示消歧，不自动合并）。无明确规则、缺失/冲突键、非原文值均独立，保留局部实例、候选与证据。属性按类型/值/单位保留多值，关系按有向谓词和端点去重，功能关系冲突单列。当前仅单 review/单文档归并，不跨文档自动合并。尚待服务/导出/测试。
+
+## M6b / 完整快照导出与原转换器复用
+
+- 接入原 M5 current 事务、M4 native source 校验，100块分页读取后单 SQLite 快照；序列化后再次校验所有来源与完整 manifest（包含最新成功 attempt ID、审核 revision、decision key），运行中的重抽拒绝导出。两存储无共同事务，仍为乐观一致性而非强原子跨库。
+- 新增 POST fusion 与 export?format=json|ttl；复用原认证。标准 JSON 返回实例/属性/关系/证据、覆盖范围、冲突、来源与 contribution manifest。原 TrustGraph TripleConverter 类体、Term/Triple、provenance namespaces/document_triples 原样隔离复用，供应 M6 已解析身份 registry，RDFLib 保留真实 literal datatype。普通 Turtle 用 RDF Statement + PROV-O 证据链接代替仅 RDF-star 格式；不会把单位不同的事实证据合并。未注入原无类型普通图谱存储，避免谓词/方向丢失。尚待回归及界面。

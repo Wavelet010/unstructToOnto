@@ -81,4 +81,6 @@ def create_extraction_routes(rag,get_review_service):
     async def abandon(review_id:str,attempt_id:str):
         return await invoke("call","abandon",review_id,attempt_id)
 
+    from .fusion_routes import create_fusion_routes
+    router.include_router(create_fusion_routes(get_service))
     return router

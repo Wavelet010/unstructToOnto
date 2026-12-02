@@ -24,7 +24,17 @@ def generate():
     extract_dir = SOURCE / "trustgraph-flow/trustgraph/extract/kg/ontology"
     manager = (SOURCE / "trustgraph-flow/trustgraph/template/prompt_manager.py").read_text(encoding="utf-8")
     extract = (extract_dir / "extract.py").read_text(encoding="utf-8")
+    base = SOURCE / "trustgraph-base/trustgraph"
+    primitive = (base / "schema/core/primitives.py").read_text(encoding="utf-8")
+    namespaces = (base / "provenance/namespaces.py").read_text(encoding="utf-8")
+    provenance = (base / "provenance/triples.py").read_text(encoding="utf-8")
     return {
+        "rdf_primitives.py": HEADER + section(primitive, "from dataclasses import dataclass, field", "@dataclass\nclass Field:").rstrip() + "\n",
+        "provenance_namespaces.py": HEADER + namespaces.rstrip() + "\n",
+        "triple_converter.py": HEADER + "import logging\nfrom typing import List, Optional, Set\nfrom types import SimpleNamespace as OntologySubset\nfrom .rdf_primitives import Triple, Term, IRI, LITERAL\nfrom .provenance_namespaces import RDF_TYPE, RDFS_LABEL as RDF_LABEL\nfrom .simplified_parser import Entity, Relationship, Attribute, ExtractionResult\nfrom .entity_normalizer import EntityRegistry\n\nlogger = logging.getLogger(__name__)\n\n\n" + converter[converter.index("class TripleConverter:"):].rstrip() + "\n",
+        "provenance_core.py": HEADER + "from typing import List, Optional\nfrom .rdf_primitives import Triple, Term, IRI, LITERAL\nfrom .provenance_namespaces import *\n\n"
+        + section(provenance, "def _iri(", "def _append_token_triples(")
+        + section(provenance, "def document_triples(", "def derived_entity_triples("),
         "simplified_parser.py": HEADER + (extract_dir / "simplified_parser.py").read_text(encoding="utf-8").rstrip() + "\n",
         "entity_normalizer.py": HEADER + (extract_dir / "entity_normalizer.py").read_text(encoding="utf-8").rstrip() + "\n",
         "extraction_core.py": HEADER + (
