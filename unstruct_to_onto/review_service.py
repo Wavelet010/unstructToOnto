@@ -45,7 +45,7 @@ class ReviewService:
             raise InvalidProfile("Document has no prepared chunks")
         config = request.model_dump(mode="json")
         config["ontology_ids"] = sorted(set(request.ontology_ids))
-        schemas, profiles = await self.active(config["ontology_ids"])
+        schemas = await run_in_threadpool(self.registry.ontologies.active_snapshot, config["ontology_ids"])
         if any(not s["matchable"] for s in schemas):
             raise IncompatibleScope("Review scope contains incompatible ontology")
         if (await prepared_snapshot(self.rag, doc_id))[1] != source:

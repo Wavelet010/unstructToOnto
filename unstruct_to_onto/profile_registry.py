@@ -156,14 +156,7 @@ class ProfileRegistry:
             return self._eligible_snapshot(db, ontology_ids)
 
     def _eligible_snapshot(self, db, ontology_ids):
-        schemas = []
-        for oid in ontology_ids:
-            row = db.execute("""SELECT v.ontology_id,v.version,v.schema_json,v.created_at
-                                FROM ontology_versions v JOIN ontology_active a USING(ontology_id,version)
-                                WHERE v.ontology_id=?""", (oid,)).fetchone()
-            if row is None:
-                raise OntologyNotFound(oid)
-            schemas.append(self.ontologies._view(row))
+        schemas = self.ontologies._active_snapshot(db, ontology_ids)
         authorized = {s["ontology_id"]: s["version"] for s in schemas}
         rows = db.execute("""SELECT v.* FROM profile_versions v JOIN profile_active a
                             USING(profile_id,version) ORDER BY profile_id""").fetchall()

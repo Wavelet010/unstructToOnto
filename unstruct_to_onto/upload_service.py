@@ -66,7 +66,7 @@ class UploadRegistry:
 
     def _validate(self, db, plan):
         scope = sorted((s.model_dump(mode="json") for s in plan.scope),key=lambda s:s["ontology_id"])
-        schemas, _ = self.reviews.profiles._eligible_snapshot(db,[s["ontology_id"] for s in scope])
+        schemas = self.ontologies._active_snapshot(db,[s["ontology_id"] for s in scope])
         if scope != [{"ontology_id":s["ontology_id"],"version":s["version"]} for s in schemas]:
             raise ReviewConflict("Upload ontology versions changed; select again")
         if any(not s["matchable"] for s in schemas):

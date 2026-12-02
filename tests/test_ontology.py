@@ -229,3 +229,18 @@ def test_unready_document_rejected_before_lookup(rag):
         response = client.post("/ontology/documents/d1/chunks/missing/match",
                                json={"ontology_ids": ["devices"]})
         assert response.status_code == 409
+
+
+def test_registry_metadata_queries_do_not_load_original_ttl(tmp_path):
+    from unstruct_to_onto.ontology_registry import OntologyRegistry
+    reg=OntologyRegistry(tmp_path/"ontology.sqlite3")
+    saved=reg.put("devices",TTL)
+    with reg._connect() as db:
+        row=reg._record(db,"devices")
+        assert "ttl" not in row.keys()
+        old=reg._record(db,"devices",saved["version"])
+        assert "ttl" not in old.keys()
+        assert reg._active_snapshot(db,["devices"])[0]["version"]==saved["version"]
+    assert reg.raw("devices")==TTL
+    assert reg.list()[0]["version"]==saved["version"]
+    assert reg.versions("devices")[0]["version"]==saved["version"]

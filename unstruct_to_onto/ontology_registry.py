@@ -68,12 +68,13 @@ class OntologyRegistry:
                        (ontology_id, version))
         return self.get(ontology_id, version)
 
-    def _record(self, db, ontology_id, version=None):
+    def _record(self, db, ontology_id, version=None, *, include_ttl=False):
+        fields = "v.ontology_id,v.version,v.schema_json,v.created_at" + (",v.ttl" if include_ttl else "")
         if version is None:
-            row = db.execute("""SELECT v.* FROM ontology_versions v JOIN ontology_active a
+            row = db.execute(f"""SELECT {fields} FROM ontology_versions v JOIN ontology_active a
                                USING(ontology_id,version) WHERE v.ontology_id=?""", (ontology_id,)).fetchone()
         else:
-            row = db.execute("SELECT * FROM ontology_versions WHERE ontology_id=? AND version=?",
+            row = db.execute(f"SELECT {fields} FROM ontology_versions v WHERE ontology_id=? AND version=?",
                              (ontology_id, version)).fetchone()
         if row is None:
             raise OntologyNotFound(ontology_id)
@@ -89,12 +90,12 @@ class OntologyRegistry:
 
     def raw(self, ontology_id, version=None):
         with self._connect() as db:
-            row = self._record(db, ontology_id, version)
+            row = self._record(db, ontology_id, version, include_ttl=True)
             return bytes(row["ttl"])
 
     def list(self):
         with self._connect() as db:
-            rows = db.execute("""SELECT v.* FROM ontology_versions v JOIN ontology_active a
+            rows = db.execute("""SELECT v.ontology_id,v.version,v.schema_json,v.created_at FROM ontology_versions v JOIN ontology_active a
                                 USING(ontology_id,version) ORDER BY ontology_id""").fetchall()
         return [self._summary(row) for row in rows]
 
@@ -107,7 +108,7 @@ class OntologyRegistry:
 
     def versions(self, ontology_id):
         with self._connect() as db:
-            rows = db.execute("SELECT * FROM ontology_versions WHERE ontology_id=? ORDER BY created_at DESC,version",
+            rows = db.execute("SELECT ontology_id,version,schema_json,created_at FROM ontology_versions WHERE ontology_id=? ORDER BY created_at DESC,version",
                               (ontology_id,)).fetchall()
         if not rows:
             raise OntologyNotFound(ontology_id)
@@ -125,15 +126,11 @@ class OntologyRegistry:
         """Read immutable parsed schemas, not the original TTL blobs."""
         with self._connect() as db:
             db.execute("BEGIN")
-            result = []
-            for ontology_id in ontology_ids:
-                row = db.execute("""SELECT v.ontology_id,v.version,v.schema_json,v.created_at
-                                    FROM ontology_versions v JOIN ontology_active a USING(ontology_id,version)
-                                    WHERE v.ontology_id=?""", (ontology_id,)).fetchone()
-                if row is None:
-                    raise OntologyNotFound(ontology_id)
-                result.append(self._view(row))
-            return result
+            return self._active_snapshot(db, ontology_ids)
+
+    def _active_snapshot(self, db, ontology_ids):
+        """Reuse an existing transaction without loading TTL or profile data."""
+        return [self._view(self._record(db, oid)) for oid in ontology_ids]
 
     def active_versions(self, ontology_ids):
         """Check for changes without reading stored schema or TTL content."""
