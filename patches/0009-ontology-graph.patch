@@ -1,0 +1,668 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts b/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts
+@@ -1,6 +1,7 @@
+ import { create } from 'zustand'
+ import { createSelectors } from '@/lib/utils'
+ import { DirectedGraph } from 'graphology'
++import type { LightragGraphType } from '@/api/lightrag'
+ import MiniSearch from 'minisearch'
+ import { resolveNodeColor, DEFAULT_NODE_COLOR } from '@/utils/graphColor'
+ 
+@@ -90,7 +91,16 @@
+   }
+ }
+ 
++export type OntologyGraphProjection = LightragGraphType & {
++  snapshot_id: string; review_id: string; document_id: string
++  directed: true; multi: true; read_only: true; self_loop_count: number
++  is_truncated: false
++}
++
+ interface GraphState {
++  ontologySource: OntologyGraphProjection | null
++  graphSourceEpoch: number
++  setOntologySource: (source: OntologyGraphProjection | null) => void
+   selectedNode: string | null
+   focusedNode: string | null
+   selectedEdge: string | null
+@@ -190,6 +200,15 @@
+ }
+ 
+ const useGraphStoreBase = create<GraphState>()((set, get) => ({
++  ontologySource: null,
++  graphSourceEpoch: 0,
++  setOntologySource: (source) => {
++    get().setActiveLayoutSupervisor(null)
++    get().reset()
++    set(state => ({ ontologySource: source, graphSourceEpoch: state.graphSourceEpoch+1,
++      isFetching: false, graphDataFetchAttempted: false, labelsFetchAttempted: false,
++      nodeToExpand: null, nodeToPrune: null, typeColorMap: new Map<string,string>() }))
++  },
+   selectedNode: null,
+   focusedNode: null,
+   selectedEdge: null,
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx b/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
+@@ -1,4 +1,4 @@
+-import Graph, { UndirectedGraph } from 'graphology'
++import Graph, { UndirectedGraph, MultiDirectedGraph } from 'graphology'
+ import { useCallback, useEffect, useRef, useState } from 'react'
+ import { useTranslation } from 'react-i18next'
+ import { errorMessage } from '@/lib/utils'
+@@ -194,6 +194,11 @@
+     throw e
+   }
+ 
++  return { rawGraph: rawGraphFromPayload(rawData), is_truncated: rawData?.is_truncated }
++}
++
++// Shared native graph payload projection; ontology data uses the same sizing/maps.
++const rawGraphFromPayload = (rawData: any) => {
+   let rawGraph = null
+ 
+   if (rawData) {
+@@ -264,14 +269,14 @@
+   }
+ 
+   // console.debug({ data: JSON.parse(JSON.stringify(rawData)) })
+-  return { rawGraph, is_truncated: rawData?.is_truncated }
++  return rawGraph
+ }
+ 
+ // Create a new graph instance with the raw graph data
+-const createSigmaGraph = async (rawGraph: RawGraph | null): Promise<UndirectedGraph | null> => {
++const createSigmaGraph = async (rawGraph: RawGraph | null, directed = false, epoch = useGraphStore.getState().graphSourceEpoch): Promise<UndirectedGraph | MultiDirectedGraph | null> => {
+   if (!rawGraph || !rawGraph.nodes.length) return null
+ 
+-  const graph = new UndirectedGraph()
++  const graph = directed ? new MultiDirectedGraph({allowSelfLoops:true}) : new UndirectedGraph()
+   const typeColors = createTypeColorResolver()
+   let sliceStart = performance.now()
+ 
+@@ -301,12 +306,19 @@
+   }
+ 
+   // Single store write for the whole build (keeps the Legend in sync)
+-  typeColors.commit()
++  if (useGraphStore.getState().graphSourceEpoch === epoch) typeColors.commit()
+ 
+   rawGraph.edgeDynamicIdMap = Object.create(null) as Record<string, number>
+   let skippedEdges = 0
+ 
+   const edges = rawGraph.edges
++  const pairCounts = new Map<string,number>()
++  const pairSeen = new Map<string,number>()
++  const pair = (a:string,b:string) => JSON.stringify([a,b])
++  if (directed) for (const edge of edges) {
++    const key=pair(edge.source,edge.target)
++    pairCounts.set(key,(pairCounts.get(key)??0)+1)
++  }
+   for (let i = 0; i < edges.length; i++) {
+     if ((i & (CHECK_EVERY - 1)) === 0 && performance.now() - sliceStart > FRAME_BUDGET_MS) {
+       await yieldToBrowser()
+@@ -320,7 +332,7 @@
+     if (
+       !graph.hasNode(rawEdge.source) ||
+       !graph.hasNode(rawEdge.target) ||
+-      graph.hasEdge(rawEdge.source, rawEdge.target)
++      (directed ? graph.hasEdge(rawEdge.id) : graph.hasEdge(rawEdge.source, rawEdge.target))
+     ) {
+       continue
+     }
+@@ -332,7 +344,23 @@
+       label: (rawEdge.properties?.keywords as string | undefined) || undefined,
+       originalWeight: parseEdgeWeight(rawEdge.properties)
+     }
+-    const dynamicId = addUndirectedEdgeSafe(graph, rawEdge.source, rawEdge.target, attributes)
++    let dynamicId: string | null
++    if (graph instanceof MultiDirectedGraph) {
++      const key=pair(rawEdge.source,rawEdge.target)
++      const ordinal=pairSeen.get(key)??0
++      pairSeen.set(key,ordinal+1)
++      const loop=rawEdge.source===rawEdge.target
++      const curved=!loop&&((pairCounts.get(key)??0)>1 || pairCounts.has(pair(rawEdge.target,rawEdge.source)))
++      // Preserve edge IDs and direction. Sigma's ordinary curve/arrow program
++      // cannot draw a zero-length loop; retain it in graphology and expose it
++      // through the node's relationship list rather than inventing a node.
++      dynamicId=graph.addDirectedEdgeWithKey(rawEdge.id,rawEdge.source,rawEdge.target,{
++        ...attributes,type:curved?'curvedArrow':'arrow',curvature:0.16+ordinal*0.13,
++        hidden:loop,ontologyLoop:loop,color:rawEdge.properties?.conflicted?'#c2410c':undefined
++      })
++    } else {
++      dynamicId=addUndirectedEdgeSafe(graph,rawEdge.source,rawEdge.target,attributes)
++    }
+     if (dynamicId === null) {
+       skippedEdges++
+       continue
+@@ -359,6 +387,8 @@
+   const nodeToExpand = useGraphStore.use.nodeToExpand()
+   const nodeToPrune = useGraphStore.use.nodeToPrune()
+   const graphDataVersion = useGraphStore.use.graphDataVersion()
++  const ontologySource = useGraphStore.use.ontologySource()
++  const sourceEpoch = useGraphStore.use.graphSourceEpoch()
+ 
+   // Use ref to track if data has been loaded and initial load
+   const dataLoadedRef = useRef(false)
+@@ -381,7 +411,7 @@
+   )
+ 
+   // Track if a fetch is in progress to prevent multiple simultaneous fetches
+-  const fetchInProgressRef = useRef(false)
++  const fetchInProgressRef = useRef<number|null>(null)
+ 
+   // Signature (label|depth|maxNodes|version) of the last fetch that COMPLETED
+   // SUCCESSFULLY. Guards the completed-fetch loop: if some other code path
+@@ -404,7 +434,7 @@
+ 
+   // Reset graph when query label is cleared
+   useEffect(() => {
+-    if (!queryLabel && (rawGraph !== null || sigmaGraph !== null)) {
++    if (!ontologySource && !queryLabel && (rawGraph !== null || sigmaGraph !== null)) {
+       const state = useGraphStore.getState()
+       state.reset()
+       state.setGraphDataFetchAttempted(false)
+@@ -412,17 +442,17 @@
+       dataLoadedRef.current = false
+       initialLoadRef.current = false
+     }
+-  }, [queryLabel, rawGraph, sigmaGraph])
++  }, [queryLabel, rawGraph, sigmaGraph, ontologySource])
+ 
+   // Graph data fetching logic
+   useEffect(() => {
+     // Skip if fetch is already in progress
+-    if (fetchInProgressRef.current) {
++    if (fetchInProgressRef.current === sourceEpoch) {
+       return
+     }
+ 
+     // Empty queryLabel should be only handle once(avoid infinite loop)
+-    if (!queryLabel && emptyDataHandledRef.current) {
++    if (!ontologySource && !queryLabel && emptyDataHandledRef.current) {
+       return
+     }
+ 
+@@ -435,7 +465,7 @@
+       // with an identical signature, some code path reset
+       // graphDataFetchAttempted after a completed fetch — refetching would
+       // start an infinite request loop against the backend.
+-      const fetchSignature = `${queryLabel}|${maxQueryDepth}|${maxNodes}|v${graphDataVersion}`
++      const fetchSignature = `${sourceEpoch}|${ontologySource?.snapshot_id ?? queryLabel}|${maxQueryDepth}|${maxNodes}|v${graphDataVersion}`
+       if (lastFetchSignatureRef.current === fetchSignature) {
+         console.warn(
+           '[useLightragGraph] Suppressed duplicate graph fetch:',
+@@ -454,7 +484,7 @@
+       }
+ 
+       // Set flags
+-      fetchInProgressRef.current = true
++      fetchInProgressRef.current = sourceEpoch
+       useGraphStore.getState().setGraphDataFetchAttempted(true)
+ 
+       const state = useGraphStore.getState()
+@@ -487,7 +517,9 @@
+       } | null>
+ 
+       // 1. If query label is not empty, use fetchGraph
+-      if (currentQueryLabel) {
++      if (ontologySource) {
++        dataPromise = Promise.resolve({rawGraph:rawGraphFromPayload(structuredClone(ontologySource)),is_truncated:false})
++      } else if (currentQueryLabel) {
+         dataPromise = fetchGraph(currentQueryLabel, currentMaxQueryDepth, currentMaxNodes)
+       } else {
+         // 2. If query label is empty, set data to null
+@@ -498,6 +530,7 @@
+       // 3. Process data
+       dataPromise
+         .then(async (result) => {
++          if (useGraphStore.getState().graphSourceEpoch !== sourceEpoch) return
+           const state = useGraphStore.getState()
+           const data = result?.rawGraph
+ 
+@@ -511,7 +544,7 @@
+           // Check if data is empty or invalid
+           if (!data || !data.nodes || data.nodes.length === 0) {
+             // Create a graph with a single "Graph Is Empty" node
+-            const emptyGraph = new UndirectedGraph()
++            const emptyGraph = ontologySource ? new MultiDirectedGraph() : new UndirectedGraph()
+ 
+             // Add a single node with "Graph Is Empty" label
+             emptyGraph.addNode('empty-graph-node', {
+@@ -539,7 +572,7 @@
+             const isAuthError = errorMessage && errorMessage.includes('Authentication required')
+ 
+             // Only clear queryLabel if it's not an auth error and current label is not empty
+-            if (!isAuthError && currentQueryLabel) {
++            if (!ontologySource && !isAuthError && currentQueryLabel) {
+               useSettingsStore.getState().setQueryLabel('')
+             }
+ 
+@@ -557,14 +590,15 @@
+             // Create and set new graph. Wrapped separately so the console
+             // tells us WHERE a failure happens — a build or subscriber error
+             // here would otherwise be indistinguishable from a fetch error.
+-            let newSigmaGraph: UndirectedGraph | null
++            let newSigmaGraph: Awaited<ReturnType<typeof createSigmaGraph>>
+             try {
+-              newSigmaGraph = await createSigmaGraph(data)
++              newSigmaGraph = await createSigmaGraph(data,!!ontologySource,sourceEpoch)
+             } catch (buildError) {
+               console.error('[useLightragGraph] createSigmaGraph failed (graph build):', buildError)
+               throw new GraphBuildError(buildError)
+             }
+ 
++            if (useGraphStore.getState().graphSourceEpoch !== sourceEpoch) return
+             try {
+               // Set new graph data
+               state.setSigmaGraph(newSigmaGraph)
+@@ -598,7 +632,7 @@
+           // Update flags
+           dataLoadedRef.current = true
+           initialLoadRef.current = true
+-          fetchInProgressRef.current = false
++          fetchInProgressRef.current = null
+           state.setIsFetching(false)
+ 
+           // Mark empty data as handled if data is empty and query label is empty
+@@ -607,6 +641,7 @@
+           }
+         })
+         .catch((error) => {
++          if (useGraphStore.getState().graphSourceEpoch !== sourceEpoch) return
+           console.error(
+             '[useLightragGraph] graph load failed (see preceding log for stage):',
+             error
+@@ -616,7 +651,7 @@
+           const state = useGraphStore.getState()
+           state.setIsFetching(false)
+           dataLoadedRef.current = false
+-          fetchInProgressRef.current = false
++          fetchInProgressRef.current = null
+           state.setLastSuccessfulQueryLabel('') // Clear last successful query label on error
+ 
+           // Terminal failure: the network fetch succeeded but building/applying
+@@ -659,6 +694,7 @@
+             }
+             retryTimerRef.current = setTimeout(() => {
+               retryTimerRef.current = null
++              if (useGraphStore.getState().graphSourceEpoch !== sourceEpoch) return
+               // Re-open the gate and bump the nonce (NOT graphDataVersion, so
+               // the signature — and therefore the retry counter — is stable)
+               // to re-run the fetch effect for the same query.
+@@ -684,7 +720,7 @@
+           }
+         })
+     }
+-  }, [queryLabel, maxQueryDepth, maxNodes, isFetching, t, graphDataVersion, retryNonce])
++  }, [queryLabel, maxQueryDepth, maxNodes, isFetching, t, graphDataVersion, retryNonce, ontologySource, sourceEpoch])
+ 
+   // Clean up any pending backoff retry timer on unmount.
+   useEffect(() => {
+@@ -699,7 +735,8 @@
+   // Handle node expansion
+   useEffect(() => {
+     const nodeId = useGraphStore.getState().nodeToExpand
+-    if (!nodeId) return
++    if (!nodeId || useGraphStore.getState().ontologySource) return
++    const expandEpoch=useGraphStore.getState().graphSourceEpoch
+ 
+     const handleNodeExpand = async () => {
+       const { sigmaGraph, rawGraph } = useGraphStore.getState()
+@@ -722,6 +759,7 @@
+ 
+         // Fetch the extended subgraph with depth 2
+         const extendedGraph = await queryGraphs(label, 2, 1000)
++        if (useGraphStore.getState().graphSourceEpoch!==expandEpoch) return
+ 
+         if (!extendedGraph || !extendedGraph.nodes || !extendedGraph.edges) {
+           console.error('Failed to fetch extended graph')
+@@ -1121,7 +1159,7 @@
+   // Handle node pruning
+   useEffect(() => {
+     const nodeId = useGraphStore.getState().nodeToPrune
+-    if (!nodeId) return
++    if (!nodeId || useGraphStore.getState().ontologySource) return
+ 
+     const handleNodePrune = () => {
+       const state = useGraphStore.getState()
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+@@ -14,6 +14,8 @@
+ import { EdgeCurvedArrowProgram, createEdgeCurveProgram } from '@sigma/edge-curve'
+ 
+ import FocusOnNode from '@/components/graph/FocusOnNode'
++import Button from '@/components/ui/Button'
++import useLightragGraph from '@/hooks/useLightragGraph'
+ import LayoutsControl from '@/components/graph/LayoutsControl'
+ import GraphControl from '@/components/graph/GraphControl'
+ // import ThemeToggle from '@/components/ThemeToggle'
+@@ -143,6 +145,9 @@
+ }
+ 
+ const GraphViewer = () => {
++  // One owner of fetch/build even when the property panel is hidden.
++  useLightragGraph()
++  const ontologySource = useGraphStore.use.ontologySource()
+   const sigmaRef = useRef<any>(null)
+   const prevTheme = useRef<string>('')
+ 
+@@ -165,7 +170,7 @@
+   // frame, which is too costly on large graphs. The user setting is preserved
+   // (Settings greys the menu item but keeps its value), so dropping back below
+   // the limit auto-restores edge events.
+-  const effectiveEdgeEvents = enableEdgeEvents && graphEdgeCount <= EDGE_PERF_LIMIT
++  const effectiveEdgeEvents = (enableEdgeEvents || !!ontologySource) && graphEdgeCount <= EDGE_PERF_LIMIT
+ 
+   const [isThemeSwitching, setIsThemeSwitching] = useState(false)
+ 
+@@ -265,7 +270,13 @@
+         <FocusOnNode node={autoFocusedNode} move={moveToSelectedNode} />
+ 
+         <div className="absolute top-2 left-2 flex items-start gap-2">
+-          <GraphLabels />
++          {ontologySource ? <div className="bg-background/90 border rounded p-2 max-w-sm space-y-1">
++            <p className="font-medium text-sm">本体实例图谱 · 只读快照</p>
++            <p className="text-xs break-all">{ontologySource.document_id} · {ontologySource.snapshot_id.slice(0,12)}</p>
++            <p className="text-xs">自环 {ontologySource.self_loop_count} 条（节点 ↻ 标记；点击节点后查看关系）</p>
++            <p className="text-xs">如需更新，返回文档审核重新预览。</p>
++            <Button size="sm" variant="outline" onClick={()=>useGraphStore.getState().setOntologySource(null)}>返回普通图谱</Button>
++          </div> : <GraphLabels />}
+           {showNodeSearchBar && !isThemeSwitching && (
+             <GraphSearch
+               value={searchInitSelectedNode}
+@@ -280,13 +291,13 @@
+           <ZoomControl />
+           <FullScreenControl />
+           <LegendButton />
+-          <Settings />
++          {!ontologySource && <Settings />}
+           {/* <ThemeToggle /> */}
+         </div>
+ 
+-        {showPropertyPanel && (
++        {(showPropertyPanel || ontologySource) && (
+           <div className="absolute top-2 right-2 z-10">
+-            <PropertiesView />
++            <PropertiesView readOnly={!!ontologySource} />
+           </div>
+         )}
+ 
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx
+@@ -28,7 +28,8 @@
+   const isDarkTheme = useIsDarkMode()
+   const hideUnselectedEdges = useSettingsStore.use.enableHideUnselectedEdges()
+   const enableEdgeEvents = useSettingsStore.use.enableEdgeEvents()
+-  const renderEdgeLabels = useSettingsStore.use.showEdgeLabel()
++  const showEdgeLabels = useSettingsStore.use.showEdgeLabel()
++  const ontologySource = useGraphStore.use.ontologySource()
+   const renderLabels = useSettingsStore.use.showNodeLabel()
+   const minEdgeSize = useSettingsStore.use.minEdgeSize()
+   const maxEdgeSize = useSettingsStore.use.maxEdgeSize()
+@@ -44,7 +45,8 @@
+   // though the user setting may be on. Use this — not the raw setting — for
+   // event registration and the reducers, so we never run the costly edge-focus
+   // path against a graph that can't actually pick edges.
+-  const effectiveEdgeEvents = enableEdgeEvents && graphEdgeCount <= Constants.EDGE_PERF_LIMIT
++  const effectiveEdgeEvents = (enableEdgeEvents || !!ontologySource) && graphEdgeCount <= Constants.EDGE_PERF_LIMIT
++  const renderEdgeLabels = showEdgeLabels || (!!ontologySource && graphEdgeCount <= Constants.EDGE_PERF_LIMIT)
+ 
+   // The graph the initial FA2 layout has already been run for. Used to run the
+   // layout once PER GRAPH, not once per sigma instance (a theme change rebuilds
+@@ -457,7 +459,7 @@
+       },
+ 
+       edgeReducer: (edge, data) => {
+-        const newData = { ...data, hidden: false, labelColor, color: edgeColor }
++        const newData = { ...data, hidden: data.hidden ?? false, labelColor, color: edgeColor }
+ 
+         if (focusedNodeValid) {
+           // No graph.extremities() here: it allocates an array per edge.
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx
+@@ -3,7 +3,6 @@
+ import { useBackendState } from '@/stores/state'
+ import Text from '@/components/ui/Text'
+ import Button from '@/components/ui/Button'
+-import useLightragGraph from '@/hooks/useLightragGraph'
+ import { useTranslation } from 'react-i18next'
+ import { GitBranchPlus, Scissors, Lock } from 'lucide-react'
+ import EditablePropertyRow from './EditablePropertyRow'
+@@ -11,8 +10,10 @@
+ /**
+  * Component that view properties of elements in graph.
+  */
+-const PropertiesView = () => {
+-  const { getNode, getEdge } = useLightragGraph()
++const PropertiesView = ({readOnly=false}:{readOnly?:boolean}) => {
++  const rawGraph = useGraphStore.use.rawGraph()
++  const getNode=rawGraph?.getNode
++  const getEdge=rawGraph?.getEdge
+   const selectedNode = useGraphStore.use.selectedNode()
+   const focusedNode = useGraphStore.use.focusedNode()
+   const selectedEdge = useGraphStore.use.selectedEdge()
+@@ -25,29 +26,29 @@
+     let element: RawNodeType | RawEdgeType | null = null
+     if (focusedNode) {
+       type = 'node'
+-      element = getNode(focusedNode)
++      element = getNode?.(focusedNode) ?? null
+     } else if (selectedNode) {
+       type = 'node'
+-      element = getNode(selectedNode)
++      element = getNode?.(selectedNode) ?? null
+     } else if (focusedEdge) {
+       type = 'edge'
+-      element = getEdge(focusedEdge, true)
++      element = getEdge?.(focusedEdge, true) ?? null
+     } else if (selectedEdge) {
+       type = 'edge'
+-      element = getEdge(selectedEdge, true)
++      element = getEdge?.(selectedEdge, true) ?? null
+     }
+ 
+     if (element) {
+       return {
+         currentElement: type === 'node'
+-          ? refineNodeProperties(element as any)
++          ? refineNodeProperties(element as any,readOnly)
+           : refineEdgeProperties(element as any),
+         currentType: type
+       }
+     }
+     return { currentElement: null, currentType: null }
+   // eslint-disable-next-line react-hooks/exhaustive-deps
+-  }, [focusedNode, selectedNode, focusedEdge, selectedEdge, graphDataVersion, getNode, getEdge])
++  }, [focusedNode, selectedNode, focusedEdge, selectedEdge, graphDataVersion, getNode, getEdge, readOnly])
+ 
+   if (!currentElement) {
+     return <></>
+@@ -55,9 +56,9 @@
+   return (
+     <div className="bg-background/80 max-w-xs rounded-lg border-2 p-2 text-xs backdrop-blur-lg">
+       {currentType == 'node' ? (
+-        <NodePropertiesView node={currentElement as any} pipelineBusy={pipelineBusy} />
++        <NodePropertiesView node={currentElement as any} pipelineBusy={pipelineBusy} readOnly={readOnly} />
+       ) : (
+-        <EdgePropertiesView edge={currentElement as any} pipelineBusy={pipelineBusy} />
++        <EdgePropertiesView edge={currentElement as any} pipelineBusy={pipelineBusy} readOnly={readOnly} />
+       )}
+     </div>
+   )
+@@ -68,6 +69,7 @@
+     type: string
+     id: string
+     label: string
++    edgeId?: string
+   }[]
+ }
+ 
+@@ -76,9 +78,9 @@
+   targetNode?: RawNodeType
+ }
+ 
+-const refineNodeProperties = (node: RawNodeType): NodeType => {
++const refineNodeProperties = (node: RawNodeType,readOnly=false): NodeType => {
+   const state = useGraphStore.getState()
+-  const relationships = []
++  const relationships: NodeType['relationships'] = []
+ 
+   if (state.sigmaGraph && state.rawGraph) {
+     try {
+@@ -105,9 +107,11 @@
+           const neighbour = state.rawGraph.getNode(neighbourId)
+           if (neighbour) {
+             relationships.push({
+-              type: 'Neighbour',
++              type: readOnly ? (edge.source===edge.target?'↻ 自环':edge.source===node.id?'→ 出边':'← 入边') : 'Neighbour',
+               id: neighbourId,
+-              label: neighbour.properties['entity_id'] ? neighbour.properties['entity_id'] : neighbour.labels.join(', ')
++              edgeId: readOnly ? edge.dynamicId : undefined,
++              label: (readOnly ? (edge.properties['keywords']||edge.type||'')+' · ' : '')+
++                (neighbour.properties['entity_id'] || neighbour.labels.join(', '))
+             })
+           }
+         }
+@@ -254,7 +258,7 @@
+   )
+ }
+ 
+-const NodePropertiesView = ({ node, pipelineBusy }: { node: NodeType; pipelineBusy: boolean }) => {
++const NodePropertiesView = ({ node, pipelineBusy, readOnly }: { node: NodeType; pipelineBusy: boolean; readOnly:boolean }) => {
+   const { t } = useTranslation()
+ 
+   const handleExpandNode = () => {
+@@ -284,7 +288,7 @@
+               <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+             </Button>
+           )}
+-          <Button
++          {!readOnly&&<><Button
+             size="icon"
+             variant="ghost"
+             className="h-7 w-7 border border-gray-400 hover:bg-gray-200 dark:border-gray-600 dark:hover:bg-gray-700"
+@@ -301,7 +305,7 @@
+             tooltip={t('graphPanel.propertiesView.node.pruneNode')}
+           >
+             <Scissors className="h-4 w-4 text-gray-900 dark:text-gray-300" />
+-          </Button>
++          </Button></>}
+         </div>
+       </div>
+       <div className="bg-primary/5 max-h-96 overflow-auto rounded p-1">
+@@ -329,7 +333,7 @@
+                 nodeId={String(node.id)}
+                 entityId={node.properties['entity_id']}
+                 entityType="node"
+-                isEditable={name === 'description' || name === 'entity_id' || name === 'entity_type'}
++                isEditable={!readOnly && (name === 'description' || name === 'entity_id' || name === 'entity_type')}
+                 truncate={node.properties['truncate']}
+                 pipelineBusy={pipelineBusy}
+               />
+@@ -342,14 +346,15 @@
+             {t('graphPanel.propertiesView.node.relationships')}
+           </h3>
+           <div className="bg-primary/5 max-h-96 overflow-auto rounded p-1">
+-            {node.relationships.map(({ type, id, label }) => {
++            {node.relationships.map(({ type, id, label, edgeId }) => {
+               return (
+                 <PropertyRow
+-                  key={id}
++                  key={edgeId??id}
+                   name={type}
+                   value={label}
+                   onClick={() => {
+-                    useGraphStore.getState().setSelectedNode(id, true)
++                    const state=useGraphStore.getState()
++                    if(edgeId){state.clearSelection();state.setSelectedEdge(edgeId)}else state.setSelectedNode(id,true)
+                   }}
+                 />
+               )
+@@ -361,7 +366,7 @@
+   )
+ }
+ 
+-const EdgePropertiesView = ({ edge, pipelineBusy }: { edge: EdgeType; pipelineBusy: boolean }) => {
++const EdgePropertiesView = ({ edge, pipelineBusy, readOnly }: { edge: EdgeType; pipelineBusy: boolean; readOnly:boolean }) => {
+   const { t } = useTranslation()
+   return (
+     <div className="flex flex-col gap-2">
+@@ -416,7 +421,7 @@
+                 entityType="edge"
+                 sourceId={edge.sourceNode?.properties['entity_id'] || edge.source}
+                 targetId={edge.targetNode?.properties['entity_id'] || edge.target}
+-                isEditable={name === 'description' || name === 'keywords'}
++                isEditable={!readOnly && (name === 'description' || name === 'keywords')}
+                 truncate={edge.properties['truncate']}
+                 pipelineBusy={pipelineBusy}
+               />
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+@@ -201,7 +201,7 @@
+           // Main content after initialization
+           <main className="flex h-screen w-screen overflow-hidden">
+             <Tabs
+-              defaultValue={currentTab}
++              value={currentTab}
+               className="!m-0 flex grow flex-col !p-0 overflow-hidden"
+               onValueChange={handleTabChange}
+             >
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -1,4 +1,6 @@
+ import { useState } from 'react'
++import { useGraphStore, type OntologyGraphProjection } from '@/stores/graph'
++import { useSettingsStore } from '@/stores/settings'
+ import Button from '@/components/ui/Button'
+ import Checkbox from '@/components/ui/Checkbox'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -25,7 +27,7 @@
+   </details>
+ }
+ // Shared class/attribute constraint selector.
+-export default function OntologyFusionPanel({reviewId,schemas,reviewBusy}:{reviewId:string;schemas:Schema[];reviewBusy:boolean}) {
++export default function OntologyFusionPanel({reviewId,schemas,reviewBusy,onOpenGraph}:{reviewId:string;schemas:Schema[];reviewBusy:boolean;onOpenGraph:()=>void}) {
+   const [rules,setRules]=useState<Rule[]>([])
+   const [result,setResult]=useState<Result|null>(null)
+   const [busy,setBusy]=useState(false)
+@@ -55,6 +57,13 @@
+     setResult(await request<Result>('POST',path+'/fusion',{identity_rules:rules}))
+     setEntityPage(0);setRelationPage(0)
+   }
++  async function openGraph() {
++    if(!result)return
++    const projection=await request<OntologyGraphProjection>('POST',path+'/graph',{identity_rules:rules,expected_snapshot_id:result.snapshot_id})
++    useGraphStore.getState().setOntologySource(projection)
++    onOpenGraph()
++    useSettingsStore.getState().setCurrentTab('knowledge-graph')
++  }
+   async function download(format:'json'|'ttl') {
+     if(!result)return
+     const payload=await request<unknown>('POST',path+'/export?format='+format,{identity_rules:rules,expected_snapshot_id:result.snapshot_id})
+@@ -83,6 +92,7 @@
+       <Button size="sm" disabled={disabled} onClick={()=>void run(preview)}>预览当前完整结果</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('json'))}>下载 JSON</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('ttl'))}>下载 TTL</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(openGraph)}>查看本体图谱</Button>
+       <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>{setRules([]);setResult(null)}}>清空身份规则</Button>
+     </div>
+     {error&&<p role="alert" className="text-sm text-destructive whitespace-pre-wrap break-all">{error}</p>}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -156,7 +156,7 @@
+           <Button size="sm" variant="outline" disabled={busy || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
+         </div>
+         <OntologyJobPanel key={session.review_id} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
+-        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive}/>
++        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
+         <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
+           <div className="min-w-0 space-y-2">
+             <Table><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>

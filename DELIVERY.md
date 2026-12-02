@@ -286,3 +286,7 @@
 ## M7 第二批 d / 只读图谱快照投影
 
 - POST /ontology/reviews/{id}/graph 要求 M6 预览 expected_snapshot_id，复用 M6 全量有效快照校验与身份规则，不调用模型、不写原 RAG 图存储。投影沿用原 LightRAG graph nodes/edges payload；实体与有向谓词 edge ID 保持完整，保留属性/冲突/证据，不合并平行或反向边，自环标记。新增 API 及自环/反向边回归，待 UI 适配及 CI。
+
+## M7 第二批 e / 原图谱视图接入
+
+- 0009 复用原 GraphViewer/SigmaContainer/GraphControl/FA2/layout/zoom/fullscreen/search/legend/PropertiesView、原 useLightragGraph 的节点大小、位置、颜色和索引构建；只添加 ontologySource 和 epoch、M6 投影源分支、MultiDirectedGraph/稳定 edge ID/平行弧线，原普通图谱查询保持原模式。App 原 Tabs 改受控以便从融合快照切换原图谱页，关闭原审核 Dialog；forceMount 的旧普通查询结果用 epoch 栅栏防止覆盖本体源。原图谱属性面板改只读，保留类型/属性/证据、方向、谓词；不触发原图谱编辑/展开/剪枝。自环在 graphology 数据保留，节点 ↻ 标识且可从关系列表查看；Sigma 零长度边不强行画出。切换回普通图谱时重新加载原数据。完整 TypeScript/浏览器仍待真实构建，未声称实际渲染验收。
