@@ -250,3 +250,8 @@
 
 - 检查原 document_routes.py 的 BackgroundTasks + pipeline_index_file：沿用 FastAPI BackgroundTasks 调度，不启动第二套模型队列或重写 pipeline。任务元数据仅存现有 SQLite review_jobs；真正匹配/确认/抽取仍由 M4/M5 service、CAS 和原模型队列处理，M6 完整快照检查复用。
 - 三种明确 operation：match（仅无候选待匹配块）、extract（审核全完成后补齐当前缺失结果）、auto（明确选择才自动确认未修改的有效自动建议，人工草稿/低分无候选/空文本停在 awaiting_review，不默默跳过）。按原 M4 20/M5 8 块批次，成功已有结果不重复调用模型；失败可新建任务继续，历史/当前结果可追溯。任务状态、进度、取消及显式放弃残留任务持久化。同 review 只允许一个活动 job；取消在批次边界生效，不强行中断 provider。服务器重启不自动恢复/重放，显式放弃旧 job 及必要的 M5 running attempt 后再继续。待测试/UI。
+
+## M7e / 任务控制页面与回归
+
+- 0007 原审核弹窗新增真实任务入口、每2秒轮询活动任务、阶段与计数、失败原因、取消/放弃；自动确认需明确确认。活动任务期间限制本页审核/抽取/融合操作，服务端版本 CAS 仍是并发权威。关闭页面不取消任务，完成后刷新审核。
+- CI 46812127750（M7c）：92 passed,176 warnings，实际 0002–0006 新 UI patch chain 通过。新增任务自动模式、人工草稿保护、空文本暂停、失败重试、重复任务/取消/放弃测试及 0007 patch apply 测试，待最终 CI。原 TestClient 执行 BackgroundTasks 不代表真实服务并发性能测试。
