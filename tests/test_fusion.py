@@ -297,3 +297,40 @@ def test_identity_tokens_and_composite_keys():
     assert identity(entity,rule)[1] is None
     entity["attributes"].append({"uri":URI+"locationCode","value":"A-02","evidence":{"quote":"区域A-02"}})
     assert identity(entity,rule)[1]=="missing_or_conflicting_identity"
+
+
+def test_graph_projection_api_preserves_predicates_and_evidence(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data)
+        run_two(client,s,llm)
+        result=preview(client,s,rules)
+        body={"identity_rules":rules,"expected_snapshot_id":result["snapshot_id"]}
+        graph=ok(client.post(url(s,"/graph"),json=body))
+        assert graph["directed"] and graph["multi"] and graph["read_only"]
+        assert graph["snapshot_id"]==result["snapshot_id"] and not graph["is_truncated"]
+        assert {n["id"] for n in graph["nodes"]}=={e["id"] for e in result["entities"]}
+        assert len(graph["edges"])==2
+        for edge in graph["edges"]:
+            r=next(r for r in result["relations"] if r["id"]==edge["id"])
+            assert (edge["source"],edge["type"],edge["target"])==(r["source"],r["uri"],r["target"])
+            assert edge["properties"]["evidence"]==r["evidence"]
+        assert client.post(url(s,"/graph"),json={"identity_rules":rules}).status_code==422
+        llm.return_value='{"type":"end"}'
+        assert extract(client,s,("c2",2),force=True)[0]["state"]=="succeeded"
+        assert client.post(url(s,"/graph"),json=body).status_code==409
+
+
+def test_graph_projection_preserves_self_loops_and_reverse_edges():
+    from unstruct_to_onto.graph_projection import project_graph
+    e={"id":"a","name":"A","ontology_id":"o","ontology_version":"v","class_uri":"urn:Class",
+       "identity_status":"resolved","identity":[],"names":[],"attributes":[],"mentions":[],"evidence":[]}
+    edges=[("r1","a","b","urn:p"),("r2","a","b","urn:q"),("r3","b","a","urn:p"),("r4","a","a","urn:p")]
+    relations=[{"id":i,"source":s,"target":t,"uri":p,"ontology_id":"o","ontology_version":"v",
+        "functional":False,"conflicted":False,"evidence":[]} for i,s,t,p in edges]
+    graph=project_graph({"snapshot_id":"s","review_id":"r","document_id":"d","coverage":{},
+        "entities":[e,{**e,"id":"b","name":"B"}],"relations":relations})
+    assert [(r["id"],r["source"],r["target"],r["type"]) for r in graph["edges"]]==edges
+    assert graph["self_loop_count"]==1
+    assert graph["nodes"][0]["labels"]==["A ↻1"]

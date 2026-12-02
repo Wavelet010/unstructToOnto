@@ -282,3 +282,7 @@
 ## M7 第二批 c / 上传回归及真实烟测更新
 
 - 新增 tests/test_upload.py：原 track 暂不可见/处理中等待，匹配默认不调用 LLM，明确 auto 后复用 M7 完整提取，过期本体/原失败/重复/普通图谱模式拒绝衔接，非法 plan 写入前拒绝，token fencing、事务失败回滚、重复执行与超时显式恢复。原 M7 build/smoke 使用实际 ontology_plan multipart 与 handoff，不重复建立审核。扩展真实新增 UI 补丁链至0008。待实际 CI。
+
+## M7 第二批 d / 只读图谱快照投影
+
+- POST /ontology/reviews/{id}/graph 要求 M6 预览 expected_snapshot_id，复用 M6 全量有效快照校验与身份规则，不调用模型、不写原 RAG 图存储。投影沿用原 LightRAG graph nodes/edges payload；实体与有向谓词 edge ID 保持完整，保留属性/冲突/证据，不合并平行或反向边，自环标记。新增 API 及自环/反向边回归，待 UI 适配及 CI。
