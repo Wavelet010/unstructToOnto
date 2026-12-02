@@ -1,17 +1,13 @@
 diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
 --- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
 +++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
-@@ -7,7 +7,8 @@
+@@ -7,12 +7,13 @@
  import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
  import { ontologyReviewRequest as request } from '@/api/lightrag'
  import { errorMessage } from '@/lib/utils'
--import OntologyExtractionPanel from './OntologyExtractionPanel'
-+import OntologyExtractionPanel from './OntologyExtractionPanel'
+ import OntologyExtractionPanel from './OntologyExtractionPanel'
 +import OntologyFusionPanel from './OntologyFusionPanel'
  
- type Ref = { profile_id: string; version: string }
- type Scope = { ontology_id: string; version: string }
-@@ -12,7 +13,7 @@
  type Ref = { profile_id: string; version: string }
  type Scope = { ontology_id: string; version: string }
  type Selection = Scope & { classes: { uri: string; attributes: string[] }[]; relations: string[] }

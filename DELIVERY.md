@@ -221,3 +221,5 @@
 
 - [CI 46805309637](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805309637) 含 M6 页面补丁的首轮 CI：88 passed, 172 warnings in 11.22s，四份补丁格式及源码检查成功。
 - 新融合面板分页改为复用原 PaginationControls，删除自写上一页/下一页逻辑；追加真实 Git 测试，按顺序实际 apply 0002 新组件、0003、0004 涉及的新文件/修改 hunks。由于没有完整私有 LightRAG checkout，0002 既有文件的 hunk、真实前端编译仍未验收。待最终 CI。
+
+- [CI 46805611137](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805611137)：90 passed, 1 failed，新增真实 UI patch apply 测试发现 0004 的两个 hunk 上下文重叠。修正为单一连续 hunk；保留失败测试，重新验证。
