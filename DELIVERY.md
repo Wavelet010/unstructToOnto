@@ -278,3 +278,7 @@
 
 - 0008 仅改原 multipart upload 增加 ontology_plan（验证后强制 skip_graph，文件写入成功后登记原 track，登记失败清理本次文件；原入队 slot、校验、分块、文件上传和处理不改）。使用同一 BackgroundTasks 追加 handoff，release slot 后等待 native processed。原 Axios uploadDocument、UploadDocumentsDialog 批处理/进度/分块控制复用，新增选择本体/模式/固定预设/明确免审选项。默认人工审核；本体版本随请求提交，不依赖浏览器等待。
 - 原 DocumentManager 工具栏增加本体上传任务状态（原分页、表格、Dialog；每3秒刷新），显示 track、首个 job 与审核 ID，失败或残留可显式重新衔接；不重复上传，不自动重建已关联审核。原文档审核页继续作为正式任务操作入口。待回归/完整原服务验证。
+
+## M7 第二批 c / 上传回归及真实烟测更新
+
+- 新增 tests/test_upload.py：原 track 暂不可见/处理中等待，匹配默认不调用 LLM，明确 auto 后复用 M7 完整提取，过期本体/原失败/重复/普通图谱模式拒绝衔接，非法 plan 写入前拒绝，token fencing、事务失败回滚、重复执行与超时显式恢复。原 M7 build/smoke 使用实际 ontology_plan multipart 与 handoff，不重复建立审核。扩展真实新增 UI 补丁链至0008。待实际 CI。

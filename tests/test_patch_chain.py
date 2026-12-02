@@ -70,7 +70,7 @@ def test_real_review_ui_patch_chain(tmp_path):
     git(repo,"init","-q")
     selected=[]
     for name in ("0002-review-ui.patch","0003-extraction-ui.patch","0004-fusion-ui.patch",
-                 "0005-catalog-ui.patch","0006-profile-ui.patch","0007-jobs-ui.patch"):
+                 "0005-catalog-ui.patch","0006-profile-ui.patch","0007-jobs-ui.patch","0008-upload-plan.patch"):
         content=(root/"patches"/name).read_text()
         blocks=["diff --git "+s for s in content.split("diff --git ")[1:]]
         only=[b for b in blocks if "/components/documents/Ontology" in b.splitlines()[0]]
@@ -93,3 +93,6 @@ def test_real_review_ui_patch_chain(tmp_path):
 
     assert "OntologyJobPanel" in parent
     assert (directory/"OntologyJobPanel.tsx").exists()
+
+    assert (directory/"OntologyUploadSelector.tsx").exists()
+    assert (directory/"OntologyUploadStatusDialog.tsx").exists()

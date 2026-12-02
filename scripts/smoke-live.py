@@ -113,7 +113,10 @@ class Smoke:
         text,expected=generate_report(self.run_id)
         (self.out/"input.txt").write_text(text,encoding="utf-8")
         self.save("expected.json",expected)
-        upload=self.json("POST","/documents/upload",data={"skip_graph":"true",
+        plan={"scope":[{"ontology_id":self.ontology_id,"version":schema["version"]}],
+              "review":{"ontology_ids":[self.ontology_id],"mode":"fixed","fixed_profile":{"profile_id":self.profile_id,"version":profile["version"]}},
+              "operation":"match"}
+        upload=self.json("POST","/documents/upload",data={"ontology_plan":json.dumps(plan),
             "chunking":json.dumps({"strategy":"fixed_token","params":{"chunk_token_size":320,"chunk_overlap_token_size":40}})},
             files={"file":("smoke-"+self.run_id+".txt",text.encode("utf-8"),"text/plain")})
         if upload.get("status")!="success" or not upload.get("track_id"):
@@ -144,9 +147,15 @@ class Smoke:
         if len(raw)<2:
             raise RuntimeError("Long-text smoke must contain multiple chunks")
         self.stage("native_chunks",{"document_id":doc["id"],"track_id":track,"count":len(raw)})
-        review=self.json("POST",doc_path+"/reviews",json={"ontology_ids":[self.ontology_id],
-          "mode":"fixed","fixed_profile":{"profile_id":self.profile_id,"version":profile["version"]}})
-        rid=review["review_id"]
+        def handoff():
+            row=self.json("GET","/ontology/uploads/"+quote(track,safe=""))
+            if row["state"]=="failed":raise RuntimeError("Upload handoff failed")
+            if row["state"]=="linked" and row["job"]["state"] not in ACTIVE:return row
+            return None
+        linked=self.poll("Native ontology upload handoff",handoff)
+        self.save("upload-handoff.json",linked)
+        if linked["document_id"]!=doc["id"]:raise RuntimeError("Handoff document mismatch")
+        rid=linked["review_id"]
         path="/ontology/reviews/"+rid
         self.stage("review",{"review_id":rid})
         def job(operation):
@@ -159,7 +168,8 @@ class Smoke:
             result=self.poll("Document job "+operation,current)
             self.save(operation+"-job.json",result)
             return result
-        matched=job("match")
+        matched=linked["job"]
+        self.save("match-job.json",matched)
         if matched["state"] not in {"awaiting_review","completed"}:
             raise RuntimeError("Matching job failed; inspect match-job.json")
         candidates=[]

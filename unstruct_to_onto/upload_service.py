@@ -96,6 +96,7 @@ class UploadRegistry:
 
     def list(self,offset=0,limit=20):
         with self.ontologies._connect() as db:
+            db.execute("BEGIN")
             rows=db.execute("SELECT * FROM ontology_uploads ORDER BY rowid DESC LIMIT ? OFFSET ?",(limit,offset)).fetchall()
             total=db.execute("SELECT count(*) FROM ontology_uploads").fetchone()[0]
             return {"items":[self._view(db,r) for r in rows],"total":total}
@@ -178,6 +179,8 @@ class UploadService:
                         if status.get("status")=="failed" or metadata.get("is_duplicate"):
                             raise DocumentNotReady("Native document processing failed or duplicate")
                         if status.get("status")=="processed":
+                            if metadata.get("skip_kg") is not True:
+                                raise DocumentNotReady("Native upload was not prepared in ontology mode")
                             # Read all actual chunks once before linking; status may
                             # become visible before native storage flush completes.
                             try:
@@ -186,6 +189,10 @@ class UploadService:
                                 for offset in range(0,len(snapshot[2]),100):
                                     await read_prepared_chunk_ids(self.rag,doc_id,list(snapshot[2][offset:offset+100]),expected_snapshot=snapshot)
                             except DocumentNotReady:
+                                await asyncio.sleep(poll_interval)
+                                continue
+                            latest, current = await prepared_snapshot(self.rag,doc_id)
+                            if current != snapshot or latest.get("track_id") != track_id:
                                 await asyncio.sleep(poll_interval)
                                 continue
                             job=await self.call("link",track_id,token,doc_id,snapshot)

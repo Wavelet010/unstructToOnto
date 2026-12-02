@@ -45,3 +45,13 @@ python scripts/smoke-live.py --url http://127.0.0.1:9621 --allow-write
 ## 本轮验证
 
 [CI 46812830779](https://github.com/Wavelet010/unstructToOnto/actions/runs/46812830779)（代码 `ee353f0389c8dc708f3737ada7a4d33a634bfb43`）：96 passed, 184 warnings in 13.99s；两个任务均通过，七份补丁格式与新增 UI 真实 Git 应用成功，固定 TrustGraph 源码一致性通过。逐段核对固定 LightRAG 源码及补丁链全部33处 hunk 上下文吻合。未执行完整私有 checkout/tsc/Vite/浏览器/真实模型 smoke。本轮 M7 第一批完成，不代表 M7 总体验收完成。
+
+## M7 第二批：上传即登记抽取模式
+
+0008 扩展原 `/documents/upload` multipart 新增 `ontology_plan` JSON；非本体上传不变。选择本体模式后强制 `skip_graph=true`，原文件校验/解析/分块/队列仍由 LightRAG 完成。请求示例：
+
+```json
+{"scope":[{"ontology_id":"devices","version":"<实际64位版本>"}],"review":{"ontology_ids":["devices"],"mode":"hybrid","fixed_profile":null},"operation":"match"}
+```
+
+`operation=match` 默认匹配待人工审核，`auto` 明确允许自动确认未修改自动建议。每文件按 native track_id 持久化一份配置，原分块 processed 且所有块实际可读后，同 SQLite 事务登记审核及首个 job。关闭页面不影响执行。`GET /ontology/uploads?offset=0&limit=20` 返回 items/total，`GET /ontology/uploads/{track_id}` 查看；`POST /ontology/uploads/{track_id}/retry` 仅未关联的失败/残留任务显式重试，旧 token 被作废，不会重复创建 review。已关联任务通过原审核页控制。等待最多3600秒；超时或重启后显式重试；不自动重启模型任务。上传时本体版本或固定预设版本变化会拒绝，不自动重新绑定。内容重复/原处理失败不产生审核。新烟测使用实际 ontology_plan 上传和自动 handoff，不另建审核任务。仍未实际运行真实原服务。
