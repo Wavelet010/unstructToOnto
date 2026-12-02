@@ -1,0 +1,105 @@
+"""TTL ingress and explicit compatibility checks for the upstream parser."""
+from rdflib import Graph, RDF, RDFS, OWL, URIRef
+from .trustgraph_core.parser import OntologyParser, to_jsonld
+
+
+class InvalidOntology(ValueError):
+    pass
+
+
+def parse_ttl(ontology_id: str, raw: bytes):
+    if not raw or len(raw) > 8 * 1024 * 1024:
+        raise InvalidOntology("TTL must be nonempty and at most 8 MiB")
+    try:
+        text = raw.decode("utf-8-sig")
+        graph = Graph()
+        # No external imports or remote JSON-LD contexts are fetched.
+        graph.parse(data=text, format="turtle")
+        jsonld = to_jsonld(text, "turtle")
+        parsed = OntologyParser.parse_jsonld(ontology_id, jsonld)
+    except Exception as exc:
+        raise InvalidOntology("Invalid UTF-8 Turtle or unsupported RDF syntax") from exc
+
+    categories = ((OWL.Class, parsed.classes),
+                  (OWL.ObjectProperty, parsed.object_properties),
+                  (OWL.DatatypeProperty, parsed.datatype_properties))
+    declared = set()
+    names = {}
+    issues = set()
+    for kind, elements in categories:
+        for node in graph.subjects(RDF.type, kind):
+            if not isinstance(node, URIRef):
+                issues.add("Anonymous class/property declarations are unsupported")
+                continue
+            key = OntologyParser.local_name(node)
+            if not key or (key in names and names[key] != (str(node), str(kind))):
+                issues.add("Ambiguous local name: " + key)
+            names[key] = (str(node), str(kind))
+            declared.add(node)
+            if key not in elements or elements[key].uri != str(node):
+                issues.add("Parser did not preserve URI: " + str(node))
+
+    if not parsed.classes:
+        issues.add("No explicit owl:Class declarations")
+    for node in set(graph.subjects(RDF.type, RDFS.Class)) - set(graph.subjects(RDF.type, OWL.Class)):
+        issues.add("rdfs:Class without owl:Class: " + str(node))
+    classes = set(graph.subjects(RDF.type, OWL.Class))
+    obj_props = set(graph.subjects(RDF.type, OWL.ObjectProperty))
+    for node in declared:
+        for predicate in (RDFS.subClassOf, RDFS.domain, RDFS.range, OWL.inverseOf):
+            values = set(graph.objects(node, predicate))
+            if len(values) > 1 or any(not isinstance(v, URIRef) for v in values):
+                issues.add(f"Unsupported multiple/anonymous {OntologyParser.local_name(predicate)} on {node}")
+            if predicate in (RDFS.subClassOf, RDFS.domain) or (predicate == RDFS.range and node in obj_props):
+                for value in values - classes:
+                    issues.add(f"Unresolved class reference {value} on {node}")
+            if predicate == OWL.inverseOf:
+                for value in values - obj_props:
+                    issues.add(f"Unresolved inverse property {value} on {node}")
+    for pred in (OWL.imports, OWL.equivalentClass, OWL.disjointWith, OWL.disjointUnionOf,
+                 OWL.unionOf, OWL.intersectionOf, OWL.complementOf, RDFS.subPropertyOf,
+                 OWL.equivalentProperty, OWL.propertyChainAxiom):
+        if any(graph.triples((None, pred, None))):
+            issues.add("Unsupported axiom: " + OntologyParser.local_name(pred))
+    if any(graph.subjects(RDF.type, OWL.Restriction)):
+        issues.add("OWL restrictions require a separate constraint implementation")
+    # Upstream exposes functional object properties but not other property characteristics.
+    for kind in (OWL.TransitiveProperty, OWL.SymmetricProperty, OWL.InverseFunctionalProperty,
+                 OWL.AsymmetricProperty, OWL.ReflexiveProperty, OWL.IrreflexiveProperty):
+        if any(graph.subjects(RDF.type, kind)):
+            issues.add("Unsupported property characteristic: " + OntologyParser.local_name(kind))
+    if any(n not in obj_props for n in graph.subjects(RDF.type, OWL.FunctionalProperty)):
+        issues.add("Functional datatype/undeclared property is not preserved by upstream")
+    for node in classes:
+        visited = set()
+        current = node
+        while current in classes:
+            if current in visited:
+                issues.add("Cyclic class hierarchy: " + str(node))
+                break
+            visited.add(current)
+            parents = list(graph.objects(current, RDFS.subClassOf))
+            if len(parents) != 1:
+                break
+            current = parents[0]
+
+    # Datatype local names alone are insufficient for a typed export. Retain the
+    # exact RDF range URI as additional metadata without changing TG's range field.
+    full_refs = {}
+    for node in declared:
+        full_refs[str(node)] = {
+            key: [str(v) for v in sorted(graph.objects(node, pred), key=str)]
+            for key, pred in (("parent_uris", RDFS.subClassOf), ("domain_uris", RDFS.domain),
+                              ("range_uris", RDFS.range), ("inverse_uris", OWL.inverseOf))
+        }
+    schema = {
+        "ontology_id": ontology_id, "namespace": parsed.namespace,
+        "classes": {}, "object_properties": {}, "datatype_properties": {},
+        "issues": sorted(issues), "matchable": not issues,
+    }
+    for name in ("classes", "object_properties", "datatype_properties"):
+        schema[name] = {
+            key: {**el.to_dict(), **full_refs.get(el.uri, {})}
+            for key, el in sorted(getattr(parsed, name).items())
+        }
+    return parsed, schema

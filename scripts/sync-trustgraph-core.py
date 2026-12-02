@@ -1,0 +1,48 @@
+"""Regenerate isolated upstream definitions; no algorithm changes."""
+import argparse
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "upstream" / "trustgraph"
+PIN = "62dc5b9a62d55253205c8dffc9fdf2e3ca75d9b3"
+HEADER = (
+    "# Derived verbatim from TrustGraph (Apache-2.0), pinned commit " + PIN + ".\n"
+    "# See THIRD_PARTY_NOTICES.md and licenses/TrustGraph-LICENSE. Do not edit generated code.\n"
+)
+
+
+def section(text, begin, end):
+    return text[text.index(begin):text.index(end, text.index(begin))]
+
+
+def generate():
+    src = (SOURCE / "trustgraph-flow/trustgraph/ontology/service.py").read_text(encoding="utf-8")
+    cli = (SOURCE / "trustgraph-cli/trustgraph/cli/put_ontology.py").read_text(encoding="utf-8")
+    return {
+        "parser.py": HEADER + (
+            "from dataclasses import dataclass, field\nfrom typing import Dict\n"
+            "import rdflib\nfrom rdflib import RDF, RDFS, OWL\nfrom rdflib import Graph\n\n"
+        ) + section(cli, "def to_jsonld(", "def fetch_ohi_artifact(")
+        + section(src, "@dataclass\nclass OntologyElement:", "class Processor(FlowProcessor):"),
+    }
+
+
+def main():
+    arg = argparse.ArgumentParser()
+    arg.add_argument("--check", action="store_true")
+    options = arg.parse_args()
+    if subprocess.check_output(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True).strip() != PIN:
+        raise SystemExit("Wrong TrustGraph source version")
+    target = ROOT / "unstruct_to_onto" / "trustgraph_core"
+    for name, data in generate().items():
+        path = target / name
+        if options.check:
+            if path.read_bytes() != data.encode("utf-8"):
+                raise SystemExit(f"Generated file drift: {path}")
+        else:
+            path.write_bytes(data.encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()

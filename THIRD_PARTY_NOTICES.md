@@ -1,0 +1,3 @@
+# Third-party code
+
+The pinned LightRAG and TrustGraph source trees are retained as Git submodules. Generated `unstruct_to_onto/trustgraph_core/` modules contain verbatim selected TrustGraph definitions, extracted to avoid importing its message-queue services. Source: https://github.com/trustgraph-ai/trustgraph/tree/62dc5b9a62d55253205c8dffc9fdf2e3ca75d9b3. Apache License 2.0, see [license](licenses/TrustGraph-LICENSE). No claim of authorship of these definitions. Original parser: `trustgraph-flow/trustgraph/ontology/service.py`; TTL conversion: `trustgraph-cli/trustgraph/cli/put_ontology.py`. The generated file has changed packaging/imports, not parser logic. Reproduce/check via `scripts/sync-trustgraph-core.py`.

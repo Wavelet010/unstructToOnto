@@ -44,3 +44,10 @@
 - 新增 routes.py 及最小 server 注册补丁，复用 combined_auth 和原 FastAPI 服务。scripts/serve.sh 复用原服务入口；非 Docker 端到端部署。
 - 新增 tests/test_chunks.py：本地 10 passed，含真实 FastAPI TestClient 和模拟 storage；没有完整上游依赖，真实 parser、server、向量存储及页面未运行。详见 docs/M1-chunk-bridge.md。
 - M1 状态：读取模块实现并单测通过；原版上传到新增接口的真实联调仍未验收。下一步先运行上述手动验收，再开始 M2；无需新写分块算法。尚不实现 H，先测试上游 S 与 P。
+
+## M2a / 本体解析和版本登记（核心代码）
+
+- 已确认新版抽取器 `extract.py::_select_ontology_subset` 调用 ontology service，优先复用 service.py 的 parser，不混用旧 ontology_loader。
+- 原版 TrustGraph TTL→JSON-LD 与本体 parser 原样提取为轻依赖模块，固定来源并保留 Apache-2.0 许可证；新增生成检查脚本。
+- 新增兼容性检查及持久化版本登记（SQLite，每 workspace 独立；原始 TTL、schema、版本、激活状态）。不重写解析算法或复制文档存储。
+- M2a 尚需接入原 FastAPI 路由并运行测试；M2b 向量索引、候选展示接口尚未实现。本阶段尚未真实联调上游服务。

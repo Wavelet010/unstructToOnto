@@ -1,0 +1,2 @@
+# Minimal dependencies for M2; original LightRAG API dependencies still required.
+rdflib>=7.0,<8
