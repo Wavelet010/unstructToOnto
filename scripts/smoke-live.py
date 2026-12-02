@@ -133,6 +133,14 @@ class Smoke:
                     return doc
             return None
         doc=self.poll("Native document preparation",document)
+        def handoff():
+            row=self.json("GET","/ontology/uploads/"+quote(track,safe=""))
+            if row["state"]=="failed":raise RuntimeError("Upload handoff failed")
+            if row["state"]=="linked" and row["job"]["state"] not in ACTIVE:return row
+            return None
+        linked=self.poll("Native ontology upload handoff",handoff)
+        self.save("upload-handoff.json",linked)
+        if linked["document_id"]!=doc["id"]:raise RuntimeError("Handoff document mismatch")
         doc_path="/ontology/documents/"+quote(doc["id"],safe="")
         # Native chunks are read independently and used to recheck every quote.
         raw={}
@@ -147,14 +155,6 @@ class Smoke:
         if len(raw)<2:
             raise RuntimeError("Long-text smoke must contain multiple chunks")
         self.stage("native_chunks",{"document_id":doc["id"],"track_id":track,"count":len(raw)})
-        def handoff():
-            row=self.json("GET","/ontology/uploads/"+quote(track,safe=""))
-            if row["state"]=="failed":raise RuntimeError("Upload handoff failed")
-            if row["state"]=="linked" and row["job"]["state"] not in ACTIVE:return row
-            return None
-        linked=self.poll("Native ontology upload handoff",handoff)
-        self.save("upload-handoff.json",linked)
-        if linked["document_id"]!=doc["id"]:raise RuntimeError("Handoff document mismatch")
         rid=linked["review_id"]
         path="/ontology/reviews/"+rid
         self.stage("review",{"review_id":rid})
@@ -205,6 +205,10 @@ class Smoke:
         ttl=self.req("POST",path+"/export?format=ttl",json=body)
         (self.out/"ontology-instances.ttl").write_bytes(ttl.content)
         graph=Graph().parse(data=ttl.text,format="turtle")
+        projected=self.json("POST",path+"/graph",json=body)
+        self.save("graph-projection.json",projected)
+        if projected["snapshot_id"]!=result["snapshot_id"] or {e["id"] for e in projected["edges"]}!={e["id"] for e in result["relations"]}:
+            raise RuntimeError("Graph projection differs from fusion snapshot")
         if not result["complete"]:raise RuntimeError("Incomplete export")
         observed={}
         evidence_count=0

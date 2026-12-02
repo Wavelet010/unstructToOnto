@@ -55,3 +55,7 @@ python scripts/smoke-live.py --url http://127.0.0.1:9621 --allow-write
 ```
 
 `operation=match` 默认匹配待人工审核，`auto` 明确允许自动确认未修改自动建议。每文件按 native track_id 持久化一份配置，原分块 processed 且所有块实际可读后，同 SQLite 事务登记审核及首个 job。关闭页面不影响执行。`GET /ontology/uploads?offset=0&limit=20` 返回 items/total，`GET /ontology/uploads/{track_id}` 查看；`POST /ontology/uploads/{track_id}/retry` 仅未关联的失败/残留任务显式重试，旧 token 被作废，不会重复创建 review。已关联任务通过原审核页控制。等待最多3600秒；超时或重启后显式重试；不自动重启模型任务。上传时本体版本或固定预设版本变化会拒绝，不自动重新绑定。内容重复/原处理失败不产生审核。新烟测使用实际 ontology_plan 上传和自动 handoff，不另建审核任务。仍未实际运行真实原服务。
+
+## 本体图谱
+
+完整归并预览后点击查看本体图谱。POST /ontology/reviews/{id}/graph 需要 expected_snapshot_id，返回原 LightRAG graph payload + snapshot_id；同一对实例的不同谓词、方向、自环、证据全部保留。不写原普通图谱。复用原 GraphViewer、FA2、布局/缩放/搜索/图例/PropertiesView；有向多重图使用稳定边 ID 与平行曲线。图谱是当前预览时刻的只读快照，更新须返回审核重新预览；从图谱返回普通模式会重新加载原数据。自环在 graphology 与属性面板保留，节点 ↻ 标记，零长度边不直接绘制。大图沿用原边点击事件性能门槛，可从节点关系详情查看边。源切换清空旧图并以 epoch 拒绝旧异步结果，禁止本体图编辑、原查询扩展与剪枝。新增 graph-projection.json 烟测产物。完整私有前端编译/实际图形交互未验收。

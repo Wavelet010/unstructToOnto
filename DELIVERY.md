@@ -290,3 +290,7 @@
 ## M7 第二批 e / 原图谱视图接入
 
 - 0009 复用原 GraphViewer/SigmaContainer/GraphControl/FA2/layout/zoom/fullscreen/search/legend/PropertiesView、原 useLightragGraph 的节点大小、位置、颜色和索引构建；只添加 ontologySource 和 epoch、M6 投影源分支、MultiDirectedGraph/稳定 edge ID/平行弧线，原普通图谱查询保持原模式。App 原 Tabs 改受控以便从融合快照切换原图谱页，关闭原审核 Dialog；forceMount 的旧普通查询结果用 epoch 栅栏防止覆盖本体源。原图谱属性面板改只读，保留类型/属性/证据、方向、谓词；不触发原图谱编辑/展开/剪枝。自环在 graphology 数据保留，节点 ↻ 标识且可从关系列表查看；Sigma 零长度边不强行画出。切换回普通图谱时重新加载原数据。完整 TypeScript/浏览器仍待真实构建，未声称实际渲染验收。
+
+## M7 第二批 f / 图谱切换自查及回归入口
+
+- 0010 源切换时先绑定空图、epoch 过滤旧 native 请求/重试/扩展、恢复普通空图 guard；快照构建失败不展示上一份事实，图谱状态栏区分完整快照和普通查询深度。保留争议边颜色及自环隐藏属性。扩展真实新增 UI patch chain 到0009，0010修改原始源码需固定 checkout/context 核验；真实烟测先等待 handoff 再读取分块，并保存/校验 graph-projection.json。待最终 CI。
