@@ -22,6 +22,8 @@ def source_text(chunk):
         raise ExtractionInputError("Generated multimodal chunk is not original text; skip it or use a future modality-aware extractor")
     if not chunk["content"].strip():
         raise ExtractionInputError("Blank source chunk")
+    if len(chunk["content"]) > 32000:
+        raise ExtractionInputError("Source exceeds 32000 character contract; use a smaller native chunk")
     return chunk["content"]
 
 

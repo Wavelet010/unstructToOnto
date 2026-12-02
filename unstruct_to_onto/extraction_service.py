@@ -4,8 +4,6 @@ import logging
 from starlette.concurrency import run_in_threadpool
 from .chunks import DocumentNotReady
 from .review_registry import ReviewConflict, fingerprint
-from .review_service import chunk_fingerprint
-from .profile_registry import ProfileConflict
 from .extraction_prompt import compile_prompt, ExtractionInputError
 from .extraction_result import parse_result, InvalidExtraction
 
@@ -105,7 +103,8 @@ class ExtractionService:
                        "prompt_hash":prompt["prompt_hash"] if prompt else None,
                        "example_ids":prompt["example_ids"] if prompt else [],
                        "result":None,"error":None}
-            details["execution_key"] = fingerprint({"prompt":details["prompt_hash"],"model":details["model"]})
+            details["execution_key"] = fingerprint({"prompt":details["prompt_hash"],"model":details["model"],
+                                                     "contract":"m5-evidence-jsonl-v1"})
             prepared.append((record,details))
         await self.reviews.assert_source(session,rows)
         reserved = await self.call("begin",review_id,prepared,request.force)
@@ -120,8 +119,12 @@ class ExtractionService:
                 current = await self.reviews.final(review_id,chunk["chunk_id"])
                 if current["review"]["revision"] != record["revision"]:
                     raise ReviewConflict("Review changed before model call")
+                if self.model() is not func or self.model_config() != model:
+                    raise ReviewConflict("Extract role changed before model call")
                 result = await self.invoke_model(func,prompts[chunk["chunk_id"]],chunk,record["assignment"])
                 await self.reviews.assert_source(session,[chunk])
+                if self.model() is not func or self.model_config() != model:
+                    raise ReviewConflict("Extract role changed during model call")
                 return await self.call("finish",review_id,aid,"succeeded",result=result)
             except (DocumentNotReady,ReviewConflict) as exc:
                 return await self.call("finish",review_id,aid,"stale",error=str(exc))

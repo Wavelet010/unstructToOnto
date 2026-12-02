@@ -165,3 +165,8 @@
 - 原 MAX_EXTRACT_INPUT_TOKENS 默认20480，已对齐；有 tokenizer 时按实际 token 预算保留原文及完整冻结范围，超限显式拒绝，few-shot 可省略并记录。
 - 试抽取、提示词预览、全审核完成前禁止正式抽取、每次最多8块，按实际模型完成分别持久化。SQLite 原事务登记 running/succeeded/failed/skipped/stale/abandoned，审核 revision CAS、source/ontology 二次校验，显式重试、历史保留、同一块不能并行运行。当前结果仅选当前决策对应的成功/跳过；锁状态不改变事实 key。明确放弃残留 running 可释放预留但不能强行取消模型调用。
 - M5 尚待回归；无常驻后台 worker，不声称完整任务进度或真实模型验收。
+
+## M5c / 回归测试与契约文档
+
+- 新增 tests/test_extraction.py，检查实际发送提示词、原 JSONL parser、类型及逐事实证据、合法空/截断/幻觉字段/坏证据、独立试抽取、模型失败及重试、审核门槛、版本和源变化、局部结果失效、token 限制和生成型内容拒绝；待实际 CI。
+- 统一源字符上限32000，在模型调用前拒绝；对齐原模型角色身份变化检查，避免运行中更换配置。docs/M5-extraction.md 记录真实输入输出及限制。

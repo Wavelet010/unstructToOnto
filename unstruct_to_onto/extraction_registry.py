@@ -34,7 +34,9 @@ class ExtractionRegistry:
             """)
 
     def _view(self, row):
-        return {**dict(row), **json.loads(row["details_json"])} | {"details_json": None}
+        result = dict(row)
+        details = json.loads(result.pop("details_json"))
+        return {**result, **details}
 
     def _attempt(self, db, review_id, attempt_id):
         row = db.execute("SELECT * FROM extraction_attempts WHERE review_id=? AND attempt_id=?",

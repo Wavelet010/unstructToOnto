@@ -37,3 +37,7 @@ M3 验收：[CI 46799658766](https://github.com/Wavelet010/unstructToOnto/action
 M4 后端 [CI 46801062870](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801062870) 52 项通过。新增原 LightRAG DocumentManager 审核入口补丁，实际前端构建与页面验收仍需私有仓库权限。
 
 M4 最终回归：[CI 46801672204](https://github.com/Wavelet010/unstructToOnto/actions/runs/46801672204) **53 tests passed**；补丁格式、TrustGraph 原源码一致性通过，完整 LightRAG 前端构建仍未验收。
+
+## M5 本体约束抽取
+
+[正式抽取与证据契约](docs/M5-extraction.md)：冻结审核配置、真实 prompt 预览、隔离试抽取、原 LightRAG extract role 模型调用、逐事实证据、持久化历史与局部重抽。当前为块级结果，M6 再归并/导出。真实模型和 UI 尚未验收。
