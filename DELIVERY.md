@@ -1,5 +1,38 @@
 # 阶段交付记录
 
-状态：初始化，尚未完成任何运行态功能。后续每次提交须更新本文件，记录源码来源、实际改动、测试及未完成项。
+## 2026-12-01 / M0 源码基线
 
-仅允许使用用户指定的 LightRAG（Wavelet010/lightrag-edp @ 47f67ae9dd9c20542e4fb772cf8779b953c25c3a）和 TrustGraph（trustgraph-ai/trustgraph @ 62dc5b9a62d55253205c8dffc9fdf2e3ca75d9b3，2026-12-01 读取 master）作为工程来源。禁止引入 GPTONTO。
+- 目标仓库初始化。采用 Git submodule 固定完整上游源码，保留原历史、许可证、测试、页面，不复制/改写已有算法。
+- LightRAG：Wavelet010/lightrag-edp @ `47f67ae9dd9c20542e4fb772cf8779b953c25c3a`（用户指定）；项目实际根目录 `fixed-pkg/lightrag`。
+- TrustGraph：trustgraph-ai/trustgraph @ `62dc5b9a62d55253205c8dffc9fdf2e3ca75d9b3`（用户未填 URL/commit，按前序方案选官方仓库 master 的当前提交）。
+- 已通过 GitHub API 读取上述 commit 和递归树（LightRAG 888 项，TrustGraph 2349 项，无截断）。本地执行 `git ls-remote` 失败：环境无法解析 github.com；没有本地完整 checkout，不声称编译、运行或通过测试。
+- 两个上游均保留自身许可证；LightRAG 的 MIT 在 `fixed-pkg/lightrag/docs/LICENSE`，TrustGraph 的 Apache-2.0 在 `LICENSE`。未引入 GPTONTO。
+
+## 已核对的复用入口
+
+路径以相应子模块根目录为基准。
+
+| 功能 | 原代码/符号 | 决策 |
+|---|---|---|
+| 分块 | `fixed-pkg/lightrag/lightrag/chunker/__init__.py`、`chunking_by_fixed_token`、`chunking_by_recursive_character`、`chunking_by_semantic_vector`、`chunking_by_paragraph_semantic` | F/R/V/P 原样复用 |
+| 结构分块 | `fixed-pkg/lightrag/lightrag/edp/chunk_strategy_s.py` 的 `chunking_by_structure` | 已有 S，先评估而非重复开发 H |
+| 解析与分块调度 | `fixed-pkg/lightrag/lightrag/parser/`、`pipeline.py` 约 2205–2740 行 | 原流程负责解析、分块、Token 上限和 F/R/V sidecar backfill；后续在已有分块输出处接入，不另造解析器 |
+| 页面 | `fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx`、`components/documents/UploadDocumentsDialog.tsx`、`PipelineStatusDialog.tsx` | 复用组件；不要重写上传及进度页面 |
+| TTL 转换 | `trustgraph-cli/trustgraph/cli/put_ontology.py::to_jsonld` | 原有 RDFLib 转换可直接复用 |
+| 本体解析 | `trustgraph-flow/trustgraph/ontology/service.py::OntologyParser.parse_jsonld` | 新版官方 parser 已支持 JSON-LD，优先使用；注意 local name 冲突、单父类/单 domain/range 限制 |
+| 本体选择 | `trustgraph-flow/trustgraph/extract/kg/ontology/ontology_selector.py`、`ontology_embedder.py`、`vector_store.py`；另有 `trustgraph/ontology/service.py` | 先核查当前抽取调用链再选定同一套契约，不另造相似度算法 |
+| 证据 | `trustgraph-base/trustgraph/provenance/` | 复用已有 PROV 工具，增加事实级文本定位 |
+
+## 未完成与继续顺序
+
+- [ ] M1 原版 LightRAG 分块接入、测试；保留 heading/sidecar、S；接入分块阶段停点，不先调用默认开放抽取。
+- [ ] M2 TTL 本体管理、解析兼容性、索引、真实候选记录。
+- [ ] M3 预设管理：授权本体 URI、类/属性/关系、规则、正负例、版本和试运行。
+- [ ] M4 双路匹配审核：原始相似度、预设手选、锁定、属性关系编辑、低分回退。
+- [ ] M5 TrustGraph 抽取适配：冻结配置、Few-shot、结构化输出、属性及关系证据。
+- [ ] M6 校验、跨块归并、旧事实替换、标准 JSON/TTL 导出。
+- [ ] M7 扩展原 UI，真实模型、离线部署和端到端回归。
+
+## 自查
+
+本阶段未自写算法或页面。没有为了展示进度创建空实现。子模块只是复用基线，不等于完成运行态集成；后续应确定最小依赖闭包，避免安装 TrustGraph 全部服务作为生产方案。

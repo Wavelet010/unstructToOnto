@@ -1,0 +1,6 @@
+[submodule "upstream/lightrag-edp"]
+	path = upstream/lightrag-edp
+	url = https://github.com/Wavelet010/lightrag-edp.git
+[submodule "upstream/trustgraph"]
+	path = upstream/trustgraph
+	url = https://github.com/trustgraph-ai/trustgraph.git
