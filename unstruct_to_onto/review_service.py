@@ -63,6 +63,9 @@ class ReviewService:
             raise ReviewNotFound("Chunk not in review")
         rows = await self.read_rows(session,ids)
         records = await self.call("records", review_id, ids)
+        current=await self.call("get",review_id)
+        if current.get("layout_revision",0)!=session.get("layout_revision",0):
+            raise ReviewConflict("Chunk layout changed during read; reload")
         for row, record in zip(rows, records):
             if record["source_fingerprint"] is not None and record["source_fingerprint"] != chunk_fingerprint(row):
                 raise DocumentNotReady("Chunk source changed; create a new review")
@@ -117,8 +120,18 @@ class ReviewService:
             bounds=[0,*request.cuts,len(preview["text"])]
             if any(len(tokenizer.encode(preview["text"][a:b]))>limit for a,b in zip(bounds,bounds[1:])):
                 raise InvalidProfile("New chunk exceeds native embedding token limit; add a split")
+        # Keep unchanged selected chunks (including confirmed facts). Never
+        # resurrect IDs retired by an earlier edit.
+        remaining=[(row["chunk_id"],manual_chunks.recipe_for(row,chunk_fingerprint)) for row in rows]
+        replacements=[]
+        for recipe in recipes:
+            match=next((i for i,(_,old) in enumerate(remaining) if old==recipe),None)
+            retained=remaining.pop(match)[0] if match is not None else None
+            replacements.append((retained,recipe))
+        if [cid for cid,_ in replacements]==[row["chunk_id"] for row in rows]:
+            raise InvalidProfile("No chunk boundaries changed")
         await self.assert_source(session,rows)
-        return await self.call("replace_layout",review_id,request.expected_layout_revision,records,recipes,request.preview_hash)
+        return await self.call("replace_layout",review_id,request.expected_layout_revision,records,replacements,request.preview_hash)
 
     async def scope(self, session, include_profiles=False):
         ids = [s["ontology_id"] for s in session["scope"]]
@@ -150,7 +163,9 @@ class ReviewService:
     async def page(self, review_id, offset, limit):
         session = await self.call("get", review_id)
         ids = session["chunk_ids"][offset:offset + limit]
-        _, rows, records = await self.load(review_id, ids)
+        loaded, rows, records = await self.load(review_id, ids)
+        if loaded.get("layout_revision",0)!=session.get("layout_revision",0):
+            raise ReviewConflict("Chunk layout changed during pagination; reload")
         # Source text is returned from native storage, not duplicated in SQLite.
         return {"review_id": review_id, "layout_revision":session.get("layout_revision",0), "total": len(session["chunk_ids"]),
                 "offset": offset, "limit": limit,

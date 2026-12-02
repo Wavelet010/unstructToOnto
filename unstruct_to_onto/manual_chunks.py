@@ -5,6 +5,7 @@ from .profile_validation import InvalidProfile
 
 BASIS = "native_parsed_document_unicode_codepoints"
 MAX_TEXT = 32000
+MAX_PREVIEW = 256000
 MAX_SEGMENTS = 256
 
 
@@ -28,6 +29,13 @@ def original_recipe(row, source_fingerprint):
     check_text(row)
     return [{"native_chunk_id":row["chunk_id"],"start":0,"end":len(row["content"]),
              "source_fingerprint":source_fingerprint,"separator":""}]
+
+
+def recipe_for(row, fingerprint_fn):
+    if "source_segments" not in row:
+        return original_recipe(row,fingerprint_fn(row))
+    return [{k:m[k] for k in ("native_chunk_id","start","end","source_fingerprint","separator")}
+            for m in row["source_segments"]]
 
 
 def render(recipe, native, fingerprint_fn):
@@ -129,8 +137,8 @@ def combine(rows, fingerprint_fn):
                 entry.update(document_start=doc_start,document_end=doc_end)
             mappings.append(entry)
             recipe.append(p)
-            if len(text)>MAX_TEXT or len(recipe)>MAX_SEGMENTS:
-                raise InvalidProfile("Manual edit preview exceeds 32000 characters or 256 native slices")
+            if len(text)>MAX_PREVIEW or len(recipe)>MAX_SEGMENTS:
+                raise InvalidProfile("Manual edit preview exceeds 256000 characters or 256 native slices")
     return text,mappings
 
 
@@ -152,6 +160,9 @@ def partition(text,mappings,cuts):
             parts.append(p)
         if not parts or not text[a:b].strip():
             raise InvalidProfile("Each new chunk must contain nonblank source text")
+        size=sum(p["end"]-p["start"]+len(p["separator"]) for p in parts)
+        if size>MAX_TEXT:
+            raise InvalidProfile("Each new chunk must be at most 32000 characters; add a split")
         output.append(parts)
     return output
 

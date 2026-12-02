@@ -84,6 +84,8 @@ def compile_prompt(chunk, assignment, candidates=None, tokenizer=None):
                "examples_not_evidence":[], "current_source":text}
     if "source_segments" in chunk:
         payload["artificial_join_offsets_not_evidence"]=[m["chunk_start"]-1 for m in chunk["source_segments"] if m["separator"]]
+        if payload["artificial_join_offsets_not_evidence"]:
+            payload["source_join_rule"]="Do not quote across an artificial join; evidence must be a continuous native source slice."
     def render():
         return "Use the following JSON input. CURRENT SOURCE is the current_source field.\n" + canonical(payload)
     max_tokens = int(os.getenv("MAX_EXTRACT_INPUT_TOKENS", "20480"))

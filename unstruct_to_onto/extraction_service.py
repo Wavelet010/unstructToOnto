@@ -147,7 +147,9 @@ class ExtractionService:
     async def current_page(self, review_id, offset, limit):
         session = await self.reviews.call("get",review_id)
         ids = session["chunk_ids"][offset:offset+limit]
-        _, rows, records = await self.reviews.load(review_id,ids)
+        loaded, rows, records = await self.reviews.load(review_id,ids)
+        if loaded.get("layout_revision",0)!=session.get("layout_revision",0):
+            raise ReviewConflict("Chunk layout changed during result pagination; reload")
         await self.reviews.scope(session)
         results = await self.call("current",review_id,records)
         await self.reviews.assert_source(session,rows)

@@ -115,15 +115,26 @@ class ReviewRegistry:
                     raise ReviewConflict("Selected decision changed or is locked")
             session.setdefault("native_chunk_ids",list(session["chunk_ids"]))
             new_ids=[]
-            for recipe in recipes:
+            replacement_ids=[]
+            retained_ids=[]
+            for retained,recipe in recipes:
+                if retained is not None:
+                    if retained not in ids or retained in retained_ids:
+                        raise ReviewConflict("Invalid retained chunk")
+                    retained_ids.append(retained)
+                    replacement_ids.append(retained)
+                    continue
                 cid="manual-"+uuid.uuid4().hex
                 db.execute("INSERT INTO review_chunk_derivations VALUES (?,?,?)",
                            (review_id,cid,canonical(recipe)))
                 new_ids.append(cid)
-            session["chunk_ids"][start:start+len(ids)]=new_ids
+                replacement_ids.append(cid)
+            session["chunk_ids"][start:start+len(ids)]=replacement_ids
             session["layout_revision"]=expected_layout+1
-            edit={"retired_chunk_ids":ids,"new_chunk_ids":new_ids,"preview_hash":preview_hash,
-                  "retired_revisions":[{"chunk_id":r["chunk_id"],"revision":r["revision"]} for r in expected_records]}
+            edit={"retired_chunk_ids":[cid for cid in ids if cid not in retained_ids],
+                  "new_chunk_ids":new_ids,"retained_chunk_ids":retained_ids,
+                  "replacement_chunk_ids":replacement_ids,"preview_hash":preview_hash,
+                  "retired_revisions":[{"chunk_id":r["chunk_id"],"revision":r["revision"]} for r in expected_records if r["chunk_id"] not in retained_ids]}
             db.execute("INSERT INTO review_layout_edits(review_id,layout_revision,edit_json) VALUES (?,?,?)",
                        (review_id,session["layout_revision"],canonical(edit)))
             db.execute("UPDATE review_sessions SET session_json=? WHERE review_id=?",
