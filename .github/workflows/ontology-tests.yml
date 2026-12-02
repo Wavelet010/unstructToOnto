@@ -17,7 +17,7 @@ jobs:
       - run: python -m pip install -r requirements-ontology.txt pytest fastapi httpx python-multipart
       - run: python -c "import faiss; print(faiss.__version__)"
       - run: python -m pytest -q
-      - run: git apply --numstat patches/0001-register-ontology-routes.patch patches/0002-review-ui.patch
+      - run: git apply --numstat patches/*.patch
   trustgraph-source-check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
