@@ -309,6 +309,40 @@ class ExtractionRegistry:
                 results.append((self._view(self._attempt(db,review_id,attempt_id)),state=="running"))
             return results
 
+    def mark_submitted(self,review_id,attempt_id):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=self._attempt(db,review_id,attempt_id)
+            if row["state"]!="running":
+                return False
+            details=json.loads(row["details_json"])
+            details["phase"]="model_queue"
+            db.execute("UPDATE extraction_attempts SET details_json=? WHERE attempt_id=?",
+                       (canonical(details),attempt_id))
+            return True
+
+    def chunk_progress(self,review_id):
+        """Compact current decision status; never fetch result blobs into the UI."""
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            session=self.reviews._session(db,review_id)
+            self.reviews._current_scope(db,session)
+            keys={}
+            for r in db.execute("""SELECT chunk_id,record_json FROM review_chunks
+                WHERE review_id=? AND chunk_id IN (SELECT value FROM json_each(?))""",
+                (review_id,canonical(session["chunk_ids"]))):
+                rec=json.loads(r["record_json"])
+                if rec["state"] in ("confirmed","skipped"):
+                    keys[r["chunk_id"]]=decision_key(rec)
+            result={}
+            for r in db.execute("""SELECT chunk_id,attempt_id,decision_key,state,
+                json_extract(details_json,'$.phase') AS phase,
+                json_extract(details_json,'$.error') AS error
+                FROM extraction_attempts WHERE review_id=? ORDER BY rowid""",(review_id,)):
+                if keys.get(r["chunk_id"])==r["decision_key"]:
+                    result[r["chunk_id"]]={k:r[k] for k in ("attempt_id","state","phase","error")}
+            return result
+
     def finish(self, review_id, attempt_id, state, *, result=None, error=None):
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -325,7 +359,7 @@ class ExtractionRegistry:
                         raise ReviewConflict("Review changed during extraction")
                 except ReviewConflict as exc:
                     state,result,error = "stale",None,str(exc)
-            details.update(result=result if state=="succeeded" else None, error=error)
+            details.update(result=result if state=="succeeded" else None, error=error, phase=state)
             db.execute("""UPDATE extraction_attempts SET state=?,details_json=?,
                        finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE attempt_id=?""",
                        (state,canonical(details),attempt_id))

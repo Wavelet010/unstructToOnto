@@ -1,5 +1,5 @@
 """Actual prompt preview, isolated preset trial, and formal extraction attempts."""
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
 from pydantic import Field
 from .profile_models import StrictModel, Identifier, Version, ProfileConfig
 from .profile_validation import InvalidProfile
@@ -8,6 +8,7 @@ from .review_registry import ReviewConflict, ReviewNotFound
 from .chunks import DocumentNotFound, DocumentNotReady
 from .profile_registry import ProfileNotFound, ProfileConflict
 from .ontology_registry import OntologyNotFound
+from .ontology_index import IndexUnavailable, IncompatibleScope
 from .extraction_prompt import ExtractionInputError
 from .extraction_result import InvalidExtraction
 from .extraction_service import ModelUnavailable
@@ -46,11 +47,11 @@ def create_extraction_routes(runtime):
             raise HTTPException(404,str(exc)) from exc
         except (DocumentNotReady,ReviewConflict,ProfileConflict) as exc:
             raise HTTPException(409,str(exc)) from exc
-        except (ExtractionInputError,InvalidProfile) as exc:
+        except (ExtractionInputError,InvalidProfile,IncompatibleScope) as exc:
             raise HTTPException(422,str(exc)) from exc
         except InvalidExtraction as exc:
             raise HTTPException(502,str(exc)) from exc
-        except ModelUnavailable as exc:
+        except (ModelUnavailable,IndexUnavailable) as exc:
             raise HTTPException(503,str(exc)) from exc
 
     @router.post("/profiles/trial-draft")
@@ -68,6 +69,16 @@ def create_extraction_routes(runtime):
     @router.post("/reviews/{review_id}/extract")
     async def extract(review_id:str,request:ExtractBatch):
         return await invoke("run",review_id,request)
+
+    @router.post("/reviews/{review_id}/extract-queue",status_code=202)
+    async def enqueue(review_id:str,request:ExtractBatch,background_tasks:BackgroundTasks):
+        context=await invoke("prepare_queue",review_id,request)
+        background_tasks.add_task(get_service().execute_prepared,review_id,context)
+        return [attempt for attempt,_ in context[-1]]
+
+    @router.get("/reviews/{review_id}/chunk-progress")
+    async def chunk_progress(review_id:str):
+        return await invoke("call","chunk_progress",review_id)
 
     @router.get("/reviews/{review_id}/extraction-status")
     async def status(review_id:str):

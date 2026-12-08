@@ -95,7 +95,7 @@ class ExtractionService:
             response["result"] = await self.invoke_model(self.model(), prompt, chunk, assignment)
         return response
 
-    async def run(self, review_id, request):
+    async def prepare_run(self, review_id, request):
         ids = [item.chunk_id for item in request.chunks]
         session, rows, records = await self.reviews.load(review_id,ids)
         await self.reviews.scope(session)
@@ -124,7 +124,7 @@ class ExtractionService:
                        "ontology_scope":session["scope"],"model":model if prompt else None,
                        "prompt_hash":prompt["prompt_hash"] if prompt else None,
                        "example_ids":prompt["example_ids"] if prompt else [],
-                       "result":None,"error":None}
+                       "result":None,"error":None,"phase":"queued" if prompt else "skipped"}
             for key in ("parsed_source_span","section_id","parent_section_id","chunking_strategy","event_part","event_parts","source_segments"):
                 if key in chunk:
                     details["source"][key]=chunk[key]
@@ -133,6 +133,34 @@ class ExtractionService:
             prepared.append((record,details))
         await self.reviews.assert_source(session,rows)
         reserved = await self.call("begin",review_id,prepared,request.force,request.allow_partial)
+        return session,rows,records,model,func,prompts,reserved
+
+    async def prepare_queue(self,review_id,request):
+        from .review_models import MatchBatch, ReviewBatchAction, ChunkRevision
+        ids=[item.chunk_id for item in request.chunks]
+        session,_,records=await self.reviews.load(review_id,ids)
+        for item,record in zip(request.chunks,records):
+            if item.expected_revision!=record["revision"]:
+                raise ReviewConflict("Chunk revision changed; refresh")
+            if record["state"]=="pending" and session["config"]["mode"]!="full":
+                raise ReviewConflict("Match or manually choose a strategy for pending chunks first")
+        pending=[ChunkRevision(chunk_id=r["chunk_id"],expected_revision=r["revision"]) for r in records if r["state"]=="pending"]
+        if pending:
+            await self.reviews.match(review_id,MatchBatch(chunks=pending))
+        _,_,records=await self.reviews.load(review_id,ids)
+        drafts=[ChunkRevision(chunk_id=r["chunk_id"],expected_revision=r["revision"]) for r in records if r["state"]=="draft"]
+        if drafts:
+            await self.reviews.batch_action(review_id,ReviewBatchAction(chunks=drafts,action="confirm"))
+        _,_,records=await self.reviews.load(review_id,ids)
+        request=request.model_copy(update={"allow_partial":True,"chunks":[ChunkRevision(chunk_id=r["chunk_id"],
+            expected_revision=r["revision"]) for r in records]})
+        return await self.prepare_run(review_id,request)
+
+    async def run(self,review_id,request):
+        return await self.execute_prepared(review_id,await self.prepare_run(review_id,request))
+
+    async def execute_prepared(self,review_id,context):
+        session,rows,records,model,func,prompts,reserved=context
 
         async def one(pair, chunk, record):
             attempt, execute = pair
@@ -146,6 +174,8 @@ class ExtractionService:
                     raise ReviewConflict("Review changed before model call")
                 if self.model() is not func or self.model_config() != model:
                     raise ReviewConflict("Extract role changed before model call")
+                if not await self.call("mark_submitted",review_id,aid):
+                    return await self.call("detail",review_id,aid)
                 result = await self.invoke_model(func,prompts[chunk["chunk_id"]],chunk,record["assignment"])
                 await self.reviews.assert_source(session,[chunk])
                 if self.model() is not func or self.model_config() != model:

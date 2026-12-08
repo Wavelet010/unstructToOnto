@@ -86,3 +86,21 @@ def test_source_range_add_replace_remove(two_chunks,monkeypatch):
         removed=ok(client.post(url(s,"/source-range"),json=body))
         assert removed["total"]==2 and data==original
         ok(client.post(url(s,"/source-range"),json=body),409)
+
+
+def test_extract_queue_independent_chunks(two_chunks):
+    rag,data=two_chunks
+    data["c1"]["content"]=SOURCE
+    data["c2"]["content"]=SOURCE
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        upload(client);s=start(client,mode="full")
+        # Pending full-mode chunks need no explicit match/confirm.
+        queued=ok(client.post(url(s,"/extract-queue"),json={"chunks":items(("c1",0))}),202)
+        assert queued[0]["phase"]=="queued"
+        progress=ok(client.get(url(s,"/chunk-progress")))
+        assert progress["c1"]["state"]=="succeeded" and "c2" not in progress
+        queued=ok(client.post(url(s,"/extract-queue"),json={"chunks":items(("c2",0))}),202)
+        assert queued[0]["chunk_id"]=="c2"
+        assert llm.await_count==2 and not rag.embedding_func.calls
+        assert ok(client.get(url(s,"/chunk-progress")))["c2"]["state"]=="succeeded"
