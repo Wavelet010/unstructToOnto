@@ -70,7 +70,7 @@ def test_real_review_ui_patch_chain(tmp_path):
     git(repo,"init","-q")
     selected=[]
     for name in ("0002-review-ui.patch","0003-extraction-ui.patch","0004-fusion-ui.patch",
-                 "0005-catalog-ui.patch","0006-profile-ui.patch","0007-jobs-ui.patch","0008-upload-plan.patch","0009-ontology-graph.patch","0012-review-reset.patch","0013-manual-chunks-ui.patch","0014-p0-usability.patch","0015-p1-workbench.patch","0016-p2-quality.patch"):
+                 "0005-catalog-ui.patch","0006-profile-ui.patch","0007-jobs-ui.patch","0008-upload-plan.patch","0009-ontology-graph.patch","0012-review-reset.patch","0013-manual-chunks-ui.patch","0014-p0-usability.patch","0015-p1-workbench.patch","0016-p2-quality.patch","0017-document-chunk-workflow.patch"):
         content=(root/"patches"/name).read_text(encoding="utf-8")
         blocks=["diff --git "+s for s in content.split("diff --git ")[1:]]
         only=[b for b in blocks if "/components/documents/Ontology" in b.splitlines()[0] or "/features/OntologyStudio.tsx" in b.splitlines()[0] or "/utils/ontologyErrors.ts" in b.splitlines()[0]]
@@ -114,3 +114,6 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert (repo/"fixed-pkg/lightrag/lightrag_webui/src/utils/ontologyErrors.ts").exists()
     assert "migrate-draft" in (directory/"OntologyProfileDialog.tsx").read_text(encoding="utf-8")
     assert "clone_from_review_id" in parent and "use_heading_context" in parent
+
+    assert "OntologyDocumentLayoutPanel" in parent and "extract-queue" in parent and "chunk-progress" in parent
+    assert "source-range" in (directory/"OntologyDocumentLayoutPanel.tsx").read_text(encoding="utf-8")
