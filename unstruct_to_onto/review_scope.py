@@ -101,6 +101,8 @@ def freeze_assignment(selections, schemas, profile=None, *, origin, expanded=Fal
 
 
 def proposal(ontology_result, profile_result, profiles, schemas, config):
+    if config["mode"] == "full":
+        return default_assignment(schemas, config, origin="automatic_full")
     automatic = auto_selections(ontology_result, schemas)
     chosen = None
     if config["mode"] == "fixed":
@@ -109,7 +111,7 @@ def proposal(ontology_result, profile_result, profiles, schemas, config):
                        and p["version"] == ref["version"]), None)
         if not chosen:
             raise InvalidProfile("Fixed profile is no longer eligible")
-    elif config["mode"] in ("hybrid", "profile"):
+    elif config["mode"] in ("hybrid", "profile", "profile_default"):
         winner = next((c for c in profile_result["candidates"] if c["above_threshold"]), None)
         if winner:
             chosen = next(p for p in profiles if p["profile_id"] == winner["profile_id"]
@@ -119,6 +121,25 @@ def proposal(ontology_result, profile_result, profiles, schemas, config):
         expanded = cfg.scope_policy == "expand"
         selections = merge_selections(cfg.ontologies, automatic) if expanded else cfg.ontologies
         return freeze_assignment(selections, schemas, chosen, origin="automatic_profile", expanded=expanded)
-    if config["mode"] in ("hybrid", "ontology") and automatic:
+    if config["mode"] == "profile_default":
+        return default_assignment(schemas, config, origin="automatic_default")
+    if config["mode"] in ("hybrid", "ontology", "subset") and automatic:
         return freeze_assignment(automatic, schemas, origin="automatic_ontology")
     return None
+
+
+def default_assignment(schemas, config, *, origin):
+    """All classes, applicable attributes and relations of authorized TTLs."""
+    selections=[]
+    for oid,schema in sorted(schemas.items()):
+        checker=SchemaConstraints(schema)
+        classes=sorted(by_uri(schema,"classes"))
+        attrs=by_uri(schema,"datatype_properties")
+        rels=by_uri(schema,"object_properties")
+        selections.append(OntologySelection(ontology_id=oid,version=schema["version"],
+            classes=[{"uri":c,"attributes":sorted(uri for uri,d in attrs.items()
+                if checker.accepts(c,d["domain_uris"]))} for c in classes],
+            relations=sorted(rels)))
+    assignment=freeze_assignment(selections,schemas,origin=origin)
+    assignment["extraction_instruction"]=config.get("default_prompt","")
+    return assignment

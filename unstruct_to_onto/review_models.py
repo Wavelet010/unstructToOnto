@@ -11,8 +11,9 @@ class ProfileRef(StrictModel):
 
 class ReviewCreate(StrictModel):
     ontology_ids: list[Identifier] = Field(min_length=1, max_length=32)
-    mode: Literal["hybrid", "ontology", "profile", "fixed"] = "hybrid"
+    mode: Literal["hybrid", "ontology", "profile", "fixed", "full", "subset", "profile_default"] = "hybrid"
     fixed_profile: ProfileRef | None = None
+    default_prompt: str = Field(default="", max_length=16000)
     ontology_top_k: int = Field(20, ge=1, le=200)
     ontology_threshold: float = Field(0.3, ge=-1, le=1)
     profile_top_k: int = Field(10, ge=1, le=50)
@@ -38,7 +39,7 @@ class MatchBatch(StrictModel):
 
 class ReviewAction(StrictModel):
     expected_revision: int = Field(ge=0)
-    action: Literal["profile", "custom", "auto", "ontology", "recommended_profile", "reset", "skip", "confirm", "lock", "unlock"]
+    action: Literal["profile", "custom", "auto", "ontology", "recommended_profile", "default", "reset", "skip", "confirm", "lock", "unlock"]
     profile: ProfileRef | None = None
     selections: list[OntologySelection] | None = Field(default=None, min_length=1, max_length=32)
 
@@ -73,3 +74,13 @@ class ChunkEditPreview(StrictModel):
 class ChunkEdit(ChunkEditPreview):
     preview_hash: Version
     cuts: list[int] = Field(default_factory=list,max_length=31)
+
+
+class StrategyUpdate(StrictModel):
+    mode: Literal["full", "subset", "profile_default"]
+    default_prompt: str = Field(default="",max_length=16000)
+    expected_layout_revision: int = Field(ge=0)
+    expected_strategy_revision: int = Field(ge=0)
+    ontology_threshold: float = Field(0.3,ge=-1,le=1)
+    profile_threshold: float = Field(0.3,ge=-1,le=1)
+    use_heading_context: bool = True

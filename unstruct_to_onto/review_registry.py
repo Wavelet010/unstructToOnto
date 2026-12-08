@@ -101,14 +101,7 @@ class ReviewRegistry:
                 raise ReviewConflict("Selected chunk was replaced; reload") from exc
             if session["chunk_ids"][start:start+len(ids)]!=ids:
                 raise ReviewConflict("Select adjacent chunks in document order")
-            # SQLite transaction fences both job creation and attempt reservation.
-            for table,states in (("review_jobs",("queued","running","cancel_requested")),
-                                 ("extraction_attempts",("running",))):
-                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
-                    marks=",".join("?" for _ in states)
-                    if db.execute(f"SELECT 1 FROM {table} WHERE review_id=? AND state IN ({marks}) LIMIT 1",
-                                  (review_id,*states)).fetchone():
-                        raise ReviewConflict("Finish/cancel the active job or extraction before editing chunks")
+            self._assert_idle(db,review_id)
             for record in expected_records:
                 old=self._record(db,session,record["chunk_id"])
                 if old["revision"]!=record["revision"] or old["locked"]:
@@ -141,6 +134,45 @@ class ReviewRegistry:
                        (canonical({k:v for k,v in session.items() if k!="created_at"}),review_id))
             return {**edit,"layout_revision":session["layout_revision"],"total":len(session["chunk_ids"]),
                     "offset":start}
+
+    def _assert_idle(self,db,review_id):
+        # SQLite transaction fences both job creation and attempt reservation.
+        for table,states in (("review_jobs",("queued","running","cancel_requested")),
+                             ("extraction_attempts",("running",))):
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                marks=",".join("?" for _ in states)
+                if db.execute(f"SELECT 1 FROM {table} WHERE review_id=? AND state IN ({marks}) LIMIT 1",
+                              (review_id,*states)).fetchone():
+                    raise ReviewConflict("Finish/cancel the active job or extraction before editing chunks")
+
+    def update_strategy(self,review_id,request):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session=self._session(db,review_id)
+            self._current_scope(db,session)
+            self._assert_idle(db,review_id)
+            if (session.get("layout_revision",0)!=request.expected_layout_revision or
+                    session.get("strategy_revision",0)!=request.expected_strategy_revision):
+                raise ReviewConflict("Layout or strategy changed; reload")
+            config={**session["config"],**request.model_dump(exclude={"expected_layout_revision","expected_strategy_revision"}),
+                    "fixed_profile":None}
+            if config==session["config"]:
+                return session
+            for cid in session["chunk_ids"]:
+                old=self._record(db,session,cid)
+                if old["locked"]:
+                    raise ReviewConflict("Unlock chunks before changing strategy")
+                rec=blank(cid)
+                rec.update(revision=old["revision"]+1,decision_generation=old.get("decision_generation",0)+1,
+                           source_fingerprint=old["source_fingerprint"])
+                db.execute("""INSERT INTO review_chunks(review_id,chunk_id,revision,record_json) VALUES (?,?,?,?)
+                    ON CONFLICT(review_id,chunk_id) DO UPDATE SET revision=excluded.revision,record_json=excluded.record_json""",
+                    (review_id,cid,rec["revision"],canonical(rec)))
+            session["config"]=config
+            session["strategy_revision"]=session.get("strategy_revision",0)+1
+            db.execute("UPDATE review_sessions SET session_json=? WHERE review_id=?",
+                       (canonical({k:v for k,v in session.items() if k!="created_at"}),review_id))
+            return session
 
     def _current_scope(self, db, session):
         for s in session["scope"]:

@@ -6,7 +6,7 @@ from .ontology_registry import OntologyNotFound
 from .profile_models import ProfileConfig
 from .profile_validation import InvalidProfile
 from .review_registry import ReviewConflict, ReviewNotFound, fingerprint, refs
-from .review_scope import auto_selections, merge_selections, freeze_assignment, proposal
+from .review_scope import auto_selections, merge_selections, freeze_assignment, proposal, default_assignment
 from . import manual_chunks
 
 
@@ -198,21 +198,24 @@ class ReviewService:
             if record["state"] in ("confirmed", "skipped") or (
                     record["assignment"] and record["assignment"]["origin"].startswith("manual")):
                 raise ReviewConflict("Reset the manual or confirmed decision before rematching")
-        schemas, profiles = await self.scope(session, include_profiles=True)
+        config = session["config"]
+        mode=config["mode"]
+        schemas, profiles = await self.scope(session, include_profiles=mode not in ("full","subset"))
         mapped = {s["ontology_id"]: s for s in schemas}
         config = session["config"]
         if any(not row["content"].strip() for row in rows):
             raise IncompatibleScope("Cannot match a blank chunk; skip or select manually")
-        indexed = await self.ontology_index._index(schemas)
+        direct=mode=="full" or (mode=="profile_default" and not profiles)
+        indexed = None if direct else await self.ontology_index._index(schemas)
         use_heading = bool(config.get("use_heading_context"))
         query_texts = [match_query_text(row, use_heading) for row in rows]
         # One batched query call, one vector per native chunk, reused across both paths.
-        queries = await self.ontology_index.embedding.vectors(query_texts, "query")
+        queries = [None]*len(rows) if direct else await self.ontology_index.embedding.vectors(query_texts, "query")
         updates = []
         for row, qtext, record, query in zip(rows, query_texts, records, queries):
-            ontology = await self.ontology_index.match(schemas, qtext,
+            ontology = {"candidates":[],"subsets":[],"selection_status":"not_requested"} if direct else await self.ontology_index.match(schemas, qtext,
                 config["ontology_top_k"], config["ontology_threshold"], query=query, indexed=indexed)
-            preset = await self.profile_index.match(schemas, profiles, qtext,
+            preset = {"candidates":[],"selection_status":"not_requested"} if direct or mode=="subset" else await self.profile_index.match(schemas, profiles, qtext,
                 config["profile_top_k"], config["profile_threshold"], query=query, ontology_store=indexed[0])
             proposed = proposal(ontology, preset, profiles, mapped, config)
             record.update(state="draft" if proposed else "pending",
@@ -221,7 +224,7 @@ class ReviewService:
                 proposal=proposed, assignment=proposed)
             updates.append((record["revision"], record, False))
         await self.assert_source(session, rows)
-        return await self.call("save", review_id, updates, expected_profiles=refs(profiles))
+        return await self.call("save", review_id, updates, expected_profiles=None if mode in ("full","subset") else refs(profiles))
 
     async def profile_assignment(self, review_id, record, ref, selections, schemas, profile=None):
         profile = profile if profile is not None else await self.call("get_profile", review_id, ref)
@@ -248,6 +251,9 @@ class ReviewService:
             ref = request.profile.model_dump(mode="json")
             record["assignment"] = await self.profile_assignment(review_id, record, ref, request.selections, mapped)
             required.append(ref)
+            record["state"] = "draft"
+        elif action == "default":
+            record["assignment"] = default_assignment(mapped,session["config"],origin="manual_default")
             record["state"] = "draft"
         elif action == "custom":
             record["assignment"] = freeze_assignment(request.selections, mapped, origin="manual_custom")
