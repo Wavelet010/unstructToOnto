@@ -96,11 +96,63 @@ class ReviewService:
             ([cid] if cid in native_ids else [p["native_chunk_id"] for p in recipes.get(cid,[])])))
         if any(cid not in native_ids and cid not in recipes for cid in ids):
             raise ReviewConflict("Derived chunk recipe missing")
-        original=await read_prepared_chunk_ids(self.rag,session["document_id"],required,
+        from .document_layout import parsed_id, parsed_row
+        source_id=parsed_id(session)
+        original=await read_prepared_chunk_ids(self.rag,session["document_id"],[nid for nid in required if nid!=source_id],
                                                expected_snapshot=expected_snapshot(session))
         native={r["chunk_id"]:r for r in original}
+        if source_id in required:
+            native[source_id],_=await parsed_row(self.rag,session)
         return [native[cid] if cid in native_ids else manual_chunks.row_for(cid,recipes[cid],native,
                 chunk_fingerprint,getattr(self.rag,"tokenizer",None)) for cid in ids]
+
+    async def document_source(self,review_id):
+        from .document_layout import parsed_row
+        session=await self.call("get",review_id)
+        row,_=await parsed_row(self.rag,session)
+        return {"text":row["content"],"source_hash":chunk_fingerprint(row),
+                "layout_revision":session.get("layout_revision",0)}
+
+    async def edit_source_range(self,review_id,request):
+        from .document_layout import parsed_row, range_recipe
+        session=await self.call("get",review_id)
+        if session.get("layout_revision",0)!=request.expected_layout_revision:
+            raise ReviewConflict("Chunk layout changed; reload")
+        row,_=await parsed_row(self.rag,session)
+        fp=chunk_fingerprint(row)
+        if fp!=request.source_hash:
+            raise ReviewConflict("Parsed source changed; reload")
+        records=[]
+        index=None
+        if request.chunk:
+            _,_,records=await self.load(review_id,[request.chunk.chunk_id])
+            self.check_revision(records[0],request.chunk.expected_revision)
+            if request.operation=="add":
+                index=session["chunk_ids"].index(request.chunk.chunk_id)+1
+                records=[]
+        recipes=[] if request.operation=="remove" else [(None,range_recipe(row,fp,request.start,request.end,self.rag))]
+        latest,_=await parsed_row(self.rag,session)
+        if chunk_fingerprint(latest)!=fp:
+            raise ReviewConflict("Parsed source changed; reload")
+        return await self.call("replace_layout",review_id,request.expected_layout_revision,records,recipes,fp,
+                               insert_index=index)
+
+    async def rechunk(self,review_id,request):
+        from .document_layout import parsed_row, rechunk_recipes
+        session=await self.call("get",review_id)
+        if session.get("layout_revision",0)!=request.expected_layout_revision:
+            raise ReviewConflict("Chunk layout changed; reload")
+        row,doc=await parsed_row(self.rag,session)
+        fp=chunk_fingerprint(row)
+        if fp!=request.source_hash:
+            raise ReviewConflict("Parsed source changed; reload")
+        records=await self.call("records",review_id,session["chunk_ids"],expected_layout=request.expected_layout_revision)
+        recipes=await rechunk_recipes(self.rag,row,doc,fp,request)
+        latest,_=await parsed_row(self.rag,session)
+        if chunk_fingerprint(latest)!=fp:
+            raise ReviewConflict("Parsed source changed during chunking")
+        return await self.call("replace_layout",review_id,request.expected_layout_revision,records,
+            [(None,r) for r in recipes],fp,strategy=request.model_dump(exclude={"expected_layout_revision","source_hash"}))
 
     async def edit_preview(self, review_id, request):
         ids=[c.chunk_id for c in request.chunks]

@@ -84,3 +84,34 @@ class StrategyUpdate(StrictModel):
     ontology_threshold: float = Field(0.3,ge=-1,le=1)
     profile_threshold: float = Field(0.3,ge=-1,le=1)
     use_heading_context: bool = True
+
+
+class SourceRangeEdit(StrictModel):
+    expected_layout_revision: int = Field(ge=0)
+    source_hash: Version
+    operation: Literal["add","replace","remove"]
+    chunk: ChunkRevision | None = None
+    start: int | None = Field(default=None,ge=0)
+    end: int | None = Field(default=None,ge=0)
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.operation != "add" and self.chunk is None:
+            raise ValueError("Select a chunk")
+        if self.operation != "remove" and (self.start is None or self.end is None or self.start>=self.end):
+            raise ValueError("Select a nonempty source range")
+        return self
+
+
+class RechunkRequest(StrictModel):
+    expected_layout_revision: int = Field(ge=0)
+    source_hash: Version
+    strategy: Literal["F","R","V","P","S","H"]
+    chunk_token_size: int = Field(1200,ge=32,le=32000)
+    overlap: int = Field(0,ge=0,le=4096)
+
+    @model_validator(mode="after")
+    def check(self):
+        if self.overlap>=self.chunk_token_size:
+            raise ValueError("Overlap must be smaller than chunk size")
+        return self

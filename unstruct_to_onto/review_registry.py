@@ -87,7 +87,7 @@ class ReviewRegistry:
             return [{**json.loads(r["edit_json"]),"layout_revision":r["layout_revision"],
                      "created_at":r["created_at"]} for r in rows]
 
-    def replace_layout(self, review_id, expected_layout, expected_records, recipes, preview_hash):
+    def replace_layout(self, review_id, expected_layout, expected_records, recipes, preview_hash, *, insert_index=None, strategy=None):
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             session=self._session(db,review_id)
@@ -95,13 +95,20 @@ class ReviewRegistry:
             if session.get("layout_revision",0)!=expected_layout:
                 raise ReviewConflict("Chunk layout changed; reload")
             ids=[r["chunk_id"] for r in expected_records]
-            try:
-                start=session["chunk_ids"].index(ids[0])
-            except ValueError as exc:
-                raise ReviewConflict("Selected chunk was replaced; reload") from exc
+            if ids:
+                try:
+                    start=session["chunk_ids"].index(ids[0])
+                except ValueError as exc:
+                    raise ReviewConflict("Selected chunk was replaced; reload") from exc
+            else:
+                start=len(session["chunk_ids"]) if insert_index is None else insert_index
+                if not 0<=start<=len(session["chunk_ids"]):
+                    raise ReviewConflict("Invalid insertion index")
             if session["chunk_ids"][start:start+len(ids)]!=ids:
                 raise ReviewConflict("Select adjacent chunks in document order")
             self._assert_idle(db,review_id)
+            if len(session["chunk_ids"])-len(ids)+len(recipes)<1:
+                raise ReviewConflict("Keep at least one chunk; add a new chunk first")
             for record in expected_records:
                 old=self._record(db,session,record["chunk_id"])
                 if old["revision"]!=record["revision"] or old["locked"]:
@@ -124,6 +131,8 @@ class ReviewRegistry:
                 replacement_ids.append(cid)
             session["chunk_ids"][start:start+len(ids)]=replacement_ids
             session["layout_revision"]=expected_layout+1
+            if strategy is not None:
+                session["chunk_strategy"]=strategy
             edit={"retired_chunk_ids":[cid for cid in ids if cid not in retained_ids],
                   "new_chunk_ids":new_ids,"retained_chunk_ids":retained_ids,
                   "replacement_chunk_ids":replacement_ids,"preview_hash":preview_hash,

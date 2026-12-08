@@ -1,0 +1,100 @@
+"""Document-first layout overlay using native parsed source and chunkers."""
+from .chunks import prepared_snapshot, DocumentNotReady
+from .profile_validation import InvalidProfile
+from .manual_chunks import BASIS, MAX_TEXT
+
+
+def parsed_id(session):
+    return "parsed-document:"+session["document_id"]
+
+
+async def parsed_row(rag,session):
+    from .review_service import expected_snapshot
+    doc_id=session["document_id"]
+    if (await prepared_snapshot(rag,doc_id))[1]!=expected_snapshot(session):
+        raise DocumentNotReady("Native document changed")
+    doc=await rag.full_docs.get_by_id(doc_id)
+    if not doc or not isinstance(doc.get("content"),str):
+        raise DocumentNotReady("Parsed document body unavailable")
+    from lightrag.utils_pipeline import strip_lightrag_doc_prefix
+    text=strip_lightrag_doc_prefix(doc["content"],doc.get("parse_format"))
+    if not text or not text.strip():
+        raise DocumentNotReady("Parsed document body empty")
+    if len(text)>2_000_000:
+        raise InvalidProfile("Document exceeds interactive source limit (2000000 characters)")
+    if (await prepared_snapshot(rag,doc_id))[1]!=expected_snapshot(session):
+        raise DocumentNotReady("Native document changed during read")
+    return {"chunk_id":parsed_id(session),"full_doc_id":doc_id,"content":text,
+            "file_path":doc.get("file_path"),"parsed_source_span":{"start":0,"end":len(text),"basis":BASIS}},doc
+
+
+def range_recipe(row,fp,start,end,rag,meta=None):
+    if not 0<=start<end<=len(row["content"]):
+        raise InvalidProfile("Invalid source range")
+    text=row["content"][start:end]
+    if not text.strip() or len(text)>MAX_TEXT:
+        raise InvalidProfile("Select 1–32000 nonblank source characters")
+    limit=getattr(rag,"embedding_token_limit",None)
+    if limit and len(rag.tokenizer.encode(text))>limit:
+        raise InvalidProfile("Selected range exceeds native embedding token limit")
+    return [{"native_chunk_id":row["chunk_id"],"start":start,"end":end,
+             "source_fingerprint":fp,"separator":"","source_kind":"parsed_document",
+             **({"chunk_meta":meta} if meta else {})}]
+
+
+async def rechunk_recipes(rag,row,doc,fp,request):
+    from lightrag.chunker import (chunking_by_fixed_token,chunking_by_recursive_character,
+        chunking_by_semantic_vector,chunking_by_paragraph_semantic,chunking_by_structure)
+    from lightrag.utils import enforce_chunk_token_limit_before_embedding
+    from .hybrid_chunking import chunking_by_hierarchical_event
+    from starlette.concurrency import run_in_threadpool
+    text=row["content"]
+    size=request.chunk_token_size
+    limit=getattr(rag,"embedding_token_limit",None)
+    if limit:
+        size=min(size,limit)
+    overlap=min(request.overlap,size-1)
+    strategy=request.strategy
+    args=(rag.tokenizer,text,size)
+    if strategy=="V":
+        if overlap:
+            raise InvalidProfile("V uses semantic boundaries, not overlap; set overlap to zero")
+        chunks=await chunking_by_semantic_vector(*args,embedding_func=rag.embedding_func)
+    else:
+        fn={"F":chunking_by_fixed_token,"R":chunking_by_recursive_character,
+            "P":chunking_by_paragraph_semantic,"S":chunking_by_structure,"H":chunking_by_hierarchical_event}[strategy]
+        opts={"chunk_overlap_token_size":overlap}
+        if strategy=="F":
+            opts["_emit_source_span"]=True
+        if strategy=="P":
+            parsed=doc.get("parsed_data") or {}
+            opts.update(blocks_path=parsed.get("blocks_path") or doc.get("blocks_path"),doc_id=row["full_doc_id"])
+        if strategy in ("S","H"):
+            opts["doc_title"]=doc.get("title") or ""
+        chunks=await run_in_threadpool(lambda:fn(*args,**opts))
+    if limit:
+        chunks=await run_in_threadpool(lambda:enforce_chunk_token_limit_before_embedding(chunks,rag.tokenizer,limit))
+    if not chunks or len(chunks)>5000:
+        raise InvalidProfile("Rechunk must produce 1–5000 chunks")
+    result=[]
+    last=-1
+    covered=0
+    for chunk in chunks:
+        content=chunk["content"]
+        span=chunk.get("_source_span") or {}
+        a,b=span.get("start"),span.get("end")
+        if not (type(a) is int and type(b) is int and 0<=a<b<=len(text) and text[a:b]==content and a>last):
+            a=text.find(content,last+1)
+            if not content or a<0 or text.find(content,a+1)>=0:
+                raise InvalidProfile("Native chunk has no unambiguous exact source span; use another strategy or manual range")
+            b=a+len(content)
+        if a>covered and text[covered:a].strip():
+            raise InvalidProfile("Native strategy omitted source text; use another strategy or manual range")
+        last=a
+        covered=max(covered,b)
+        meta={k:chunk[k] for k in ("heading","heading_breadcrumb","section_id","parent_section_id","event_part","event_parts") if k in chunk}
+        meta["chunking_strategy"]=strategy
+        result.append(range_recipe(row,fp,a,b,rag,meta))
+    if text[covered:].strip():
+        raise InvalidProfile("Native strategy omitted trailing source text")
+    return result

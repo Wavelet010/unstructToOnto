@@ -54,3 +54,35 @@ def test_no_profile_fallback_and_strategy_change(two_chunks):
         assert page["chunks"][1]["review"]["revision"]==1
         r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",2))}))[0]
         assert r["assignment"]["extraction_instruction"]=="新提示"
+
+
+def test_source_range_add_replace_remove(two_chunks,monkeypatch):
+    import sys
+    from types import ModuleType
+    from unittest.mock import AsyncMock
+    from copy import deepcopy
+    rag,data=two_chunks
+    source="甲😀乙。\n丙丁。"
+    rag.full_docs=type("Full",(),{"get_by_id":AsyncMock(return_value={"content":source,"parse_format":"raw"})})()
+    mod=ModuleType("lightrag.utils_pipeline")
+    mod.strip_lightrag_doc_prefix=lambda text,fmt:text
+    monkeypatch.setitem(sys.modules,"lightrag.utils_pipeline",mod)
+    original=deepcopy(data)
+    with client_for(rag) as client:
+        upload(client);s=start(client,mode="full")
+        src=ok(client.get(url(s,"/source")))
+        body={"expected_layout_revision":0,"source_hash":src["source_hash"],"operation":"add","start":1,"end":3}
+        added=ok(client.post(url(s,"/source-range"),json=body))
+        cid=added["new_chunk_ids"][0]
+        assert added["total"]==3
+        page=ok(client.get(url(s,"/chunks")))
+        assert page["chunks"][-1]["chunk"]["content"]=="😀乙"
+        assert page["chunks"][-1]["chunk"]["parsed_source_span"]["start"]==1
+        body.update(operation="replace",expected_layout_revision=1,chunk=items((cid,0))[0],start=5,end=8)
+        changed=ok(client.post(url(s,"/source-range"),json=body))
+        new=changed["new_chunk_ids"][0]
+        assert ok(client.get(url(s,"/chunks")))["chunks"][-1]["chunk"]["content"]=="丙丁。"
+        body.update(operation="remove",expected_layout_revision=2,chunk=items((new,0))[0])
+        removed=ok(client.post(url(s,"/source-range"),json=body))
+        assert removed["total"]==2 and data==original
+        ok(client.post(url(s,"/source-range"),json=body),409)
