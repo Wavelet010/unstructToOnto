@@ -145,3 +145,38 @@ def test_native_rechunk_dispatch_and_source_offsets(two_chunks,monkeypatch):
             assert [r["chunk"]["parsed_source_span"]["start"] for r in page["chunks"]]==[0,3]
             assert ok(client.get(url(s)))["chunk_strategy"]["strategy"]==strategy
         assert len(calls)==6
+
+
+def test_profile_below_threshold_uses_default_but_embedding_failure_is_not_no_match(two_chunks):
+    pytest.importorskip("faiss")
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        cfg=config(v,"Unrelated")
+        cfg["description"]="Unrelated"
+        cfg["matching_instruction"]=""
+        cfg["keywords"]=[]
+        cfg["examples"]=[]
+        save(client,cfg)
+        s=start(client,mode="profile_default",default_prompt="fallback",profile_threshold=0.9)
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0))}))[0]
+        assert r["assignment"]["origin"]=="automatic_default"
+        assert r["assignment"]["extraction_instruction"]=="fallback"
+        assert r["candidates"]["profiles"]["candidates"][0]["above_threshold"] is False
+        rag.embedding_func.fail=True
+        ok(client.post(url(s,"/match"),json={"chunks":items(("c2",0))}),503)
+        assert ok(client.get(url(s,"/chunks")))["chunks"][1]["review"]["state"]=="pending"
+
+def test_subset_mode_allows_manual_scope_not_profile(two_chunks):
+    pytest.importorskip("faiss")
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        p=save(client,config(v))
+        s=start(client,mode="subset")
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0))}))[0]
+        assert r["assignment"]["origin"]=="automatic_ontology"
+        assert not r["candidates"]["profiles"]["candidates"]
+        action(client,s,"c1",1,"profile",status=422,profile=profile_ref(p))
+        changed=action(client,s,"c1",1,"custom",selections=p["config"]["ontologies"])
+        assert changed["assignment"]["origin"]=="manual_custom"

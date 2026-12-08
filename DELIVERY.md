@@ -480,3 +480,8 @@ P1 未新增任何独立数据库、消息队列或重复解析/图谱渲染代�
 - 后端第一轮 134 项通过（CI 46827617786）；新增 UI 补丁链 CI 46827906912 success。随后补充活跃任务/attempt 防护、过期预览与布局、原生 token/多模态限制、过期导出快照回归及界面预览一致性，最终回归见下一记录。未实现任意原文改写、跨页界面选区、一键撤销；没有声称真实原服务或模型通过。详见 docs/M7-manual-chunks.md。
 
 - 最终代码版本 9d068397ba8ad5b86faa7f4571e099b1965394be：[CI 46828397383](https://github.com/Wavelet010/unstructToOnto/actions/runs/46828397383)，adapter-tests、trustgraph-source-check 均 success；138 passed, 244 warnings in 13.48s。人工分块新增 11 项回归（127→138）；上一轮 352c98e CI 同样 138 passed。包含真实新增 UI 补丁顺序 apply、原上游源码一致性检查，不等同于实际私有 LightRAG TypeScript/Vite 编译、浏览器或真实模型验收。下一步优先实际部署验收、上下文匹配及可选 LLM 精排；跨页选择、撤销式新修订和跨块事实补全仍待。
+
+
+## M8 文档优先工作台（改造分支）
+
+实现上传默认先解析、初始分块；现有工作台新增原策略重分块、全文拖选增删/修改、三种抽取策略和默认提示词、逐块提交/轮询状态。复用原 native chunker、审核/预设、抽取尝试和模型队列。保留旧 API、历史以及证据校验。不改原始文档存储。见 [M8 说明](docs/M8-document-workflow.md)。当前基线 LightRAG gitlink 与原脚本 pin 不一致且新提交在远端无法读取，未实际验证完整原生构建、浏览器、真实模型及复杂文档六策略；适配 CI 检查见分支/PR。旧 CI 因 vendored TrustGraph 改动错误收集上游测试，已限制到自身 tests，并独立核对原 TG 源码。保持 main 不动，待验收再合并。

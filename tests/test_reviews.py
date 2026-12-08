@@ -364,7 +364,7 @@ def test_clone_review_and_heading_context_match(two_chunks):
         assert any("第一章 设备巡检" in text for _,texts in rag.embedding_func.calls for text in texts)
         action(client,s1,"c1",1,"confirm")
         action(client,s1,"c2",0,"skip")
-        v2=upload(client,ttl=SECOND,expected=v1)["version"]
+        v2=upload(client,ttl=TTL+b'\nex:Device rdfs:comment "Updated description" .',expected=v1)["version"]
         s2=start(client,mode="ontology",clone_from_review_id=s1["review_id"])
         assert s2["scope"][0]["version"]==v2
         assert s2["clone_summary"]["skipped_cloned"]==1

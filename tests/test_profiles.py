@@ -270,7 +270,7 @@ def test_migrate_draft_reports_diff_and_keeps_valid_uris(rag):
     with client_for(rag) as client:
         v1=upload(client)["version"]
         cfg=config(v1)
-        v2=upload(client,ttl=SECOND,expected=v1)["version"]
+        v2=upload(client,ttl=TTL+b'\nex:Device rdfs:comment "Updated description" .',expected=v1)["version"]
         res=client.post("/ontology/profiles/migrate-draft",json=cfg)
         assert res.status_code==200,res.text
         body=res.json()
