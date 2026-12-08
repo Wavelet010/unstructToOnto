@@ -145,13 +145,17 @@ class ExtractionService:
             if record["state"]=="pending" and session["config"]["mode"]!="full":
                 raise ReviewConflict("Match or manually choose a strategy for pending chunks first")
         pending=[ChunkRevision(chunk_id=r["chunk_id"],expected_revision=r["revision"]) for r in records if r["state"]=="pending"]
+        # Use exactly the revisions acknowledged by the request or our own CAS writes.
+        # Never silently adopt another user's concurrent changes.
+        selected={r["chunk_id"]:r for r in records}
         if pending:
-            await self.reviews.match(review_id,MatchBatch(chunks=pending))
-        _,_,records=await self.reviews.load(review_id,ids)
-        drafts=[ChunkRevision(chunk_id=r["chunk_id"],expected_revision=r["revision"]) for r in records if r["state"]=="draft"]
+            matched=await self.reviews.match(review_id,MatchBatch(chunks=pending))
+            selected.update({r["chunk_id"]:r for r in matched})
+        drafts=[ChunkRevision(chunk_id=r["chunk_id"],expected_revision=r["revision"]) for r in selected.values() if r["state"]=="draft"]
         if drafts:
-            await self.reviews.batch_action(review_id,ReviewBatchAction(chunks=drafts,action="confirm"))
-        _,_,records=await self.reviews.load(review_id,ids)
+            confirmed=await self.reviews.batch_action(review_id,ReviewBatchAction(chunks=drafts,action="confirm"))
+            selected.update({r["chunk_id"]:r for r in confirmed})
+        records=[selected[cid] for cid in ids]
         request=request.model_copy(update={"allow_partial":True,"chunks":[ChunkRevision(chunk_id=r["chunk_id"],
             expected_revision=r["revision"]) for r in records]})
         return await self.prepare_run(review_id,request)

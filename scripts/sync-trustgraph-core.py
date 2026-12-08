@@ -60,9 +60,12 @@ def generate():
 
 
 def main():
+    global SOURCE
     arg = argparse.ArgumentParser()
     arg.add_argument("--check", action="store_true")
+    arg.add_argument("--source", type=Path, default=SOURCE)
     options = arg.parse_args()
+    SOURCE = options.source.resolve()
     if subprocess.check_output(["git", "-C", str(SOURCE), "rev-parse", "HEAD"], text=True).strip() != PIN:
         raise SystemExit("Wrong TrustGraph source version")
     target = ROOT / "unstruct_to_onto" / "trustgraph_core"

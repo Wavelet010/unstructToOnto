@@ -16,7 +16,7 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r requirements-ontology.txt pytest fastapi httpx python-multipart
       - run: python -c "import faiss; print(faiss.__version__)"
-      - run: python -m pytest -q
+      - run: python -m pytest -q tests
       - run: git apply --numstat patches/*.patch
   trustgraph-source-check:
     runs-on: ubuntu-latest
@@ -25,8 +25,13 @@ jobs:
       - uses: actions/checkout@v4
       # lightrag-edp is private: the target repo's default token cannot fetch it.
       # Only the public TrustGraph source is required for this provenance check.
-      - run: git submodule update --init --depth 1 upstream/trustgraph
+      - uses: actions/checkout@v4
+        with:
+          repository: trustgraph-ai/trustgraph
+          ref: 62dc5b9a62d55253205c8dffc9fdf2e3ca75d9b3
+          path: .trustgraph-source-check
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: python scripts/sync-trustgraph-core.py --check
+      - run: python scripts/sync-trustgraph-core.py --check --source .trustgraph-source-check

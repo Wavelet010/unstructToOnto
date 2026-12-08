@@ -26,8 +26,6 @@ def test_default_fallback_and_manual_preset(two_chunks):
     with client_for(rag) as client:
         version=upload(client)["version"]
         profile=save(client,config(version))
-        s=start(client,mode="profile_default",default_prompt="默认提示",profile_threshold=1)
-        # No active profile version is eligible after deactivation in a new review.
         s2=start(client,mode="profile_default",default_prompt="默认提示",profile_threshold=0)
         r=ok(client.post(url(s2,"/match"),json={"chunks":items(("c1",0))}))[0]
         assert r["assignment"]["profile"]==profile_ref(profile)
