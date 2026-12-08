@@ -271,12 +271,14 @@ class ExtractionRegistry:
                 })
             return completed
 
-    def begin(self, review_id, prepared, force=False, allow_partial=False):
+    def begin(self, review_id, prepared, force=False, allow_partial=False, independent=False):
         """Reserve all selected attempts atomically, using the reviewed revision."""
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             session = self.reviews._session(db, review_id)
             self.reviews._current_scope(db, session)
+            if independent and db.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'review_jobs\'").fetchone() and db.execute("SELECT 1 FROM review_jobs WHERE review_id=? AND state IN (\'queued\',\'running\',\'cancel_requested\')",(review_id,)).fetchone():
+                raise ReviewConflict("A document-wide job is active; finish it before submitting individual chunks")
             if not allow_partial and not self._ready(db, session)["ready"]:
                 raise ReviewConflict("Confirm or skip all document chunks before formal extraction")
             results = []

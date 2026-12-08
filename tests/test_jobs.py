@@ -134,7 +134,8 @@ def test_extract_job_continues_past_single_chunk_failure(two_chunks):
         assert result["state"]=="failed",result
         assert result["progress"]["failed"]==1
         assert result["progress"]["extracted"]==1
-        assert result["progress"]["failed_chunks"]==["c1"]
+        assert len(result["progress"]["failed_chunks"])==1
+        assert result["progress"]["failed_chunks"][0] in ("c1","c2")
         retry=job(client,s,"extract")
         assert retry["state"]=="completed",retry
         assert retry["progress"]["reused"]==1

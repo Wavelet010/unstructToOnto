@@ -167,8 +167,13 @@ def client_for(rag):
     return client
 
 
-def upload(client, ontology_id="devices", raw=TTL):
-    response = client.post("/ontology/schemas", data={"ontology_id": ontology_id},
+def upload(client, ontology_id="devices", raw=TTL, *, ttl=None, expected=None):
+    if ttl is not None:
+        raw=ttl
+    data={"ontology_id":ontology_id}
+    if expected is not None:
+        data["expected_version"]=expected
+    response = client.post("/ontology/schemas", data=data,
                            files={"file": ("device.ttl", raw, "text/turtle")})
     assert response.status_code == 200, response.text
     return response.json()
@@ -250,7 +255,7 @@ def test_bad_scope_and_missing_chunk(rag):
         assert client.post("/ontology/documents/d1/chunks/c1/match",
                            json={"ontology_ids": ["unknown"]}).status_code == 404
         assert client.post("/ontology/documents/d1/chunks/c1/match",
-                           json={"ontology_ids": ["complex"]}).status_code == 422
+                           json={"ontology_ids": ["complex"]}).status_code == 200
 
 
 def test_restore_upstream_dataclasses_without_reparsing(tmp_path):

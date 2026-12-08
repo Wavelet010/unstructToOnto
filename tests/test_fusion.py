@@ -349,9 +349,10 @@ def test_graph_projection_preserves_self_loops_and_reverse_edges():
 
 def test_persisted_identity_rules_and_graph_latest(two_chunks):
     rag,data=two_chunks
-    mock_model(rag)
+    llm=mock_model(rag)
     with client_for(rag) as client:
-        s,v,rules=ready_review(client,rag,data)
+        s,v,rules=prepare(client,rag,data)
+        run_two(client,s,llm)
         ok(client.put("/ontology/fusion/identity-rules",json={"ontology_id":"devices","version":v,"rules":rules}))
         queried=ok(client.post("/ontology/fusion/identity-rules/query",json={"scopes":[{"ontology_id":"devices","version":v}]}))
         assert queried==rules

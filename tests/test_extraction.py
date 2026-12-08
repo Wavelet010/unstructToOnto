@@ -361,11 +361,11 @@ def test_partial_extract_and_document_summaries(two_chunks):
         assert out["state"]=="succeeded",out
         assert llm.await_count==1
         ok(client.post(url(s,"/fusion"),json={}),409)
-        summaries=ok(client.post("/ontology/documents/summaries",json={"document_ids":["doc-1","missing-doc"]}))
+        summaries=ok(client.post("/ontology/documents/summaries",json={"document_ids":["d1","missing-doc"]}))
         assert summaries["missing-doc"] is None
-        assert summaries["doc-1"]["review_id"]==s["review_id"]
-        assert summaries["doc-1"]["ready"] is False
-        assert summaries["doc-1"]["current_complete"]==1 and summaries["doc-1"]["total"]==2
+        assert summaries["d1"]["review_id"]==s["review_id"]
+        assert summaries["d1"]["ready"] is False
+        assert summaries["d1"]["current_complete"]==1 and summaries["d1"]["total"]==2
 
 
 def test_profile_draft_trial_does_not_publish_version(two_chunks):

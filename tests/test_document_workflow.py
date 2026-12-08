@@ -102,3 +102,46 @@ def test_extract_queue_independent_chunks(two_chunks):
         assert queued[0]["chunk_id"]=="c2"
         assert llm.await_count==2 and not rag.embedding_func.calls
         assert ok(client.get(url(s,"/chunk-progress")))["c2"]["state"]=="succeeded"
+
+
+def test_native_rechunk_dispatch_and_source_offsets(two_chunks,monkeypatch):
+    import sys
+    from types import ModuleType,SimpleNamespace
+    from unittest.mock import AsyncMock
+    rag,_=two_chunks
+    source="甲乙。丙丁。"
+    rag.full_docs=SimpleNamespace(get_by_id=AsyncMock(return_value={"content":source,"parse_format":"raw"}))
+    rag.tokenizer=SimpleNamespace(encode=lambda text:list(text))
+    rag.embedding_token_limit=100
+    pipeline=ModuleType("lightrag.utils_pipeline")
+    pipeline.strip_lightrag_doc_prefix=lambda t,f:t
+    monkeypatch.setitem(sys.modules,"lightrag.utils_pipeline",pipeline)
+    chunker=ModuleType("lightrag.chunker")
+    calls=[]
+    def split(tok,text,size,**kwargs):
+        calls.append(kwargs)
+        assert text==source
+        return [{"content":text[:3],"_source_span":{"start":0,"end":3}},
+                {"content":text[3:],"_source_span":{"start":3,"end":6}}]
+    async def semantic(*args,**kwargs):
+        return split(*args,**kwargs)
+    chunker.chunking_by_fixed_token=chunker.chunking_by_recursive_character=chunker.chunking_by_paragraph_semantic=chunker.chunking_by_structure=split
+    chunker.chunking_by_semantic_vector=semantic
+    monkeypatch.setitem(sys.modules,"lightrag.chunker",chunker)
+    utils=ModuleType("lightrag.utils")
+    utils.enforce_chunk_token_limit_before_embedding=lambda chunks,*args:chunks
+    monkeypatch.setitem(sys.modules,"lightrag.utils",utils)
+    import unstruct_to_onto.hybrid_chunking as hybrid
+    monkeypatch.setattr(hybrid,"chunking_by_hierarchical_event",split)
+    with client_for(rag) as client:
+        upload(client);s=start(client,mode="full")
+        src=ok(client.get(url(s,"/source")))
+        for layout,strategy in enumerate(("F","R","V","P","S","H")):
+            edit=ok(client.post(url(s,"/rechunk"),json={"source_hash":src["source_hash"],
+                "expected_layout_revision":layout,"strategy":strategy,"chunk_token_size":32,"overlap":0}))
+            assert edit["total"]==2
+            page=ok(client.get(url(s,"/chunks")))
+            assert [r["chunk"]["content"] for r in page["chunks"]]==["甲乙。","丙丁。"]
+            assert [r["chunk"]["parsed_source_span"]["start"] for r in page["chunks"]]==[0,3]
+            assert ok(client.get(url(s)))["chunk_strategy"]["strategy"]==strategy
+        assert len(calls)==6

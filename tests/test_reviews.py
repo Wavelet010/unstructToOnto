@@ -361,7 +361,7 @@ def test_clone_review_and_heading_context_match(two_chunks):
         s1=start(client,mode="ontology",use_heading_context=True)
         matched=ok(client.post(url(s1,"/match"),json={"chunks":items(("c1",0))}))
         assert matched[0]["state"]=="draft"
-        assert any("第一章 设备巡检" in text for texts,_ in rag.embedding_func.calls for text in texts)
+        assert any("第一章 设备巡检" in text for _,texts in rag.embedding_func.calls for text in texts)
         action(client,s1,"c1",1,"confirm")
         action(client,s1,"c2",0,"skip")
         v2=upload(client,ttl=SECOND,expected=v1)["version"]

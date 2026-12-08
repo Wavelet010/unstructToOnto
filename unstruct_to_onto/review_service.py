@@ -103,8 +103,9 @@ class ReviewService:
         native={r["chunk_id"]:r for r in original}
         if source_id in required:
             native[source_id],_=await parsed_row(self.rag,session)
+        fingerprints={cid:chunk_fingerprint(row) for cid,row in native.items()} if derived else {}
         return [native[cid] if cid in native_ids else manual_chunks.row_for(cid,recipes[cid],native,
-                chunk_fingerprint,getattr(self.rag,"tokenizer",None)) for cid in ids]
+                lambda row:fingerprints[row["chunk_id"]],getattr(self.rag,"tokenizer",None)) for cid in ids]
 
     async def document_source(self,review_id):
         from .document_layout import parsed_row
@@ -295,6 +296,11 @@ class ReviewService:
         session, rows, records = await self.load(review_id, [chunk_id])
         record = records[0]
         action = request.action
+        mode=session["config"]["mode"]
+        if mode=="full" and action in ("profile","custom","ontology","recommended_profile"):
+            raise InvalidProfile("Full-schema mode uses the default full scope; change strategy to edit subsets")
+        if mode=="subset" and action in ("profile","recommended_profile"):
+            raise InvalidProfile("Subset mode does not select presets; change strategy first")
         self.check_revision(record, request.expected_revision, unlocking=action == "unlock")
         schemas, _ = await self.scope(session)
         mapped = {s["ontology_id"]: s for s in schemas}
@@ -360,6 +366,8 @@ class ReviewService:
     async def apply_profile(self, review_id, request):
         ids = [c.chunk_id for c in request.chunks]
         session, rows, records = await self.load(review_id, ids)
+        if session["config"]["mode"] in ("full","subset"):
+            raise InvalidProfile("Change to preset matching mode before applying presets")
         for item, record in zip(request.chunks, records):
             self.check_revision(record, item.expected_revision)
         schemas, _ = await self.scope(session)

@@ -249,6 +249,9 @@ class ReviewRegistry:
             reset_to_pending = 0
             for cid in effective_ids:
                 old_rec = self._record(db, old_session, cid)
+                if config["mode"] in ("full","subset","profile_default"):
+                    reset_to_pending += 1
+                    continue  # New workflow inherits layout only, not prior decisions.
                 if old_rec["state"] == "skipped":
                     rec = blank(cid)
                     rec.update(state="skipped", source_fingerprint=old_rec.get("source_fingerprint"),

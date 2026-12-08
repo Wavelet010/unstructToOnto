@@ -95,7 +95,7 @@ class ExtractionService:
             response["result"] = await self.invoke_model(self.model(), prompt, chunk, assignment)
         return response
 
-    async def prepare_run(self, review_id, request):
+    async def prepare_run(self, review_id, request, *, independent=False):
         ids = [item.chunk_id for item in request.chunks]
         session, rows, records = await self.reviews.load(review_id,ids)
         await self.reviews.scope(session)
@@ -132,7 +132,7 @@ class ExtractionService:
                                                      "contract":"m5-evidence-jsonl-v1"})
             prepared.append((record,details))
         await self.reviews.assert_source(session,rows)
-        reserved = await self.call("begin",review_id,prepared,request.force,request.allow_partial)
+        reserved = await self.call("begin",review_id,prepared,request.force,request.allow_partial,independent)
         return session,rows,records,model,func,prompts,reserved
 
     async def prepare_queue(self,review_id,request):
@@ -158,7 +158,7 @@ class ExtractionService:
         records=[selected[cid] for cid in ids]
         request=request.model_copy(update={"allow_partial":True,"chunks":[ChunkRevision(chunk_id=r["chunk_id"],
             expected_revision=r["revision"]) for r in records]})
-        return await self.prepare_run(review_id,request)
+        return await self.prepare_run(review_id,request,independent=True)
 
     async def run(self,review_id,request):
         return await self.execute_prepared(review_id,await self.prepare_run(review_id,request))

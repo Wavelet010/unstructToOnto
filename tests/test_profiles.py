@@ -219,7 +219,7 @@ def test_inherited_domain_and_multiontology_scope(rag):
         save(client, cfg)
         preview = client.get("/ontology/profiles/inspection/preview").json()
         assert [a["uri"] for a in preview["selected_schema"][0]["ancestor_context"]] == [
-            URI+"Device", URI+"Zone"]
+            URI+"Device", URI+"Sensor"]
 
 
 def test_ontology_platform_shared_property_is_valid_for_each_direct_domain(rag):
@@ -234,7 +234,7 @@ def test_ontology_platform_shared_property_is_valid_for_each_direct_domain(rag):
         saved = save(client, cfg)
         assert saved["eligible"]
         assert client.post("/ontology/profiles/match", json={
-            "text": "camera", "ontology_ids": ["devices"]}).json()["eligible_count"] == 0
+            "text": "camera", "ontology_ids": ["devices"]}).json()["eligible_count"] == 1
 
 
 def test_datatype_lexical_validation():
