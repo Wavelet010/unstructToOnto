@@ -1,0 +1,172 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "trustgraph-cli"
+dynamic = ["version"]
+authors = [{name = "trustgraph.ai", email = "security@trustgraph.ai"}]
+description = "TrustGraph provides a means to run a pipeline of flexible AI processing components in a flexible means to achieve a processing pipeline."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "trustgraph-base>=3.0.0a0,<3.1",
+    "requests",
+    "pulsar-client",
+    "aiohttp",
+    "rdflib",
+    "ohi-sdk>=0.18.7,<0.19",
+    "tabulate",
+    "msgpack",
+    "websockets",
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+
+[project.urls]
+Homepage = "https://github.com/trustgraph-ai/trustgraph"
+
+[project.scripts]
+tg-add-library-document = "trustgraph.cli.add_library_document:main"
+tg-bump-graph-version = "trustgraph.cli.bump_graph_version:main"
+tg-delete-flow-blueprint = "trustgraph.cli.delete_flow_blueprint:main"
+tg-delete-mcp-tool = "trustgraph.cli.delete_mcp_tool:main"
+tg-delete-kg-core = "trustgraph.cli.delete_kg_core:main"
+tg-delete-tool = "trustgraph.cli.delete_tool:main"
+tg-delete-triples = "trustgraph.cli.delete_triples:main"
+tg-diff-graph = "trustgraph.cli.diff_graph:main"
+tg-describe-graph-version = "trustgraph.cli.describe_graph_version:main"
+tg-describe-image = "trustgraph.cli.describe_image:main"
+tg-dump-msgpack = "trustgraph.cli.dump_msgpack:main"
+tg-dump-queues = "trustgraph.cli.dump_queues:main"
+tg-monitor-prompts = "trustgraph.cli.monitor_prompts:main"
+tg-get-flow-blueprint = "trustgraph.cli.get_flow_blueprint:main"
+tg-get-de-core = "trustgraph.cli.get_de_core:main"
+tg-get-kg-core = "trustgraph.cli.get_kg_core:main"
+tg-get-document-content = "trustgraph.cli.get_document_content:main"
+tg-graph-to-turtle = "trustgraph.cli.graph_to_turtle:main"
+tg-bootstrap-iam = "trustgraph.cli.bootstrap_iam:main"
+tg-login = "trustgraph.cli.login:main"
+tg-mint-token = "trustgraph.cli.mint_token:main"
+tg-create-user = "trustgraph.cli.create_user:main"
+tg-list-users = "trustgraph.cli.list_users:main"
+tg-whoami = "trustgraph.cli.whoami:main"
+tg-update-user = "trustgraph.cli.update_user:main"
+tg-disable-user = "trustgraph.cli.disable_user:main"
+tg-enable-user = "trustgraph.cli.enable_user:main"
+tg-delete-user = "trustgraph.cli.delete_user:main"
+tg-change-password = "trustgraph.cli.change_password:main"
+tg-reset-password = "trustgraph.cli.reset_password:main"
+tg-create-api-key = "trustgraph.cli.create_api_key:main"
+tg-list-api-keys = "trustgraph.cli.list_api_keys:main"
+tg-list-graph-versions = "trustgraph.cli.list_graph_versions:main"
+tg-revoke-api-key = "trustgraph.cli.revoke_api_key:main"
+tg-list-workspaces = "trustgraph.cli.list_workspaces:main"
+tg-list-my-workspaces = "trustgraph.cli.list_my_workspaces:main"
+tg-create-workspace = "trustgraph.cli.create_workspace:main"
+tg-list-models = "trustgraph.cli.list_models:main"
+tg-list-named-graphs = "trustgraph.cli.list_named_graphs:main"
+tg-invoke-agent = "trustgraph.cli.invoke_agent:main"
+tg-invoke-planner = "trustgraph.cli.invoke_planner:main"
+tg-invoke-query-formulation = "trustgraph.cli.invoke_query_formulation:main"
+tg-invoke-verification = "trustgraph.cli.invoke_verification:main"
+tg-invoke-policy = "trustgraph.cli.invoke_policy:main"
+tg-invoke-action = "trustgraph.cli.invoke_action:main"
+tg-invoke-orchestrator = "trustgraph.cli.invoke_orchestrator:main"
+tg-invoke-document-rag = "trustgraph.cli.invoke_document_rag:main"
+tg-invoke-graph-rag = "trustgraph.cli.invoke_graph_rag:main"
+tg-invoke-llm = "trustgraph.cli.invoke_llm:main"
+tg-list-cloze-models = "trustgraph.cli.list_cloze_models:main"
+tg-invoke-concept-extraction = "trustgraph.cli.invoke_concept_extraction:main"
+tg-invoke-knowledge-retrieval = "trustgraph.cli.invoke_knowledge_retrieval:main"
+tg-invoke-cloze = "trustgraph.cli.invoke_cloze:main"
+tg-invoke-decision-scoring = "trustgraph.cli.invoke_decision_scoring:main"
+tg-invoke-chunk = "trustgraph.cli.invoke_chunk:main"
+tg-invoke-extraction = "trustgraph.cli.invoke_extraction:main"
+tg-invoke-document-decode = "trustgraph.cli.invoke_document_decode:main"
+tg-invoke-field-extract = "trustgraph.cli.invoke_field_extraction:main"
+tg-invoke-embeddings = "trustgraph.cli.invoke_embeddings:main"
+tg-invoke-graph-embeddings = "trustgraph.cli.invoke_graph_embeddings:main"
+tg-invoke-document-embeddings = "trustgraph.cli.invoke_document_embeddings:main"
+tg-invoke-mcp-tool = "trustgraph.cli.invoke_mcp_tool:main"
+tg-invoke-nlp-query = "trustgraph.cli.invoke_nlp_query:main"
+tg-invoke-rows-query = "trustgraph.cli.invoke_rows_query:main"
+tg-invoke-sparql-query = "trustgraph.cli.invoke_sparql_query:main"
+tg-invoke-nl-sparql = "trustgraph.cli.invoke_nl_sparql:main"
+tg-invoke-sparql-nl-query = "trustgraph.cli.invoke_sparql_nl_query:main"
+tg-invoke-ontology-subset = "trustgraph.cli.invoke_ontology_subset:main"
+tg-put-ontology = "trustgraph.cli.put_ontology:main"
+tg-delete-ontology = "trustgraph.cli.delete_ontology:main"
+tg-get-ontology = "trustgraph.cli.get_ontology:main"
+tg-list-ontologies = "trustgraph.cli.list_ontologies:main"
+tg-invoke-row-embeddings = "trustgraph.cli.invoke_row_embeddings:main"
+tg-invoke-prompt = "trustgraph.cli.invoke_prompt:main"
+tg-invoke-reranker = "trustgraph.cli.invoke_reranker:main"
+tg-invoke-structured-query = "trustgraph.cli.invoke_structured_query:main"
+tg-label-graph-version = "trustgraph.cli.label_graph_version:main"
+tg-load-doc-embeds = "trustgraph.cli.load_doc_embeds:main"
+tg-load-kg-core = "trustgraph.cli.load_kg_core:main"
+tg-load-sample-documents = "trustgraph.cli.load_sample_documents:main"
+tg-load-turtle = "trustgraph.cli.load_turtle:main"
+tg-load-knowledge = "trustgraph.cli.load_knowledge:main"
+tg-load-structured-data = "trustgraph.cli.load_structured_data:main"
+tg-purge-graph-history = "trustgraph.cli.purge_graph_history:main"
+tg-put-flow-blueprint = "trustgraph.cli.put_flow_blueprint:main"
+tg-put-de-core = "trustgraph.cli.put_de_core:main"
+tg-put-kg-core = "trustgraph.cli.put_kg_core:main"
+tg-remove-library-document = "trustgraph.cli.remove_library_document:main"
+tg-save-doc-embeds = "trustgraph.cli.save_doc_embeds:main"
+tg-set-mcp-tool = "trustgraph.cli.set_mcp_tool:main"
+tg-set-prompt = "trustgraph.cli.set_prompt:main"
+tg-set-token-costs = "trustgraph.cli.set_token_costs:main"
+tg-set-tool = "trustgraph.cli.set_tool:main"
+tg-show-config = "trustgraph.cli.show_config:main"
+tg-show-flow-blueprints = "trustgraph.cli.show_flow_blueprints:main"
+tg-show-flow-state = "trustgraph.cli.show_flow_state:main"
+tg-show-flows = "trustgraph.cli.show_flows:main"
+tg-query-graph = "trustgraph.cli.query_graph:main"
+tg-revert-graph = "trustgraph.cli.revert_graph:main"
+tg-show-graph = "trustgraph.cli.show_graph:main"
+tg-show-kg-cores = "trustgraph.cli.show_kg_cores:main"
+tg-show-library-documents = "trustgraph.cli.show_library_documents:main"
+tg-show-library-processing = "trustgraph.cli.show_library_processing:main"
+tg-show-mcp-tools = "trustgraph.cli.show_mcp_tools:main"
+tg-show-parameter-types = "trustgraph.cli.show_parameter_types:main"
+tg-show-processor-state = "trustgraph.cli.show_processor_state:main"
+tg-show-prompts = "trustgraph.cli.show_prompts:main"
+tg-show-token-costs = "trustgraph.cli.show_token_costs:main"
+tg-show-token-rate = "trustgraph.cli.show_token_rate:main"
+tg-show-tools = "trustgraph.cli.show_tools:main"
+tg-start-flow = "trustgraph.cli.start_flow:main"
+tg-unload-kg-core = "trustgraph.cli.unload_kg_core:main"
+tg-start-library-processing = "trustgraph.cli.start_library_processing:main"
+tg-stop-flow = "trustgraph.cli.stop_flow:main"
+tg-stop-library-processing = "trustgraph.cli.stop_library_processing:main"
+tg-verify-system-status = "trustgraph.cli.verify_system_status:main"
+tg-list-config-items = "trustgraph.cli.list_config_items:main"
+tg-get-config-item = "trustgraph.cli.get_config_item:main"
+tg-put-config-item = "trustgraph.cli.put_config_item:main"
+tg-delete-config-item = "trustgraph.cli.delete_config_item:main"
+tg-export-workspace-config = "trustgraph.cli.export_workspace_config:main"
+tg-import-workspace-config = "trustgraph.cli.import_workspace_config:main"
+tg-export-workspace = "trustgraph.cli.export_workspace:main"
+tg-import-workspace = "trustgraph.cli.import_workspace:main"
+tg-list-collections = "trustgraph.cli.list_collections:main"
+tg-set-collection = "trustgraph.cli.set_collection:main"
+tg-delete-collection = "trustgraph.cli.delete_collection:main"
+tg-show-extraction-provenance = "trustgraph.cli.show_extraction_provenance:main"
+tg-list-explain-traces = "trustgraph.cli.list_explain_traces:main"
+tg-show-explain-trace = "trustgraph.cli.show_explain_trace:main"
+tg-write-triples = "trustgraph.cli.write_triples:main"
+tg-sync-triples = "trustgraph.cli.sync_triples:main"
+
+[tool.setuptools.package-data]
+"trustgraph.cli.sample_documents" = ["*.md", "*.pdf", "*.json"]
+
+[tool.setuptools.packages.find]
+include = ["trustgraph*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "trustgraph.cli_version.__version__"}

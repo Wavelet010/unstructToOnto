@@ -1,0 +1,95 @@
+{
+  "config": {
+    "name": "设备巡检抽取模式",
+    "description": "适用于设备巡检及测量值记录",
+    "matching_instruction": "设备编号、巡检温度、设备所在区域",
+    "keywords": [
+      "设备",
+      "巡检",
+      "温度"
+    ],
+    "exclusion_instruction": "排除尚未执行的巡检计划",
+    "extraction_instruction": "保留编号、测量值及原始单位。事实必须提供原文证据。",
+    "scope_policy": "strict",
+    "ontologies": [
+      {
+        "ontology_id": "devices",
+        "version": "REPLACE_WITH_UPLOADED_TTL_VERSION",
+        "classes": [
+          {
+            "uri": "https://example.org/device#Device",
+            "attributes": [
+              "https://example.org/device#deviceId",
+              "https://example.org/device#temperature"
+            ]
+          },
+          {
+            "uri": "https://example.org/device#Zone",
+            "attributes": []
+          }
+        ],
+        "relations": [
+          "https://example.org/device#locatedIn"
+        ]
+      }
+    ],
+    "examples": [
+      {
+        "id": "inspection-example",
+        "kind": "positive",
+        "text": "东门摄像机 D-001 位于区域 Z-001，温度为31.5℃。",
+        "result": {
+          "entities": [
+            {
+              "id": "d1",
+              "ontology_id": "devices",
+              "class_uri": "https://example.org/device#Device",
+              "name": "东门摄像机",
+              "evidence": "东门摄像机 D-001",
+              "attributes": [
+                {
+                  "uri": "https://example.org/device#deviceId",
+                  "value": "D-001",
+                  "evidence": "东门摄像机 D-001"
+                },
+                {
+                  "uri": "https://example.org/device#temperature",
+                  "value": 31.5,
+                  "unit": "℃",
+                  "evidence": "温度为31.5℃"
+                }
+              ]
+            },
+            {
+              "id": "z1",
+              "ontology_id": "devices",
+              "class_uri": "https://example.org/device#Zone",
+              "name": "Z-001",
+              "evidence": "区域 Z-001",
+              "attributes": []
+            }
+          ],
+          "relations": [
+            {
+              "ontology_id": "devices",
+              "uri": "https://example.org/device#locatedIn",
+              "source": "d1",
+              "target": "z1",
+              "evidence": "东门摄像机 D-001 位于区域 Z-001"
+            }
+          ]
+        }
+      },
+      {
+        "id": "plan-example",
+        "kind": "negative",
+        "text": "计划下周对设备 D-001 进行巡检。",
+        "result": {
+          "entities": [],
+          "relations": []
+        },
+        "explanation": "计划不是实际巡检事实"
+      }
+    ]
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "doc-308b3de8165ddc8d708474f5feb59a1e": {
+    "status": "processed",
+    "content_summary": "2026年一月目标动态与情况掌握处置月报（虚构测试材料）\n\n说明：本文全部名称、编号、日期及记录为虚构的馆藏资料测试语料。章节采用月报式编排；侦察、告警、威胁分析等术语仅为本体类名对应的档案审核标签，不描述现实侦察行动、装备性能、实际位置或作战判断。\n\n一、基本情况\n\n一月份为基础资料集中入册阶段，工作以建立对象登记簿、核对旧图册和形成第一批历史事件记录为主。部分旧扫描件没有封面、原始签章或完整编号，故本期结论区分已核实、待复核和暂存三个状态。澄湾与北汀两个资料区的档案首次采用统一目录。\n\n本期...",
+    "content_length": 14772,
+    "created_at": "2026-12-08T01:57:36.194906+00:00",
+    "updated_at": "2026-12-08T01:57:36.314830+00:00",
+    "file_path": "2026-01-月报.txt",
+    "track_id": "upload_20261208_015736_7996e9e5",
+    "content_hash": "8c268e587c512cf676b435e8e1c34fa0",
+    "metadata": {
+      "process_options": "F!",
+      "source_file": "2026-01-月报.txt",
+      "parse_start_time": 1796695056,
+      "parse_end_time": 1796695056,
+      "parse_format": "raw",
+      "parse_engine": "legacy",
+      "analyzing_start_time": 1796695056,
+      "analyzing_stage_skipped": true,
+      "process_start_time": 1796695056,
+      "process_end_time": 1796695056,
+      "chunk_method": "fixed_token",
+      "chunk_opts": "size=1200",
+      "skip_kg": true
+    },
+    "chunks_count": 10,
+    "chunks_list": [
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-000",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-001",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-002",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-003",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-004",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-005",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-006",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-007",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-008",
+      "doc-308b3de8165ddc8d708474f5feb59a1e-chunk-009"
+    ]
+  }
+}

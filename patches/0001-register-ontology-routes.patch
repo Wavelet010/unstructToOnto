@@ -1,0 +1,13 @@
+diff --git a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+--- a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
++++ b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+@@ -2110,6 +2110,9 @@
+     # Add routes
+     # root_path is set on the app for reverse proxy support;
+     # routes stay at their natural paths and are prefixed by the proxy or uvicorn --root-path
+     app.include_router(create_document_routes(rag, doc_manager, api_key))
++    from unstruct_to_onto.routes import create_ontology_routes
++
++    app.include_router(create_ontology_routes(rag, combined_auth))
+     app.include_router(create_query_routes(rag, api_key, args.top_k))
+     app.include_router(create_graph_routes(rag, api_key))

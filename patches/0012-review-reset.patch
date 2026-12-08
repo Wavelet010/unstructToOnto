@@ -1,0 +1,69 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -150,12 +150,12 @@
+       </section> : <>
+         <p className="text-sm break-all">任务 {session.review_id} · {session.config.mode} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</p>
+         <div className="flex flex-wrap items-center gap-2">
+-          <div className="w-80"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择全部授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+-          <Button size="sm" disabled={!canEdit || !chosen} onClick={() => void run(() => act('profile', { profile: ref(chosen!) }))}>应用到当前块</Button>
+-          <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中块 ({checked.length})</Button>
+-          <Button size="sm" variant="outline" disabled={busy || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
+-        </div>
+-        <OntologyJobPanel key={session.review_id} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
++          <div className="w-80"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择全部授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
++          <Button size="sm" disabled={!canEdit || !chosen} onClick={() => void run(() => act('profile', { profile: ref(chosen!) }))}>应用到当前块</Button>
++          <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中块 ({checked.length})</Button>
++          <Button size="sm" variant="outline" disabled={busy || jobActive || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
++        </div>
++        <OntologyJobPanel key={session.review_id} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
+         <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
+         <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
+           <div className="min-w-0 space-y-2">
+@@ -172,15 +172,16 @@
+           {current && <section className="min-w-0 space-y-3">
+             <div className="rounded border p-3"><h3 className="font-medium">原始文本块</h3><p className="text-xs text-muted-foreground break-all">{current.chunk.chunk_id} · revision {current.review.revision} · {current.chunk.heading_breadcrumb}</p><pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto">{current.chunk.content}</pre></div>
+             <div className="flex flex-wrap gap-2">
+-              <Button size="sm" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('recommended_profile'))}>采用推荐预设</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('auto'))}>恢复自动建议</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
+-              <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>确认</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip'))}>跳过</Button>
+-              <Button size="sm" variant="outline" disabled={busy || (!current.review.locked && !['confirmed','skipped'].includes(current.review.state))} onClick={() => void run(() => act(current.review.locked ? 'unlock' : 'lock'))}>{current.review.locked ? '解锁' : '锁定'}</Button>
+-            </div>
++              <Button size="sm" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('recommended_profile'))}>采用推荐预设</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('auto'))}>恢复自动建议</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => { if (window.confirm('重置此块将清除候选、审核决定和当前有效抽取结果，历史记录仍保留。继续？')) void run(() => act('reset')) }}>重置并重新匹配</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
++              <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>确认</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip'))}>跳过</Button>
++              <Button size="sm" variant="outline" disabled={busy || jobActive || (!current.review.locked && !['confirmed','skipped'].includes(current.review.state))} onClick={() => void run(() => act(current.review.locked ? 'unlock' : 'lock'))}>{current.review.locked ? '解锁' : '锁定'}</Button>
++            </div>
+             <h3 className="font-medium">本体原始候选</h3>
+             {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>元素/类型</TableHead><TableHead>余弦分数</TableHead><TableHead>阈值</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.ontology.candidates.map(c => <TableRow key={c.rank}><TableCell className="break-all" title={c.embedding_text}>{c.ontology_id} · {local(c.uri)} · {c.element_type}</TableCell><TableCell>{c.score.toFixed(4)}</TableCell><TableCell>{c.above_threshold ? '通过' : '未通过'}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-sm text-muted-foreground">尚未计算本体候选。</p>}
+             <h3 className="font-medium">预设原始候选</h3>
+@@ -188,13 +189,13 @@
+             <div className="rounded border p-3 space-y-2"><h3 className="font-medium">最终抽取范围（{statuses[current.review.state]}）</h3>
+               {current.review.assignment ? <>{current.review.assignment.selections.map(s => <div key={s.ontology_id}><strong>{s.ontology_id}</strong><ul className="list-disc pl-5 text-sm">{s.classes.map(c => <li key={c.uri}>{local(c.uri)}：{c.attributes.map(local).join('、') || '无属性'}</li>)}</ul><p className="text-sm">关系：{s.relations.map(local).join('、') || '无'}</p></div>)}<p className="whitespace-pre-wrap text-sm">{current.review.assignment.extraction_instruction}</p>{current.review.assignment.excluded_examples.map(e => <p key={e.id} className="text-sm text-muted-foreground">排除示例 {e.id}：{e.reason}</p>)}</> : <p>尚无抽取配置。</p>}
+             </div>
+-            {draft && <div className="rounded border p-3 space-y-3">
+-              <h3 className="font-medium">人工配置：完整授权本体</h3><p className="text-xs text-muted-foreground">后端校验类、属性、关系及方向；修改只影响当前块，不改原预设。</p>
+-              {current.review.assignment?.profile && <label className="flex items-center gap-2"><Checkbox disabled={busy} checked={keepProfile} onCheckedChange={v => setKeepProfile(v === true)} />保留当前预设规则及兼容示例</label>}
+-               <OntologyScopeEditor schemas={schemas} value={draft} onChange={setDraft} disabled={busy}/>
+-              <Button disabled={busy || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
+-              <Button variant="outline" disabled={busy} onClick={() => setDraft(null)}>取消修改</Button>
+-            </div>}
++            {draft && <div className="rounded border p-3 space-y-3">
++              <h3 className="font-medium">人工配置：完整授权本体</h3><p className="text-xs text-muted-foreground">后端校验类、属性、关系及方向；修改只影响当前块，不改原预设。保留严格预设时仅允许缩小范围；如需扩展，请取消保留预设或选择允许扩展的预设。</p>
++              {current.review.assignment?.profile && <label className="flex items-center gap-2"><Checkbox disabled={busy||jobActive} checked={keepProfile} onCheckedChange={v => setKeepProfile(v === true)} />保留当前预设规则及兼容示例</label>}
++               <OntologyScopeEditor schemas={schemas} value={draft} onChange={setDraft} disabled={busy||jobActive}/>
++              <Button disabled={busy || jobActive || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
++              <Button variant="outline" disabled={busy||jobActive} onClick={() => setDraft(null)}>取消修改</Button>
++            </div>}
+             <OntologyExtractionPanel key={session.review_id+':'+current.chunk.chunk_id+':'+current.review.revision} reviewId={session.review_id} chunkId={current.chunk.chunk_id} revision={current.review.revision} state={current.review.state} offset={(pageNo-1)*pageSize+page.chunks.indexOf(current)} reviewBusy={busy||jobActive} batch={chosenRows.filter(r=>r.review.state==='confirmed'||r.review.state==='skipped').map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))}/>
+           </section>}
+         </div>

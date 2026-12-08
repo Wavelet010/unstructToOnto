@@ -1,0 +1,1706 @@
+@prefix onto: <http://platform.local/ontology/runtime#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<http://platform.local/onto/target-records#AIRCRAFT_ASSOCIATED_ACTIVITY> a owl:ObjectProperty ;
+    rdfs:label "飞机目标关联海空活动" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "AIRCRAFT_ASSOCIATED_ACTIVITY" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#SeaAirTargetActivity> .
+
+<http://platform.local/onto/target-records#AIRCRAFT_ASSOCIATED_REGION> a owl:ObjectProperty ;
+    rdfs:label "飞机目标资料关联区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "AIRCRAFT_ASSOCIATED_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#AIRCRAFT_REFERENCES_EQUIPMENT> a owl:ObjectProperty ;
+    rdfs:label "飞机目标资料关联装备目录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "AIRCRAFT_REFERENCES_EQUIPMENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#WeaponEquipment> .
+
+<http://platform.local/onto/target-records#ALERT_ASSESSMENT_EVENT> a owl:ObjectProperty ;
+    rdfs:label "告警研判关联事件记录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ALERT_ASSESSMENT_EVENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#ALERT_ASSESSMENT_MATCH> a owl:ObjectProperty ;
+    rdfs:label "告警研判引用事件匹配分析" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ALERT_ASSESSMENT_MATCH" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range <http://platform.local/onto/target-records#EventMatchingAnalysis> .
+
+<http://platform.local/onto/target-records#ALERT_ASSESSMENT_RELATED> a owl:ObjectProperty ;
+    rdfs:label "告警研判关联历史研判资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ALERT_ASSESSMENT_RELATED" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range <http://platform.local/onto/target-records#AlertAssessment> .
+
+<http://platform.local/onto/target-records#ALERT_ASSESSMENT_RULE> a owl:ObjectProperty ;
+    rdfs:label "告警研判引用告警规则资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ALERT_ASSESSMENT_RULE" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range <http://platform.local/onto/target-records#AlertRule> .
+
+<http://platform.local/onto/target-records#ALERT_ASSESSMENT_THREAT> a owl:ObjectProperty ;
+    rdfs:label "告警研判引用目标威胁分析资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ALERT_ASSESSMENT_THREAT" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range <http://platform.local/onto/target-records#TargetThreatAnalysis> .
+
+<http://platform.local/onto/target-records#ALERT_RULE_RELATED_RULE> a owl:ObjectProperty ;
+    rdfs:label "告警规则关联其他规则资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ALERT_RULE_RELATED_RULE" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range <http://platform.local/onto/target-records#AlertRule> .
+
+<http://platform.local/onto/target-records#CAPABILITY_EQUIPMENT_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "能力影响威胁分析引用装备资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "CAPABILITY_EQUIPMENT_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#WeaponEquipment> .
+
+<http://platform.local/onto/target-records#CAPABILITY_EVENT_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "能力影响威胁分析引用事件资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "CAPABILITY_EVENT_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#CAPABILITY_PERFORMANCE_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "能力影响威胁分析引用性能资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "CAPABILITY_PERFORMANCE_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarTechnicalPerformance> .
+
+<http://platform.local/onto/target-records#ELECTRONIC_ACTIVITY_EMITTER> a owl:ObjectProperty ;
+    rdfs:label "电子目标活动关联辐射源活动记录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ELECTRONIC_ACTIVITY_EMITTER" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#EmitterActivity> .
+
+<http://platform.local/onto/target-records#ELECTRONIC_ACTIVITY_MODE> a owl:ObjectProperty ;
+    rdfs:label "电子目标活动引用工作模式资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ELECTRONIC_ACTIVITY_MODE" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#ELECTRONIC_ACTIVITY_RADAR> a owl:ObjectProperty ;
+    rdfs:label "电子目标活动关联雷达目标资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ELECTRONIC_ACTIVITY_RADAR" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarTarget> .
+
+<http://platform.local/onto/target-records#ELECTRONIC_ACTIVITY_REGION> a owl:ObjectProperty ;
+    rdfs:label "电子目标活动资料关联区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "ELECTRONIC_ACTIVITY_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#EMITTER_ACTIVITY_MODE> a owl:ObjectProperty ;
+    rdfs:label "辐射源活动引用工作模式资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EMITTER_ACTIVITY_MODE" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#EMITTER_ACTIVITY_RADAR> a owl:ObjectProperty ;
+    rdfs:label "辐射源活动关联雷达目标资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EMITTER_ACTIVITY_RADAR" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarTarget> .
+
+<http://platform.local/onto/target-records#EMITTER_ACTIVITY_REGION> a owl:ObjectProperty ;
+    rdfs:label "辐射源活动资料关联区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EMITTER_ACTIVITY_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#EQUIPMENT_REFERENCES_PERFORMANCE> a owl:ObjectProperty ;
+    rdfs:label "装备资料关联雷达性能资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EQUIPMENT_REFERENCES_PERFORMANCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarTechnicalPerformance> .
+
+<http://platform.local/onto/target-records#EQUIPMENT_REFERENCES_RADAR_MODEL> a owl:ObjectProperty ;
+    rdfs:label "装备资料关联雷达型号" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EQUIPMENT_REFERENCES_RADAR_MODEL" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarModel> .
+
+<http://platform.local/onto/target-records#EVENT_AIRCRAFT_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "事件提及飞机目标" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_AIRCRAFT_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#AircraftTarget> .
+
+<http://platform.local/onto/target-records#EVENT_ELECTRONIC_ACTIVITY> a owl:ObjectProperty ;
+    rdfs:label "事件关联电子目标活动记录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_ELECTRONIC_ACTIVITY" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#ElectronicTargetActivity> .
+
+<http://platform.local/onto/target-records#EVENT_EMITTER_ACTIVITY> a owl:ObjectProperty ;
+    rdfs:label "事件关联辐射源活动记录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_EMITTER_ACTIVITY" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#EmitterActivity> .
+
+<http://platform.local/onto/target-records#EVENT_EQUIPMENT_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "事件提及装备目录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_EQUIPMENT_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#WeaponEquipment> .
+
+<http://platform.local/onto/target-records#EVENT_GROUND_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "事件提及地面固定目标" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_GROUND_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#GroundFixedTarget> .
+
+<http://platform.local/onto/target-records#EVENT_POSITION_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "事件引用典型活动阵位资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_POSITION_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#TypicalActivityPosition> .
+
+<http://platform.local/onto/target-records#EVENT_RADAR_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "事件提及雷达目标" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_RADAR_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarTarget> .
+
+<http://platform.local/onto/target-records#EVENT_REGION> a owl:ObjectProperty ;
+    rdfs:label "事件关联区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#EVENT_SEA_AIR_ACTIVITY> a owl:ObjectProperty ;
+    rdfs:label "事件关联海空目标活动记录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_SEA_AIR_ACTIVITY" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#SeaAirTargetActivity> .
+
+<http://platform.local/onto/target-records#EVENT_SHIP_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "事件提及舰船目标" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "EVENT_SHIP_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range <http://platform.local/onto/target-records#ShipTarget> .
+
+<http://platform.local/onto/target-records#FREQUENCY_EVENT_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "用频参数威胁分析引用事件资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "FREQUENCY_EVENT_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#FREQUENCY_MODE_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "用频参数威胁分析引用工作模式资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "FREQUENCY_MODE_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#FREQUENCY_PERFORMANCE_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "用频参数威胁分析引用雷达性能资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "FREQUENCY_PERFORMANCE_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarTechnicalPerformance> .
+
+<http://platform.local/onto/target-records#GROUND_REFERENCES_EQUIPMENT> a owl:ObjectProperty ;
+    rdfs:label "地面目标资料关联装备目录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "GROUND_REFERENCES_EQUIPMENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#WeaponEquipment> .
+
+<http://platform.local/onto/target-records#GROUND_TARGET_REGION> a owl:ObjectProperty ;
+    rdfs:label "地面固定目标所属区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "GROUND_TARGET_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#MATCH_REFERENCE_EVENT> a owl:ObjectProperty ;
+    rdfs:label "事件匹配分析关联参考事件" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "MATCH_REFERENCE_EVENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#MATCH_SOURCE_EVENT> a owl:ObjectProperty ;
+    rdfs:label "事件匹配分析关联原始事件" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "MATCH_SOURCE_EVENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#MODEL_RELATED_MODEL> a owl:ObjectProperty ;
+    rdfs:label "雷达型号关联其他型号资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "MODEL_RELATED_MODEL" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarModel> .
+
+<http://platform.local/onto/target-records#MODE_RELATED_MODE> a owl:ObjectProperty ;
+    rdfs:label "工作模式关联其他模式资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "MODE_RELATED_MODE" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#PERFORMANCE_REFERENCES_MODE> a owl:ObjectProperty ;
+    rdfs:label "性能资料引用工作模式" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "PERFORMANCE_REFERENCES_MODE" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#POSITION_REGION> a owl:ObjectProperty ;
+    rdfs:label "典型活动阵位资料所属区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "POSITION_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#POSITION_RELATED_POSITION> a owl:ObjectProperty ;
+    rdfs:label "典型活动阵位关联其他历史资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "POSITION_RELATED_POSITION" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range <http://platform.local/onto/target-records#TypicalActivityPosition> .
+
+<http://platform.local/onto/target-records#RADAR_MODEL_MODE> a owl:ObjectProperty ;
+    rdfs:label "雷达型号关联工作模式" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "RADAR_MODEL_MODE" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#RADAR_MODEL_PERFORMANCE> a owl:ObjectProperty ;
+    rdfs:label "雷达型号关联性能资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "RADAR_MODEL_PERFORMANCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarTechnicalPerformance> .
+
+<http://platform.local/onto/target-records#RADAR_REFERENCES_EQUIPMENT> a owl:ObjectProperty ;
+    rdfs:label "雷达目标资料关联装备目录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "RADAR_REFERENCES_EQUIPMENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#WeaponEquipment> .
+
+<http://platform.local/onto/target-records#RADAR_TARGET_MODEL> a owl:ObjectProperty ;
+    rdfs:label "雷达目标关联雷达型号" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "RADAR_TARGET_MODEL" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#RadarModel> .
+
+<http://platform.local/onto/target-records#RADAR_TARGET_REGION> a owl:ObjectProperty ;
+    rdfs:label "雷达目标资料关联区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "RADAR_TARGET_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#REGION_PARENT> a owl:ObjectProperty ;
+    rdfs:label "区域关联上级区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "REGION_PARENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#SEA_AIR_ACTIVITY_REGION> a owl:ObjectProperty ;
+    rdfs:label "海空目标活动资料关联区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "SEA_AIR_ACTIVITY_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#SHIP_ASSOCIATED_ACTIVITY> a owl:ObjectProperty ;
+    rdfs:label "舰船目标关联海空活动" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "SHIP_ASSOCIATED_ACTIVITY" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#SeaAirTargetActivity> .
+
+<http://platform.local/onto/target-records#SHIP_ASSOCIATED_REGION> a owl:ObjectProperty ;
+    rdfs:label "舰船目标资料关联区域" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "SHIP_ASSOCIATED_REGION" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#SHIP_REFERENCES_EQUIPMENT> a owl:ObjectProperty ;
+    rdfs:label "舰船目标资料关联装备目录" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "SHIP_REFERENCES_EQUIPMENT" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range <http://platform.local/onto/target-records#WeaponEquipment> .
+
+<http://platform.local/onto/target-records#SPATIAL_EVENT_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "平台空间威胁分析引用事件资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "SPATIAL_EVENT_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#SPATIAL_POSITION_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "平台空间威胁分析引用典型活动阵位资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "SPATIAL_POSITION_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#TypicalActivityPosition> .
+
+<http://platform.local/onto/target-records#SPATIAL_REGION_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "平台空间威胁分析引用区域资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "SPATIAL_REGION_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#THREAT_CAPABILITY_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "目标威胁分析引用能力影响威胁分析资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "THREAT_CAPABILITY_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> .
+
+<http://platform.local/onto/target-records#THREAT_EVENT_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "目标威胁分析引用事件资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "THREAT_EVENT_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#THREAT_FREQUENCY_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "目标威胁分析引用用频参数威胁分析资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "THREAT_FREQUENCY_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> .
+
+<http://platform.local/onto/target-records#THREAT_SPATIAL_REFERENCE> a owl:ObjectProperty ;
+    rdfs:label "目标威胁分析引用平台空间威胁分析资料" ;
+    onto:cardinality "MANY_TO_MANY" ;
+    onto:relationKey "THREAT_SPATIAL_REFERENCE" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> .
+
+<http://platform.local/onto/target-records#activityPositionCategory> a owl:DatatypeProperty ;
+    rdfs:label "阵位类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "activityPositionCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> .
+
+<http://platform.local/onto/target-records#activityPositionDescription> a owl:DatatypeProperty ;
+    rdfs:label "阵位资料描述" ;
+    onto:propertyKey "activityPositionDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#activityPositionId> a owl:DatatypeProperty ;
+    rdfs:label "典型活动阵位ID" ;
+    onto:propertyKey "activityPositionId" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#activityPositionName> a owl:DatatypeProperty ;
+    rdfs:label "阵位资料名称" ;
+    onto:propertyKey "activityPositionName" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#activityPositionRecordStatus> a owl:DatatypeProperty ;
+    rdfs:label "记录状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "activityPositionRecordStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> .
+
+<http://platform.local/onto/target-records#activityPositionReferenceCode> a owl:DatatypeProperty ;
+    rdfs:label "资料索引编号" ;
+    onto:propertyKey "activityPositionReferenceCode" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#activityPositionSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "activityPositionSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#activityPositionUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "activityPositionUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#activityPositionVersion> a owl:DatatypeProperty ;
+    rdfs:label "资料版本" ;
+    onto:propertyKey "activityPositionVersion" ;
+    rdfs:domain <http://platform.local/onto/target-records#TypicalActivityPosition> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#aircraftCategory> a owl:DatatypeProperty ;
+    rdfs:label "飞机类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "aircraftCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> .
+
+<http://platform.local/onto/target-records#aircraftDescription> a owl:DatatypeProperty ;
+    rdfs:label "目标描述" ;
+    onto:propertyKey "aircraftDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#aircraftId> a owl:DatatypeProperty ;
+    rdfs:label "飞机目标ID" ;
+    onto:propertyKey "aircraftId" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#aircraftModel> a owl:DatatypeProperty ;
+    rdfs:label "飞机型号" ;
+    onto:propertyKey "aircraftModel" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#aircraftName> a owl:DatatypeProperty ;
+    rdfs:label "飞机名称" ;
+    onto:propertyKey "aircraftName" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#aircraftOperator> a owl:DatatypeProperty ;
+    rdfs:label "运营或管理单位" ;
+    onto:propertyKey "aircraftOperator" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#aircraftRecordStatus> a owl:DatatypeProperty ;
+    rdfs:label "记录状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "aircraftRecordStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> .
+
+<http://platform.local/onto/target-records#aircraftRegistration> a owl:DatatypeProperty ;
+    rdfs:label "登记标识" ;
+    onto:propertyKey "aircraftRegistration" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#aircraftUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "aircraftUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#AircraftTarget> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#alertAssessmentAssessedAt> a owl:DatatypeProperty ;
+    rdfs:label "研判时间" ;
+    onto:propertyKey "alertAssessmentAssessedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#alertAssessmentCategory> a owl:DatatypeProperty ;
+    rdfs:label "研判类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "alertAssessmentCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> .
+
+<http://platform.local/onto/target-records#alertAssessmentConclusion> a owl:DatatypeProperty ;
+    rdfs:label "研判结论" ;
+    onto:propertyKey "alertAssessmentConclusion" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertAssessmentConfidence> a owl:DatatypeProperty ;
+    rdfs:label "结论置信度" ;
+    onto:propertyKey "alertAssessmentConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#alertAssessmentEvidenceSummary> a owl:DatatypeProperty ;
+    rdfs:label "证据摘要" ;
+    onto:propertyKey "alertAssessmentEvidenceSummary" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertAssessmentId> a owl:DatatypeProperty ;
+    rdfs:label "告警研判ID" ;
+    onto:propertyKey "alertAssessmentId" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertAssessmentReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "alertAssessmentReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> .
+
+<http://platform.local/onto/target-records#alertAssessmentReviewer> a owl:DatatypeProperty ;
+    rdfs:label "审核人员" ;
+    onto:propertyKey "alertAssessmentReviewer" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertAssessmentTitle> a owl:DatatypeProperty ;
+    rdfs:label "研判标题" ;
+    onto:propertyKey "alertAssessmentTitle" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertAssessment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertRuleCategory> a owl:DatatypeProperty ;
+    rdfs:label "规则类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "alertRuleCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> .
+
+<http://platform.local/onto/target-records#alertRuleDescription> a owl:DatatypeProperty ;
+    rdfs:label "规则说明" ;
+    onto:propertyKey "alertRuleDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertRuleEnabled> a owl:DatatypeProperty ;
+    rdfs:label "是否启用" ;
+    onto:propertyKey "alertRuleEnabled" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range xsd:boolean .
+
+<http://platform.local/onto/target-records#alertRuleId> a owl:DatatypeProperty ;
+    rdfs:label "告警规则ID" ;
+    onto:propertyKey "alertRuleId" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertRuleName> a owl:DatatypeProperty ;
+    rdfs:label "规则名称" ;
+    onto:propertyKey "alertRuleName" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertRuleOwner> a owl:DatatypeProperty ;
+    rdfs:label "维护人员" ;
+    onto:propertyKey "alertRuleOwner" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#alertRuleReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "alertRuleReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> .
+
+<http://platform.local/onto/target-records#alertRuleUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "alertRuleUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#alertRuleVersion> a owl:DatatypeProperty ;
+    rdfs:label "规则版本" ;
+    onto:propertyKey "alertRuleVersion" ;
+    rdfs:domain <http://platform.local/onto/target-records#AlertRule> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#capabilityImpactAnalyzedAt> a owl:DatatypeProperty ;
+    rdfs:label "分析时间" ;
+    onto:propertyKey "capabilityImpactAnalyzedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#capabilityImpactCategory> a owl:DatatypeProperty ;
+    rdfs:label "分析类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "capabilityImpactCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> .
+
+<http://platform.local/onto/target-records#capabilityImpactConclusion> a owl:DatatypeProperty ;
+    rdfs:label "分析结论" ;
+    onto:propertyKey "capabilityImpactConclusion" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#capabilityImpactConfidence> a owl:DatatypeProperty ;
+    rdfs:label "结论置信度" ;
+    onto:propertyKey "capabilityImpactConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#capabilityImpactEvidenceSummary> a owl:DatatypeProperty ;
+    rdfs:label "证据摘要" ;
+    onto:propertyKey "capabilityImpactEvidenceSummary" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#capabilityImpactId> a owl:DatatypeProperty ;
+    rdfs:label "能力影响威胁分析ID" ;
+    onto:propertyKey "capabilityImpactId" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#capabilityImpactReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "capabilityImpactReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> .
+
+<http://platform.local/onto/target-records#capabilityImpactSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "capabilityImpactSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#capabilityImpactTitle> a owl:DatatypeProperty ;
+    rdfs:label "分析标题" ;
+    onto:propertyKey "capabilityImpactTitle" ;
+    rdfs:domain <http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#electronicActivityCategory> a owl:DatatypeProperty ;
+    rdfs:label "活动类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "electronicActivityCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> .
+
+<http://platform.local/onto/target-records#electronicActivityConfidence> a owl:DatatypeProperty ;
+    rdfs:label "记录置信度" ;
+    onto:propertyKey "electronicActivityConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#electronicActivityDescription> a owl:DatatypeProperty ;
+    rdfs:label "活动描述" ;
+    onto:propertyKey "electronicActivityDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#electronicActivityEndAt> a owl:DatatypeProperty ;
+    rdfs:label "结束时间" ;
+    onto:propertyKey "electronicActivityEndAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#electronicActivityId> a owl:DatatypeProperty ;
+    rdfs:label "电子目标活动ID" ;
+    onto:propertyKey "electronicActivityId" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#electronicActivityName> a owl:DatatypeProperty ;
+    rdfs:label "活动名称" ;
+    onto:propertyKey "electronicActivityName" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#electronicActivityRecordStatus> a owl:DatatypeProperty ;
+    rdfs:label "记录状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "electronicActivityRecordStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> .
+
+<http://platform.local/onto/target-records#electronicActivitySource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "electronicActivitySource" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#electronicActivityStartAt> a owl:DatatypeProperty ;
+    rdfs:label "开始时间" ;
+    onto:propertyKey "electronicActivityStartAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#ElectronicTargetActivity> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#emitterActivityCategory> a owl:DatatypeProperty ;
+    rdfs:label "活动类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "emitterActivityCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> .
+
+<http://platform.local/onto/target-records#emitterActivityConfidence> a owl:DatatypeProperty ;
+    rdfs:label "记录置信度" ;
+    onto:propertyKey "emitterActivityConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#emitterActivityDescription> a owl:DatatypeProperty ;
+    rdfs:label "活动描述" ;
+    onto:propertyKey "emitterActivityDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#emitterActivityEndAt> a owl:DatatypeProperty ;
+    rdfs:label "结束时间" ;
+    onto:propertyKey "emitterActivityEndAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#emitterActivityId> a owl:DatatypeProperty ;
+    rdfs:label "辐射源活动ID" ;
+    onto:propertyKey "emitterActivityId" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#emitterActivityName> a owl:DatatypeProperty ;
+    rdfs:label "活动名称" ;
+    onto:propertyKey "emitterActivityName" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#emitterActivitySource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "emitterActivitySource" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#emitterActivitySourceLabel> a owl:DatatypeProperty ;
+    rdfs:label "辐射源资料标识" ;
+    onto:propertyKey "emitterActivitySourceLabel" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#emitterActivityStartAt> a owl:DatatypeProperty ;
+    rdfs:label "开始时间" ;
+    onto:propertyKey "emitterActivityStartAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#EmitterActivity> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#equipmentCatalogNumber> a owl:DatatypeProperty ;
+    rdfs:label "目录编号" ;
+    onto:propertyKey "equipmentCatalogNumber" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#equipmentCategory> a owl:DatatypeProperty ;
+    rdfs:label "装备类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "equipmentCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> .
+
+<http://platform.local/onto/target-records#equipmentDescription> a owl:DatatypeProperty ;
+    rdfs:label "装备概述" ;
+    onto:propertyKey "equipmentDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#equipmentId> a owl:DatatypeProperty ;
+    rdfs:label "武器装备ID" ;
+    onto:propertyKey "equipmentId" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#equipmentManufacturer> a owl:DatatypeProperty ;
+    rdfs:label "制造单位" ;
+    onto:propertyKey "equipmentManufacturer" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#equipmentModel> a owl:DatatypeProperty ;
+    rdfs:label "装备型号" ;
+    onto:propertyKey "equipmentModel" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#equipmentName> a owl:DatatypeProperty ;
+    rdfs:label "装备名称" ;
+    onto:propertyKey "equipmentName" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#equipmentSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "equipmentSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#equipmentUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "equipmentUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#WeaponEquipment> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#eventCategory> a owl:DatatypeProperty ;
+    rdfs:label "事件类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "eventCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#eventConfidence> a owl:DatatypeProperty ;
+    rdfs:label "记录置信度" ;
+    onto:propertyKey "eventConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#eventDescription> a owl:DatatypeProperty ;
+    rdfs:label "事件描述" ;
+    onto:propertyKey "eventDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventEndAt> a owl:DatatypeProperty ;
+    rdfs:label "结束时间" ;
+    onto:propertyKey "eventEndAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#eventId> a owl:DatatypeProperty ;
+    rdfs:label "事件ID" ;
+    onto:propertyKey "eventId" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventMatchingAnalyzedAt> a owl:DatatypeProperty ;
+    rdfs:label "分析时间" ;
+    onto:propertyKey "eventMatchingAnalyzedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#eventMatchingCategory> a owl:DatatypeProperty ;
+    rdfs:label "匹配类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "eventMatchingCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> .
+
+<http://platform.local/onto/target-records#eventMatchingConclusion> a owl:DatatypeProperty ;
+    rdfs:label "匹配结论" ;
+    onto:propertyKey "eventMatchingConclusion" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventMatchingConfidence> a owl:DatatypeProperty ;
+    rdfs:label "匹配置信度" ;
+    onto:propertyKey "eventMatchingConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#eventMatchingEvidenceSummary> a owl:DatatypeProperty ;
+    rdfs:label "证据摘要" ;
+    onto:propertyKey "eventMatchingEvidenceSummary" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventMatchingId> a owl:DatatypeProperty ;
+    rdfs:label "事件匹配分析ID" ;
+    onto:propertyKey "eventMatchingId" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventMatchingReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "eventMatchingReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> .
+
+<http://platform.local/onto/target-records#eventMatchingReviewer> a owl:DatatypeProperty ;
+    rdfs:label "审核人员" ;
+    onto:propertyKey "eventMatchingReviewer" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventMatchingTitle> a owl:DatatypeProperty ;
+    rdfs:label "匹配分析标题" ;
+    onto:propertyKey "eventMatchingTitle" ;
+    rdfs:domain <http://platform.local/onto/target-records#EventMatchingAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventName> a owl:DatatypeProperty ;
+    rdfs:label "事件名称" ;
+    onto:propertyKey "eventName" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "eventSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#eventStartAt> a owl:DatatypeProperty ;
+    rdfs:label "开始时间" ;
+    onto:propertyKey "eventStartAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#eventStatus> a owl:DatatypeProperty ;
+    rdfs:label "记录状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "eventStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#Event> .
+
+<http://platform.local/onto/target-records#frequencyAnalysisAnalyzedAt> a owl:DatatypeProperty ;
+    rdfs:label "分析时间" ;
+    onto:propertyKey "frequencyAnalysisAnalyzedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#frequencyAnalysisCategory> a owl:DatatypeProperty ;
+    rdfs:label "分析类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "frequencyAnalysisCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> .
+
+<http://platform.local/onto/target-records#frequencyAnalysisConclusion> a owl:DatatypeProperty ;
+    rdfs:label "分析结论" ;
+    onto:propertyKey "frequencyAnalysisConclusion" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#frequencyAnalysisConfidence> a owl:DatatypeProperty ;
+    rdfs:label "结论置信度" ;
+    onto:propertyKey "frequencyAnalysisConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#frequencyAnalysisEvidenceSummary> a owl:DatatypeProperty ;
+    rdfs:label "证据摘要" ;
+    onto:propertyKey "frequencyAnalysisEvidenceSummary" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#frequencyAnalysisId> a owl:DatatypeProperty ;
+    rdfs:label "用频参数威胁分析ID" ;
+    onto:propertyKey "frequencyAnalysisId" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#frequencyAnalysisParameterDescription> a owl:DatatypeProperty ;
+    rdfs:label "参数资料概述" ;
+    onto:propertyKey "frequencyAnalysisParameterDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#frequencyAnalysisReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "frequencyAnalysisReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> .
+
+<http://platform.local/onto/target-records#frequencyAnalysisTitle> a owl:DatatypeProperty ;
+    rdfs:label "分析标题" ;
+    onto:propertyKey "frequencyAnalysisTitle" ;
+    rdfs:domain <http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#groundTargetAdministrativeArea> a owl:DatatypeProperty ;
+    rdfs:label "所属行政区域" ;
+    onto:propertyKey "groundTargetAdministrativeArea" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#groundTargetCategory> a owl:DatatypeProperty ;
+    rdfs:label "目标类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "groundTargetCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> .
+
+<http://platform.local/onto/target-records#groundTargetDescription> a owl:DatatypeProperty ;
+    rdfs:label "目标描述" ;
+    onto:propertyKey "groundTargetDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#groundTargetId> a owl:DatatypeProperty ;
+    rdfs:label "地面固定目标ID" ;
+    onto:propertyKey "groundTargetId" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#groundTargetName> a owl:DatatypeProperty ;
+    rdfs:label "地面目标名称" ;
+    onto:propertyKey "groundTargetName" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#groundTargetRecordStatus> a owl:DatatypeProperty ;
+    rdfs:label "记录状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "groundTargetRecordStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> .
+
+<http://platform.local/onto/target-records#groundTargetSiteLabel> a owl:DatatypeProperty ;
+    rdfs:label "场所资料标识" ;
+    onto:propertyKey "groundTargetSiteLabel" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#groundTargetSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "groundTargetSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#groundTargetUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "groundTargetUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#GroundFixedTarget> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#radarModelCategory> a owl:DatatypeProperty ;
+    rdfs:label "雷达类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "radarModelCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> .
+
+<http://platform.local/onto/target-records#radarModelDescription> a owl:DatatypeProperty ;
+    rdfs:label "型号概述" ;
+    onto:propertyKey "radarModelDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarModelDesignation> a owl:DatatypeProperty ;
+    rdfs:label "型号代号" ;
+    onto:propertyKey "radarModelDesignation" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarModelId> a owl:DatatypeProperty ;
+    rdfs:label "雷达型号ID" ;
+    onto:propertyKey "radarModelId" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarModelManufacturer> a owl:DatatypeProperty ;
+    rdfs:label "制造单位" ;
+    onto:propertyKey "radarModelManufacturer" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarModelName> a owl:DatatypeProperty ;
+    rdfs:label "雷达型号名称" ;
+    onto:propertyKey "radarModelName" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarModelSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "radarModelSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarModelUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "radarModelUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#radarModelVersion> a owl:DatatypeProperty ;
+    rdfs:label "资料版本" ;
+    onto:propertyKey "radarModelVersion" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarModel> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarPerformanceCategory> a owl:DatatypeProperty ;
+    rdfs:label "性能资料类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "radarPerformanceCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> .
+
+<http://platform.local/onto/target-records#radarPerformanceDescription> a owl:DatatypeProperty ;
+    rdfs:label "性能概述" ;
+    onto:propertyKey "radarPerformanceDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarPerformanceDocumentNumber> a owl:DatatypeProperty ;
+    rdfs:label "资料编号" ;
+    onto:propertyKey "radarPerformanceDocumentNumber" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarPerformanceId> a owl:DatatypeProperty ;
+    rdfs:label "雷达战技性能ID" ;
+    onto:propertyKey "radarPerformanceId" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarPerformanceName> a owl:DatatypeProperty ;
+    rdfs:label "性能资料名称" ;
+    onto:propertyKey "radarPerformanceName" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarPerformancePublishedAt> a owl:DatatypeProperty ;
+    rdfs:label "发布日期" ;
+    onto:propertyKey "radarPerformancePublishedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#radarPerformanceReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "radarPerformanceReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> .
+
+<http://platform.local/onto/target-records#radarPerformanceSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "radarPerformanceSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarPerformanceVersion> a owl:DatatypeProperty ;
+    rdfs:label "资料版本" ;
+    onto:propertyKey "radarPerformanceVersion" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTechnicalPerformance> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarTargetCategory> a owl:DatatypeProperty ;
+    rdfs:label "目标类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "radarTargetCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> .
+
+<http://platform.local/onto/target-records#radarTargetConfidence> a owl:DatatypeProperty ;
+    rdfs:label "记录置信度" ;
+    onto:propertyKey "radarTargetConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#radarTargetDescription> a owl:DatatypeProperty ;
+    rdfs:label "目标描述" ;
+    onto:propertyKey "radarTargetDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarTargetId> a owl:DatatypeProperty ;
+    rdfs:label "雷达目标ID" ;
+    onto:propertyKey "radarTargetId" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarTargetName> a owl:DatatypeProperty ;
+    rdfs:label "雷达目标名称" ;
+    onto:propertyKey "radarTargetName" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarTargetRecordStatus> a owl:DatatypeProperty ;
+    rdfs:label "记录状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "radarTargetRecordStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> .
+
+<http://platform.local/onto/target-records#radarTargetRegistryCode> a owl:DatatypeProperty ;
+    rdfs:label "登记编号" ;
+    onto:propertyKey "radarTargetRegistryCode" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarTargetSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "radarTargetSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#radarTargetUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "radarTargetUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#RadarTarget> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#regionAdministrativeArea> a owl:DatatypeProperty ;
+    rdfs:label "行政归属" ;
+    onto:propertyKey "regionAdministrativeArea" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#regionCategory> a owl:DatatypeProperty ;
+    rdfs:label "区域类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "regionCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> .
+
+<http://platform.local/onto/target-records#regionCode> a owl:DatatypeProperty ;
+    rdfs:label "区域编码" ;
+    onto:propertyKey "regionCode" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#regionDescription> a owl:DatatypeProperty ;
+    rdfs:label "区域说明" ;
+    onto:propertyKey "regionDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#regionId> a owl:DatatypeProperty ;
+    rdfs:label "区域ID" ;
+    onto:propertyKey "regionId" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#regionName> a owl:DatatypeProperty ;
+    rdfs:label "区域名称" ;
+    onto:propertyKey "regionName" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#regionSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "regionSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#regionUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "regionUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#regionVersion> a owl:DatatypeProperty ;
+    rdfs:label "资料版本" ;
+    onto:propertyKey "regionVersion" ;
+    rdfs:domain <http://platform.local/onto/target-records#Region> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#seaAirActivityCategory> a owl:DatatypeProperty ;
+    rdfs:label "活动类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "seaAirActivityCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> .
+
+<http://platform.local/onto/target-records#seaAirActivityConfidence> a owl:DatatypeProperty ;
+    rdfs:label "记录置信度" ;
+    onto:propertyKey "seaAirActivityConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#seaAirActivityDescription> a owl:DatatypeProperty ;
+    rdfs:label "活动描述" ;
+    onto:propertyKey "seaAirActivityDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#seaAirActivityDomain> a owl:DatatypeProperty ;
+    rdfs:label "所属领域" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "seaAirActivityDomain" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> .
+
+<http://platform.local/onto/target-records#seaAirActivityEndAt> a owl:DatatypeProperty ;
+    rdfs:label "结束时间" ;
+    onto:propertyKey "seaAirActivityEndAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#seaAirActivityId> a owl:DatatypeProperty ;
+    rdfs:label "海空目标活动ID" ;
+    onto:propertyKey "seaAirActivityId" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#seaAirActivityName> a owl:DatatypeProperty ;
+    rdfs:label "活动名称" ;
+    onto:propertyKey "seaAirActivityName" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#seaAirActivitySource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "seaAirActivitySource" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#seaAirActivityStartAt> a owl:DatatypeProperty ;
+    rdfs:label "开始时间" ;
+    onto:propertyKey "seaAirActivityStartAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#SeaAirTargetActivity> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#shipCategory> a owl:DatatypeProperty ;
+    rdfs:label "舰船类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "shipCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> .
+
+<http://platform.local/onto/target-records#shipDescription> a owl:DatatypeProperty ;
+    rdfs:label "目标描述" ;
+    onto:propertyKey "shipDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#shipId> a owl:DatatypeProperty ;
+    rdfs:label "舰船目标ID" ;
+    onto:propertyKey "shipId" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#shipModel> a owl:DatatypeProperty ;
+    rdfs:label "舰船型号" ;
+    onto:propertyKey "shipModel" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#shipName> a owl:DatatypeProperty ;
+    rdfs:label "舰船名称" ;
+    onto:propertyKey "shipName" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#shipOperator> a owl:DatatypeProperty ;
+    rdfs:label "运营或管理单位" ;
+    onto:propertyKey "shipOperator" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#shipRegistryCode> a owl:DatatypeProperty ;
+    rdfs:label "登记标识" ;
+    onto:propertyKey "shipRegistryCode" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#shipSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "shipSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#shipUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "shipUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#ShipTarget> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#spatialAnalysisAnalyzedAt> a owl:DatatypeProperty ;
+    rdfs:label "分析时间" ;
+    onto:propertyKey "spatialAnalysisAnalyzedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#spatialAnalysisCategory> a owl:DatatypeProperty ;
+    rdfs:label "分析类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "spatialAnalysisCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> .
+
+<http://platform.local/onto/target-records#spatialAnalysisConclusion> a owl:DatatypeProperty ;
+    rdfs:label "分析结论" ;
+    onto:propertyKey "spatialAnalysisConclusion" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#spatialAnalysisConfidence> a owl:DatatypeProperty ;
+    rdfs:label "结论置信度" ;
+    onto:propertyKey "spatialAnalysisConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#spatialAnalysisEvidenceSummary> a owl:DatatypeProperty ;
+    rdfs:label "证据摘要" ;
+    onto:propertyKey "spatialAnalysisEvidenceSummary" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#spatialAnalysisId> a owl:DatatypeProperty ;
+    rdfs:label "平台空间威胁分析ID" ;
+    onto:propertyKey "spatialAnalysisId" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#spatialAnalysisReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "spatialAnalysisReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> .
+
+<http://platform.local/onto/target-records#spatialAnalysisSpatialDescription> a owl:DatatypeProperty ;
+    rdfs:label "空间资料概述" ;
+    onto:propertyKey "spatialAnalysisSpatialDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#spatialAnalysisTitle> a owl:DatatypeProperty ;
+    rdfs:label "分析标题" ;
+    onto:propertyKey "spatialAnalysisTitle" ;
+    rdfs:domain <http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#targetAnalysisAnalyzedAt> a owl:DatatypeProperty ;
+    rdfs:label "分析时间" ;
+    onto:propertyKey "targetAnalysisAnalyzedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#targetAnalysisCategory> a owl:DatatypeProperty ;
+    rdfs:label "分析类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "targetAnalysisCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> .
+
+<http://platform.local/onto/target-records#targetAnalysisConclusion> a owl:DatatypeProperty ;
+    rdfs:label "分析结论" ;
+    onto:propertyKey "targetAnalysisConclusion" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#targetAnalysisConfidence> a owl:DatatypeProperty ;
+    rdfs:label "结论置信度" ;
+    onto:propertyKey "targetAnalysisConfidence" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range xsd:float .
+
+<http://platform.local/onto/target-records#targetAnalysisEvidenceSummary> a owl:DatatypeProperty ;
+    rdfs:label "证据摘要" ;
+    onto:propertyKey "targetAnalysisEvidenceSummary" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#targetAnalysisId> a owl:DatatypeProperty ;
+    rdfs:label "目标威胁分析ID" ;
+    onto:propertyKey "targetAnalysisId" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#targetAnalysisReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "targetAnalysisReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> .
+
+<http://platform.local/onto/target-records#targetAnalysisSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "targetAnalysisSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#targetAnalysisTitle> a owl:DatatypeProperty ;
+    rdfs:label "分析标题" ;
+    onto:propertyKey "targetAnalysisTitle" ;
+    rdfs:domain <http://platform.local/onto/target-records#TargetThreatAnalysis> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#workingModeCategory> a owl:DatatypeProperty ;
+    rdfs:label "模式类别" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "workingModeCategory" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#workingModeCode> a owl:DatatypeProperty ;
+    rdfs:label "模式编码" ;
+    onto:propertyKey "workingModeCode" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#workingModeDescription> a owl:DatatypeProperty ;
+    rdfs:label "模式概述" ;
+    onto:propertyKey "workingModeDescription" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#workingModeId> a owl:DatatypeProperty ;
+    rdfs:label "工作模式ID" ;
+    onto:propertyKey "workingModeId" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#workingModeName> a owl:DatatypeProperty ;
+    rdfs:label "模式名称" ;
+    onto:propertyKey "workingModeName" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#workingModeReviewStatus> a owl:DatatypeProperty ;
+    rdfs:label "审核状态" ;
+    onto:dataType "enum" ;
+    onto:propertyKey "workingModeReviewStatus" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> .
+
+<http://platform.local/onto/target-records#workingModeSource> a owl:DatatypeProperty ;
+    rdfs:label "资料来源" ;
+    onto:propertyKey "workingModeSource" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#workingModeUpdatedAt> a owl:DatatypeProperty ;
+    rdfs:label "更新时间" ;
+    onto:propertyKey "workingModeUpdatedAt" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range xsd:dateTime .
+
+<http://platform.local/onto/target-records#workingModeVersion> a owl:DatatypeProperty ;
+    rdfs:label "资料版本" ;
+    onto:propertyKey "workingModeVersion" ;
+    rdfs:domain <http://platform.local/onto/target-records#WorkingMode> ;
+    rdfs:range xsd:string .
+
+<http://platform.local/onto/target-records#AlertRule> a owl:Class ;
+    rdfs:label "告警规则" ;
+    onto:primaryKey "alertRuleId" ;
+    onto:titleProperty "alertRuleName" ;
+    onto:typeKey "AlertRule" ;
+    rdfs:comment "登记告警规则的元数据和版本信息，不定义具体触发条件。" .
+
+<http://platform.local/onto/target-records#EventMatchingAnalysis> a owl:Class ;
+    rdfs:label "事件匹配分析" ;
+    onto:primaryKey "eventMatchingId" ;
+    onto:titleProperty "eventMatchingTitle" ;
+    onto:typeKey "EventMatchingAnalysis" ;
+    rdfs:comment "记录事件文档之间的关联审核及匹配结论。" .
+
+<http://platform.local/onto/target-records#GroundFixedTarget> a owl:Class ;
+    rdfs:label "地面固定目标" ;
+    onto:primaryKey "groundTargetId" ;
+    onto:titleProperty "groundTargetName" ;
+    onto:typeKey "GroundFixedTarget" ;
+    rdfs:comment "记录地面固定目标的分类和资料信息。" .
+
+<http://platform.local/onto/target-records#AircraftTarget> a owl:Class ;
+    rdfs:label "飞机目标" ;
+    onto:primaryKey "aircraftId" ;
+    onto:titleProperty "aircraftName" ;
+    onto:typeKey "AircraftTarget" ;
+    rdfs:comment "记录飞机目标的基础标识、类别及资料状态。" .
+
+<http://platform.local/onto/target-records#CapabilityImpactThreatAnalysis> a owl:Class ;
+    rdfs:label "能力影响威胁分析" ;
+    onto:primaryKey "capabilityImpactId" ;
+    onto:titleProperty "capabilityImpactTitle" ;
+    onto:typeKey "CapabilityImpactThreatAnalysis" ;
+    rdfs:comment "保存能力影响分析的文档分类、定性结论及审核信息。" .
+
+<http://platform.local/onto/target-records#FrequencyParameterThreatAnalysis> a owl:Class ;
+    rdfs:label "用频参数威胁分析" ;
+    onto:primaryKey "frequencyAnalysisId" ;
+    onto:titleProperty "frequencyAnalysisTitle" ;
+    onto:typeKey "FrequencyParameterThreatAnalysis" ;
+    rdfs:comment "登记用频相关分析文档的摘要、证据及审核结果，不定义实际频率或分析算法。" .
+
+<http://platform.local/onto/target-records#PlatformSpatialThreatAnalysis> a owl:Class ;
+    rdfs:label "平台空间威胁分析" ;
+    onto:primaryKey "spatialAnalysisId" ;
+    onto:titleProperty "spatialAnalysisTitle" ;
+    onto:typeKey "PlatformSpatialThreatAnalysis" ;
+    rdfs:comment "登记空间相关分析资料的文档分类、定性结论及审核信息。" .
+
+<http://platform.local/onto/target-records#SeaAirTargetActivity> a owl:Class ;
+    rdfs:label "海空目标活动" ;
+    onto:primaryKey "seaAirActivityId" ;
+    onto:titleProperty "seaAirActivityName" ;
+    onto:typeKey "SeaAirTargetActivity" ;
+    rdfs:comment "记录海空目标历史活动及文档化描述。" .
+
+<http://platform.local/onto/target-records#ShipTarget> a owl:Class ;
+    rdfs:label "舰船目标" ;
+    onto:primaryKey "shipId" ;
+    onto:titleProperty "shipName" ;
+    onto:typeKey "ShipTarget" ;
+    rdfs:comment "记录舰船目标基础标识、类别及资料状态。" .
+
+<http://platform.local/onto/target-records#ElectronicTargetActivity> a owl:Class ;
+    rdfs:label "电子目标活动" ;
+    onto:primaryKey "electronicActivityId" ;
+    onto:titleProperty "electronicActivityName" ;
+    onto:typeKey "ElectronicTargetActivity" ;
+    rdfs:comment "保存电子目标活动的历史记录与来源信息。" .
+
+<http://platform.local/onto/target-records#EmitterActivity> a owl:Class ;
+    rdfs:label "辐射源活动" ;
+    onto:primaryKey "emitterActivityId" ;
+    onto:titleProperty "emitterActivityName" ;
+    onto:typeKey "EmitterActivity" ;
+    rdfs:comment "保存辐射源活动记录的非实时描述与证据来源。" .
+
+<http://platform.local/onto/target-records#RadarTechnicalPerformance> a owl:Class ;
+    rdfs:label "雷达战技性能" ;
+    onto:primaryKey "radarPerformanceId" ;
+    onto:titleProperty "radarPerformanceName" ;
+    onto:typeKey "RadarTechnicalPerformance" ;
+    rdfs:comment "登记雷达性能资料的类别、版本、来源和非量化概述。" .
+
+<http://platform.local/onto/target-records#TargetThreatAnalysis> a owl:Class ;
+    rdfs:label "目标威胁分析" ;
+    onto:primaryKey "targetAnalysisId" ;
+    onto:titleProperty "targetAnalysisTitle" ;
+    onto:typeKey "TargetThreatAnalysis" ;
+    rdfs:comment "归档目标相关分析资料及审核结论。" .
+
+<http://platform.local/onto/target-records#TypicalActivityPosition> a owl:Class ;
+    rdfs:label "典型活动阵位" ;
+    onto:primaryKey "activityPositionId" ;
+    onto:titleProperty "activityPositionName" ;
+    onto:typeKey "TypicalActivityPosition" ;
+    rdfs:comment "登记历史活动阵位的资料索引与概述，不保存具体坐标或部署方案。" .
+
+<http://platform.local/onto/target-records#AlertAssessment> a owl:Class ;
+    rdfs:label "告警研判" ;
+    onto:primaryKey "alertAssessmentId" ;
+    onto:titleProperty "alertAssessmentTitle" ;
+    onto:typeKey "AlertAssessment" ;
+    rdfs:comment "记录告警研判过程的文档化结论、审核状态与证据摘要。" .
+
+<http://platform.local/onto/target-records#RadarModel> a owl:Class ;
+    rdfs:label "雷达型号" ;
+    onto:primaryKey "radarModelId" ;
+    onto:titleProperty "radarModelName" ;
+    onto:typeKey "RadarModel" ;
+    rdfs:comment "登记雷达型号目录及其基本资料。" .
+
+<http://platform.local/onto/target-records#RadarTarget> a owl:Class ;
+    rdfs:label "雷达目标" ;
+    onto:primaryKey "radarTargetId" ;
+    onto:titleProperty "radarTargetName" ;
+    onto:typeKey "RadarTarget" ;
+    rdfs:comment "记录雷达目标基础标识、类别及资料状态。" .
+
+<http://platform.local/onto/target-records#WorkingMode> a owl:Class ;
+    rdfs:label "工作模式" ;
+    onto:primaryKey "workingModeId" ;
+    onto:titleProperty "workingModeName" ;
+    onto:typeKey "WorkingMode" ;
+    rdfs:comment "登记工作模式的名称、类别与文档说明。" .
+
+<http://platform.local/onto/target-records#WeaponEquipment> a owl:Class ;
+    rdfs:label "武器装备" ;
+    onto:primaryKey "equipmentId" ;
+    onto:titleProperty "equipmentName" ;
+    onto:typeKey "WeaponEquipment" ;
+    rdfs:comment "登记装备目录基础信息及资料出处。" .
+
+<http://platform.local/onto/target-records#Region> a owl:Class ;
+    rdfs:label "区域" ;
+    onto:primaryKey "regionId" ;
+    onto:titleProperty "regionName" ;
+    onto:typeKey "Region" ;
+    rdfs:comment "记录区域目录、行政归属及描述信息。" .
+
+<http://platform.local/onto/target-records#Event> a owl:Class ;
+    rdfs:label "事件" ;
+    onto:primaryKey "eventId" ;
+    onto:titleProperty "eventName" ;
+    onto:typeKey "Event" ;
+    rdfs:comment "记录事件的基本信息、时间及文档来源。" .
+

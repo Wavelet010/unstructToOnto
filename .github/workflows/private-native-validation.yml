@@ -1,0 +1,72 @@
+name: Private native build validation
+# Explicit owner-run only. Never run private checkout with PR-supplied code.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Validation level (no private artifacts are uploaded)
+        type: choice
+        options:
+          - stage
+          - webui
+          - image
+        default: webui
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check configured read access
+        env:
+          TOKEN: ${{ secrets.LIGHTRAG_READ_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "Configure a read-only token for the pinned private LightRAG repo." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: Wavelet010/lightrag-edp
+          ref: 47f67ae9dd9c20542e4fb772cf8779b953c25c3a
+          token: ${{ secrets.LIGHTRAG_READ_TOKEN }}
+          path: upstream/lightrag-edp
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply actual complete patch chain in isolated stage
+        run: |
+          if python scripts/stage-offline.py "$RUNNER_TEMP/native-stage" --arch amd64 >"$RUNNER_TEMP/native-validation.log" 2>&1; then
+            echo "Validation step passed"
+          else
+            echo "Validation step failed. Reproduce locally for detailed private-source diagnostics." >&2
+            exit 1
+          fi
+      - uses: oven-sh/setup-bun@v2
+        if: inputs.mode == 'webui'
+      - name: Native TypeScript and Vite build
+        if: inputs.mode == 'webui'
+        run: |
+          if bash scripts/build-webui.sh >"$RUNNER_TEMP/native-validation.log" 2>&1; then
+            echo "Validation step passed"
+          else
+            echo "Validation step failed. Reproduce locally for detailed private-source diagnostics." >&2
+            exit 1
+          fi
+      - name: Full native image and network-disabled checks
+        if: inputs.mode == 'image'
+        run: |
+          if bash scripts/build-offline.sh "$RUNNER_TEMP/offline-bundle" >"$RUNNER_TEMP/native-validation.log" 2>&1; then
+            echo "Validation step passed"
+          else
+            echo "Validation step failed. Reproduce locally for detailed private-source diagnostics." >&2
+            exit 1
+          fi
+      # The repository is public. Do not publish private source, built image,
+      # compiled JS, logs as artifacts, or a registry image.

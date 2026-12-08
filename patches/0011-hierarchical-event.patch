@@ -1,0 +1,227 @@
+diff --git a/fixed-pkg/lightrag/lightrag/edp/chunk_strategy_s.py b/fixed-pkg/lightrag/lightrag/edp/chunk_strategy_s.py
+--- a/fixed-pkg/lightrag/lightrag/edp/chunk_strategy_s.py
++++ b/fixed-pkg/lightrag/lightrag/edp/chunk_strategy_s.py
+@@ -56,24 +56,8 @@
+     if not content or not content.strip():
+         return []
+ 
+-    headings = _parse_headings(content)
+-
+-    # Apply per-pattern absolute level overrides (profile config).
+-    if heading_levels:
+-        for h in headings:
+-            lv = heading_levels.get(h.tag)
+-            if lv is not None:
+-                if h.tag == "decimal":
+-                    # decimal_base: level of "1." (default 3).
+-                    # Original level = dots + 3, so dots = level - 3.
+-                    dots = h.level - 3
+-                    h.level = max(1, min(6, lv + dots))
+-                else:
+-                    h.level = max(1, min(6, lv))
+-
+-    # Filter by max heading level (deeper headings become body text)
+-    if max_heading_level is not None and max_heading_level > 0:
+-        headings = [h for h in headings if h.level <= max_heading_level]
++    headings = resolve_structure_headings(content, heading_levels=heading_levels,
++                                          max_heading_level=max_heading_level)
+ 
+     # Edge-case: no headings at all — treat whole text as one leaf.
+     if not headings:
+@@ -165,6 +149,32 @@
+                  tag=c.pattern_tag, full_text=c.full_text)
+         for c in candidates
+     ]
++
++
++def resolve_structure_headings(
++    content: str, *, heading_levels: dict[str, int] | None = None,
++    max_heading_level: int | None = None,
++) -> list[_Heading]:
++    """Shared heading parsing and profile-level overrides for S and H."""
++    headings = _parse_headings(content)
++
++    # Apply per-pattern absolute level overrides (profile config).
++    if heading_levels:
++        for h in headings:
++            lv = heading_levels.get(h.tag)
++            if lv is not None:
++                if h.tag == "decimal":
++                    # decimal_base: level of "1." (default 3).
++                    # Original level = dots + 3, so dots = level - 3.
++                    dots = h.level - 3
++                    h.level = max(1, min(6, lv + dots))
++                else:
++                    h.level = max(1, min(6, lv))
++
++    # Filter by max heading level (deeper headings become body text)
++    if max_heading_level is not None and max_heading_level > 0:
++        headings = [h for h in headings if h.level <= max_heading_level]
++    return headings
+ 
+ 
+ def _build_section_tree(
+diff --git a/fixed-pkg/lightrag/lightrag/pipeline.py b/fixed-pkg/lightrag/lightrag/pipeline.py
+--- a/fixed-pkg/lightrag/lightrag/pipeline.py
++++ b/fixed-pkg/lightrag/lightrag/pipeline.py
+@@ -2306,7 +2306,20 @@
+                                 pass
+ 
+                         doc_title = (content_data or {}).get("title", "")
+-                        chunking_result = chunking_by_structure(
++                        event_boundaries = s_opts.pop("event_boundaries", False)
++                        selected_chunker = chunking_by_structure
++                        if event_boundaries:
++                            from unstruct_to_onto.hybrid_chunking import chunking_by_hierarchical_event
++                            selected_chunker = chunking_by_hierarchical_event
++                            # Avoid splitting H again after its exact span validation.
++                            if self.embedding_token_limit and self.embedding_token_limit > 0:
++                                s_chunk_size = min(s_chunk_size, self.embedding_token_limit)
++                            s_opts["chunk_overlap_token_size"] = min(
++                                s_opts.get("chunk_overlap_token_size", 0), s_chunk_size - 1
++                            )
++                        # Embedding mode belongs to the existing context builder, not the chunker.
++                        embedding_mode = s_opts.pop("embedding_mode", None)
++                        chunking_result = selected_chunker(
+                             self.tokenizer,
+                             content,
+                             s_chunk_size,
+@@ -2451,6 +2464,9 @@
+                                         if mk not in ch:
+                                             ch[mk] = mv
+ 
++                            if embedding_mode in ("raw", "rich", "compact"):
++                                ctx_cfg.mode = embedding_mode
++
+                             # Context: build embedding_text AFTER metadata is
+                             # available (compact mode reads metadata fields).
+                             chunking_result = enrich_chunks_with_context(
+@@ -2685,7 +2701,10 @@
+                         "F",
+                         "R",
+                         "V",
+-                    }
++                    } or (
++                        doc_process_opts.chunking == "S"
++                        and bool((chunk_opts.get("structure_aware") or {}).get("event_boundaries"))
++                    )
+                 else:
+                     from lightrag.chunker import chunking_by_token_size
+ 
+@@ -2698,6 +2717,11 @@
+ 
+                     backfill_chunk_sidecars(chunking_result, blocks_path)
+ 
++                # Preserve only exact parsed-source offsets (native private span
++                # is dropped by the original storage builder). Never invent page
++                # coordinates or offsets for generated multimodal text.
++                from unstruct_to_onto.hybrid_chunking import retain_exact_source_spans
++                retain_exact_source_spans(chunking_result, content)
+                 chunks = build_chunks_dict_from_chunking_result(
+                     chunking_result, doc_id=doc_id, file_path=file_path
+                 )
+diff --git a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+--- a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
++++ b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+@@ -251,6 +251,7 @@
+     "semantic_vector",
+     "paragraph_semantic",
+     "structure_aware",
++    "hierarchical_event",
+ ]
+ 
+ 
+@@ -367,12 +368,18 @@
+     pass
+ 
+ 
++class HierarchicalEventChunkParams(_OverlapChunkParams):
++    """H: heading-bounded events with native recursive splitting."""
++    max_heading_level: Optional[int] = Field(default=None, ge=1, le=6)
++
++
+ _CHUNKING_PARAMS_MODEL: dict[str, type[_StrictChunkParams]] = {
+     "fixed_token": FixedTokenChunkParams,
+     "recursive_character": RecursiveCharacterChunkParams,
+     "semantic_vector": SemanticVectorChunkParams,
+     "paragraph_semantic": ParagraphSemanticChunkParams,
+     "structure_aware": StructureAwareChunkParams,
++    "hierarchical_event": HierarchicalEventChunkParams,
+ }
+ 
+ 
+@@ -1867,6 +1874,7 @@
+     "semantic_vector": PROCESS_OPTION_CHUNK_VECTOR,
+     "paragraph_semantic": PROCESS_OPTION_CHUNK_PARAGRAH,
+     "structure_aware": PROCESS_OPTION_CHUNK_STRUCTURE,
++    "hierarchical_event": PROCESS_OPTION_CHUNK_STRUCTURE,
+ }
+ 
+ 
+@@ -1910,6 +1918,11 @@
+     )
+     strategy_key = chunk_strategy_key(process_options)
+     chunk_options[strategy_key].update(chunking.params)
++    if chunking.strategy == "hierarchical_event":
++        chunk_options[strategy_key]["event_boundaries"] = True
++        chunk_options[strategy_key].setdefault("chunk_overlap_token_size", 0)
++    elif chunking.strategy == "structure_aware":
++        chunk_options[strategy_key].pop("event_boundaries", None)
+     _validate_effective_chunk_overlap(chunk_options, strategy_key, chunking.strategy)
+     _validate_effective_semantic_amount(chunk_options, strategy_key)
+     return process_options, chunk_options
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+@@ -166,6 +166,7 @@
+   | 'semantic_vector'
+   | 'paragraph_semantic'
+   | 'structure_aware'
++  | 'hierarchical_event'
+ 
+ export type TextChunkingConfig = {
+   strategy: TextChunkingStrategy
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+@@ -145,7 +145,7 @@
+         }
+         const chunkingConfig = { strategy: chunkingStrategy, params: chunkingParams }
+         const chunkingJson = JSON.stringify(chunkingConfig)
+-        const effectiveProfile = chunkingStrategy === 'structure_aware' ? profileName : undefined
++        const effectiveProfile = ['structure_aware','hierarchical_event'].includes(chunkingStrategy) ? (profileName || undefined) : undefined
+ 
+         // Upload files in sequence, not parallel
+         for (const file of sortedFiles) {
+@@ -302,6 +302,7 @@
+               onChange={(e) => {
+                 setChunkingStrategy(e.target.value as TextChunkingStrategy)
+                 setProfileName('')
++                setChunkingParamsJson('')
+               }}
+               disabled={isUploading}
+               className="border-input bg-background ring-offset-background focus:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+@@ -311,12 +312,13 @@
+               <option value="semantic_vector">{t('documentPanel.uploadDocuments.strategy.semantic_vector')}</option>
+               <option value="paragraph_semantic">{t('documentPanel.uploadDocuments.strategy.paragraph_semantic')}</option>
+               <option value="structure_aware">{t('documentPanel.uploadDocuments.strategy.structure_aware')}</option>
++              <option value="hierarchical_event">H · 层次化事件分块</option>
+             </select>
+           </div>
+ 
+           <div className={cn(
+             'flex items-center gap-2',
+-            (chunkingStrategy === 'recursive_character' || chunkingStrategy === 'semantic_vector') ? '' : 'hidden'
++            (['recursive_character','semantic_vector','hierarchical_event'].includes(chunkingStrategy)) ? '' : 'hidden'
+           )}>
+             <label className="text-sm font-medium whitespace-nowrap">
+               {t('documentPanel.uploadDocuments.chunkingParams')}
+@@ -333,7 +335,7 @@
+ 
+           <div className={cn(
+             'flex items-center gap-2',
+-            chunkingStrategy === 'structure_aware' ? '' : 'hidden'
++            ['structure_aware','hierarchical_event'].includes(chunkingStrategy) ? '' : 'hidden'
+           )}>
+             <label className="text-sm font-medium whitespace-nowrap">
+               {t('documentPanel.uploadDocuments.parserProfile')}

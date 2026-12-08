@@ -1,0 +1,259 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+@@ -547,7 +547,14 @@
+   }
+ )
+ 
+-// API methods
++// API methods
++// Ontology review uses the same authenticated Axios instance and token renewal.
++export const ontologyReviewRequest = async <T = unknown>(method: 'GET' | 'POST' | 'PUT', url: string, data?: unknown): Promise<T> => {
++  if (!url.startsWith('/ontology/')) throw new Error('Invalid ontology API path')
++  const response = await axiosInstance.request<T>({ method, url, data })
++  return response.data
++}
++
+ export const queryGraphs = async (
+   label: string,
+   maxDepth: number,
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -14,7 +14,8 @@
+ import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/components/ui/Card'
+ import EmptyCard from '@/components/ui/EmptyCard'
+ import Checkbox from '@/components/ui/Checkbox'
+-import UploadDocumentsDialog from '@/components/documents/UploadDocumentsDialog'
++import UploadDocumentsDialog from '@/components/documents/UploadDocumentsDialog'
++import OntologyReviewDialog from '@/components/documents/OntologyReviewDialog'
+ import ClearDocumentsDialog from '@/components/documents/ClearDocumentsDialog'
+ import DeleteDocumentsDialog from '@/components/documents/DeleteDocumentsDialog'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -1684,7 +1685,8 @@
+                                   )
+                                 })()}
+ 
+-                                {hasDocumentDetails(doc) && <DocumentStatusDetailsDialog doc={doc} />}
++                                {hasDocumentDetails(doc) && <DocumentStatusDetailsDialog doc={doc} />}
++                                {doc.status === 'processed' && doc.metadata?.skip_kg === true && <OntologyReviewDialog docId={doc.id} fileName={doc.file_path} />}
+                               </div>
+                             </TableCell>
+                             <TableCell>{doc.content_length ?? '-'}</TableCell>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -0,0 +1,212 @@
++import { useState } from 'react'
++import Button from '@/components/ui/Button'
++import Checkbox from '@/components/ui/Checkbox'
++import PaginationControls from '@/components/ui/PaginationControls'
++import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog'
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++
++type Ref = { profile_id: string; version: string }
++type Scope = { ontology_id: string; version: string }
++type Selection = Scope & { classes: { uri: string; attributes: string[] }[]; relations: string[] }
++type Definition = { uri: string; labels: { value: string; lang?: string }[]; domain?: string; range?: string; comment?: string }
++type SchemaSummary = Scope & { matchable: boolean }
++type Schema = Scope & { classes: Record<string, Definition>; datatype_properties: Record<string, Definition>; object_properties: Record<string, Definition> }
++type Profile = Ref & { eligible: boolean; config: { name: string; ontologies: Selection[]; extraction_instruction: string; scope_policy: string } }
++type Session = { review_id: string; scope: Scope[]; config: { mode: string }; created_at: string }
++type Candidate = { rank: number; uri: string; ontology_id: string; element_type: string; score: number; above_threshold: boolean; embedding_text: string }
++type ProfileCandidate = Ref & { name: string; rank: number; score: number; above_threshold: boolean; components: Record<string, number | null> }
++type Assignment = { origin: string; profile: Ref | null; selections: Selection[]; extraction_instruction: string; excluded_examples: { id: string; reason: string }[] }
++type Review = { chunk_id: string; revision: number; state: 'pending' | 'draft' | 'confirmed' | 'skipped'; locked: boolean; assignment: Assignment | null; candidates: { ontology: { candidates: Candidate[] }; profiles: { candidates: ProfileCandidate[] } } | null }
++type Row = { chunk: { chunk_id: string; content: string; chunk_order_index?: number; heading_breadcrumb?: string; sidecar?: unknown }; review: Review }
++type Page = { total: number; chunks: Row[] }
++type Mode = 'hybrid' | 'ontology' | 'profile' | 'fixed'
++const modes: { value: Mode; label: string }[] = [{ value: 'hybrid', label: '本体与预设联合匹配' }, { value: 'ontology', label: '自动本体匹配' }, { value: 'profile', label: '自动预设匹配' }, { value: 'fixed', label: '固定预设' }]
++const statuses = { pending: '待匹配/待选择', draft: '待确认', confirmed: '已确认', skipped: '已跳过' }
++const enc = encodeURIComponent
++const label = (d: Definition) => d.labels.find(x => x.lang === 'zh')?.value || d.labels[0]?.value || d.uri
++const local = (uri: string) => uri.split(/[#/]/).pop() || uri
++const ref = (p: Profile): Ref => ({ profile_id: p.profile_id, version: p.version })
++const eligible = (p: Profile, scope: Scope[]) => p.eligible && p.config.ontologies.every(o => scope.some(s => s.ontology_id === o.ontology_id && s.version === o.version))
++
++// Only new domain interaction. Dialog/Table/Checkbox/Button/Select/pagination and
++// authenticated Axios client remain the original LightRAG implementations.
++export default function OntologyReviewDialog({ docId, fileName }: { docId: string; fileName: string }) {
++  const [open, setOpen] = useState(false)
++  const [busy, setBusy] = useState(false)
++  const [error, setError] = useState('')
++  const [catalog, setCatalog] = useState<SchemaSummary[]>([])
++  const [profiles, setProfiles] = useState<Profile[]>([])
++  const [sessions, setSessions] = useState<Session[]>([])
++  const [session, setSession] = useState<Session | null>(null)
++  const [scopeIds, setScopeIds] = useState<string[]>([])
++  const [mode, setMode] = useState<Mode>('hybrid')
++  const [fixed, setFixed] = useState('')
++  const [schemas, setSchemas] = useState<Schema[]>([])
++  const [page, setPage] = useState<Page>({ total: 0, chunks: [] })
++  const [pageNo, setPageNo] = useState(1)
++  const [pageSize, setPageSize] = useState(10)
++  const [focused, setFocused] = useState('')
++  const [checked, setChecked] = useState<string[]>([])
++  const [preset, setPreset] = useState('')
++  const [draft, setDraft] = useState<Selection[] | null>(null)
++  const [keepProfile, setKeepProfile] = useState(false)
++  const docPath = '/ontology/documents/' + enc(docId) + '/reviews'
++  const path = (s: Session) => '/ontology/reviews/' + enc(s.review_id)
++  const current = page.chunks.find(r => r.chunk.chunk_id === focused)
++  const activeProfiles = profiles.filter(p => eligible(p, session?.scope ?? catalog.filter(s => scopeIds.includes(s.ontology_id))))
++  const chosen = activeProfiles.find(p => p.profile_id === preset)
++  const fixedProfile = activeProfiles.find(p => p.profile_id === fixed)
++  const toggle = (xs: string[], value: string, yes: boolean) => yes ? Array.from(new Set([...xs, value])) : xs.filter(x => x !== value)
++
++  async function run(fn: () => Promise<void>) {
++    if (busy) return
++    setBusy(true); setError('')
++    try { await fn() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
++  }
++  async function loadCatalog() {
++    const [c, p, s] = await Promise.all([
++      request<SchemaSummary[]>('GET', '/ontology/schemas'),
++      request<Profile[]>('GET', '/ontology/profiles'),
++      request<Session[]>('GET', docPath)
++    ])
++    setCatalog(c); setProfiles(p); setSessions(s)
++    return s
++  }
++  async function loadPage(s: Session, n: number, size: number, preserve = '') {
++    const result = await request<Page>('GET', path(s) + '/chunks?offset=' + ((n - 1) * size) + '&limit=' + size)
++    setPage(result); setPageNo(n); setPageSize(size); setChecked([]); setDraft(null)
++    setFocused(result.chunks.some(r => r.chunk.chunk_id === preserve) ? preserve : result.chunks[0]?.chunk.chunk_id ?? '')
++  }
++  async function selectSession(s: Session) {
++    setSession(null); setSchemas([]); setPage({ total: 0, chunks: [] })
++    const defs = await Promise.all(s.scope.map(o => request<Schema>('GET', '/ontology/schemas/' + enc(o.ontology_id) + '?version=' + enc(o.version))))
++    await loadPage(s, 1, pageSize)
++    setSchemas(defs); setSession(s); setPreset('')
++  }
++  function changeOpen(next: boolean) {
++    if (busy) return
++    setOpen(next)
++    if (next) void run(async () => {
++      setSession(null); setPage({ total: 0, chunks: [] }); setScopeIds([]); setFixed('')
++      const list = await loadCatalog()
++      if (list.length) await selectSession(list[0])
++    })
++  }
++  async function create() {
++    const s = await request<Session>('POST', docPath, { ontology_ids: scopeIds, mode, fixed_profile: mode === 'fixed' && fixedProfile ? ref(fixedProfile) : null })
++    setSessions(await request<Session[]>('GET', docPath))
++    await selectSession(s)
++  }
++  async function reload() {
++    await loadCatalog()
++    if (session) await loadPage(session, pageNo, pageSize, focused)
++  }
++  async function act(action: string, extra: object = {}) {
++    if (!session || !current) return
++    await request<Review>('PUT', path(session) + '/chunks/' + enc(current.chunk.chunk_id), { action, expected_revision: current.review.revision, ...extra })
++    await loadPage(session, pageNo, pageSize, focused)
++  }
++  async function batch(kind: 'match' | 'apply-profile', ids: string[]) {
++    if (!session) return
++    const selected = page.chunks.filter(r => ids.includes(r.chunk.chunk_id)).map(r => ({ chunk_id: r.chunk.chunk_id, expected_revision: r.review.revision }))
++    if (kind === 'match' && selected.length > 20) throw new Error('每次最多匹配20块，请分批选择。')
++    if (kind === 'apply-profile' && !chosen) return
++    await request('POST', path(session) + '/' + kind, { chunks: selected, ...(kind === 'apply-profile' && chosen ? { profile: ref(chosen) } : {}) })
++    await loadPage(session, pageNo, pageSize, focused)
++  }
++  function modify(schema: Schema, fn: (s: Selection) => Selection) {
++    setDraft(previous => {
++      const next = [...(previous ?? [])]
++      const index = next.findIndex(s => s.ontology_id === schema.ontology_id)
++      const updated = fn(index >= 0 ? next[index] : { ontology_id: schema.ontology_id, version: schema.version, classes: [], relations: [] })
++      if (index >= 0) next[index] = updated
++      else next.push(updated)
++      return next
++    })
++  }
++  const editSelection = () => {
++    setDraft(structuredClone(current?.review.assignment?.selections ?? []))
++    setKeepProfile(!!current?.review.assignment?.profile)
++  }
++  const chosenRows = page.chunks.filter(r => checked.includes(r.chunk.chunk_id))
++  const matchable = (r: Review) => !r.locked && r.state !== 'confirmed' && r.state !== 'skipped' && !r.assignment?.origin.startsWith('manual')
++  const canEdit = !!current && !current.review.locked && !busy
++
++  return <Dialog open={open} onOpenChange={changeOpen}>
++    <DialogTrigger asChild><Button variant="outline" size="sm">本体匹配审核</Button></DialogTrigger>
++    <DialogContent className="w-[96vw] max-w-[96vw] max-h-[90vh] overflow-y-auto">
++      <DialogHeader><DialogTitle>本体匹配审核</DialogTitle><DialogDescription>{fileName} · {docId}</DialogDescription></DialogHeader>
++      {error && <p role="alert" className="whitespace-pre-wrap break-all text-destructive">{error}</p>}
++      <div className="flex flex-wrap items-center gap-2">
++        <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
++        <div className="w-80"><Select value={session?.review_id ?? ''} disabled={busy} onValueChange={v => void run(async () => { const s = sessions.find(x => x.review_id === v); if (s) await selectSession(s) })}><SelectTrigger><SelectValue placeholder="选择历史审核任务" /></SelectTrigger><SelectContent>{sessions.map(s => <SelectItem key={s.review_id} value={s.review_id}>{s.config.mode} · {s.created_at} · {s.review_id.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
++        <Button variant="outline" size="sm" disabled={busy} onClick={() => { setSession(null); setScopeIds([]); setFixed(''); setDraft(null); setPreset('') }}>新建独立审核</Button>
++      </div>
++      {!session ? <section className="space-y-3 rounded border p-3">
++        <h3 className="font-medium">授权本体范围</h3>
++        {catalog.filter(s => s.matchable).map(s => <label key={s.ontology_id} className="flex gap-2 items-center"><Checkbox disabled={busy} checked={scopeIds.includes(s.ontology_id)} onCheckedChange={v => { setScopeIds(toggle(scopeIds, s.ontology_id, v === true)); setFixed('') }} />{s.ontology_id} · {s.version.slice(0,10)}</label>)}
++        {!catalog.some(s => s.matchable) && <p>没有可用本体，请先通过本体管理 API 上传 TTL。</p>}
++        <div className="w-72"><Select value={mode} disabled={busy} onValueChange={v => setMode(v as Mode)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{modes.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent></Select></div>
++        {mode === 'fixed' && <div className="w-80"><Select value={fixed} disabled={busy} onValueChange={setFixed}><SelectTrigger><SelectValue placeholder="选择固定预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name}</SelectItem>)}</SelectContent></Select></div>}
++        <Button disabled={busy || !scopeIds.length || (mode === 'fixed' && !fixedProfile)} onClick={() => void run(create)}>创建审核任务</Button>
++      </section> : <>
++        <p className="text-sm break-all">任务 {session.review_id} · {session.config.mode} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</p>
++        <div className="flex flex-wrap items-center gap-2">
++          <div className="w-80"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择全部授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
++          <Button size="sm" disabled={!canEdit || !chosen} onClick={() => void run(() => act('profile', { profile: ref(chosen!) }))}>应用到当前块</Button>
++          <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中块 ({checked.length})</Button>
++          <Button size="sm" variant="outline" disabled={busy || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
++        </div>
++        <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
++          <div className="min-w-0 space-y-2">
++            <Table><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>
++            {page.chunks.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
++              <TableCell><Checkbox disabled={busy || r.review.locked} checked={checked.includes(r.chunk.chunk_id)} onCheckedChange={v => setChecked(toggle(checked, r.chunk.chunk_id, v === true))} /></TableCell>
++              <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={() => { setFocused(r.chunk.chunk_id); setDraft(null) }}>块 {(r.chunk.chunk_order_index ?? 0) + 1}</Button><div className="text-xs break-all">{r.chunk.content.slice(0,80)}</div></TableCell>
++              <TableCell>{statuses[r.review.state]}{r.review.locked ? ' · 锁定' : ''}</TableCell>
++            </TableRow>)}</TableBody></Table>
++            <PaginationControls compact currentPage={pageNo} totalPages={Math.max(1, Math.ceil(page.total / pageSize))} pageSize={pageSize} totalCount={page.total} isLoading={busy}
++              onPageChange={n => void run(() => loadPage(session, n, pageSize))}
++              onPageSizeChange={n => void run(() => loadPage(session, 1, Math.min(n,100)))} />
++          </div>
++          {current && <section className="min-w-0 space-y-3">
++            <div className="rounded border p-3"><h3 className="font-medium">原始文本块</h3><p className="text-xs text-muted-foreground break-all">{current.chunk.chunk_id} · revision {current.review.revision} · {current.chunk.heading_breadcrumb}</p><pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto">{current.chunk.content}</pre></div>
++            <div className="flex flex-wrap gap-2">
++              <Button size="sm" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('recommended_profile'))}>采用推荐预设</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('auto'))}>恢复自动建议</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
++              <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>确认</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip'))}>跳过</Button>
++              <Button size="sm" variant="outline" disabled={busy || (!current.review.locked && !['confirmed','skipped'].includes(current.review.state))} onClick={() => void run(() => act(current.review.locked ? 'unlock' : 'lock'))}>{current.review.locked ? '解锁' : '锁定'}</Button>
++            </div>
++            <h3 className="font-medium">本体原始候选</h3>
++            {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>元素/类型</TableHead><TableHead>余弦分数</TableHead><TableHead>阈值</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.ontology.candidates.map(c => <TableRow key={c.rank}><TableCell className="break-all" title={c.embedding_text}>{c.ontology_id} · {local(c.uri)} · {c.element_type}</TableCell><TableCell>{c.score.toFixed(4)}</TableCell><TableCell>{c.above_threshold ? '通过' : '未通过'}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-sm text-muted-foreground">尚未计算本体候选。</p>}
++            <h3 className="font-medium">预设原始候选</h3>
++            {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>模式</TableHead><TableHead>综合分数</TableHead><TableHead>分项</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.profiles.candidates.map(c => <TableRow key={c.profile_id}><TableCell>{c.name}</TableCell><TableCell>{c.score.toFixed(4)} · {c.above_threshold ? '通过' : '未通过'}</TableCell><TableCell>{Object.entries(c.components).map(([key,v]) => key + ': ' + (v?.toFixed(3) ?? '无')).join(' / ')}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-sm text-muted-foreground">尚未计算预设候选。</p>}
++            <div className="rounded border p-3 space-y-2"><h3 className="font-medium">最终抽取范围（{statuses[current.review.state]}）</h3>
++              {current.review.assignment ? <>{current.review.assignment.selections.map(s => <div key={s.ontology_id}><strong>{s.ontology_id}</strong><ul className="list-disc pl-5 text-sm">{s.classes.map(c => <li key={c.uri}>{local(c.uri)}：{c.attributes.map(local).join('、') || '无属性'}</li>)}</ul><p className="text-sm">关系：{s.relations.map(local).join('、') || '无'}</p></div>)}<p className="whitespace-pre-wrap text-sm">{current.review.assignment.extraction_instruction}</p>{current.review.assignment.excluded_examples.map(e => <p key={e.id} className="text-sm text-muted-foreground">排除示例 {e.id}：{e.reason}</p>)}</> : <p>尚无抽取配置。</p>}
++            </div>
++            {draft && <div className="rounded border p-3 space-y-3">
++              <h3 className="font-medium">人工配置：完整授权本体</h3><p className="text-xs text-muted-foreground">后端校验类、属性、关系及方向；修改只影响当前块，不改原预设。</p>
++              {current.review.assignment?.profile && <label className="flex items-center gap-2"><Checkbox disabled={busy} checked={keepProfile} onCheckedChange={v => setKeepProfile(v === true)} />保留当前预设规则及兼容示例</label>}
++              {schemas.map(schema => { const sel = draft.find(s => s.ontology_id === schema.ontology_id)
++                return <details key={schema.ontology_id} open className="border rounded p-2"><summary>{schema.ontology_id}</summary>
++                  {Object.values(schema.classes).map(c => { const item = sel?.classes.find(x => x.uri === c.uri)
++                    return <div key={c.uri} className="mt-2"><label className="flex items-center gap-2"><Checkbox disabled={busy} checked={!!item} onCheckedChange={v => modify(schema, s => ({ ...s, classes: v === true ? [...s.classes,{uri:c.uri,attributes:[]}] : s.classes.filter(x => x.uri !== c.uri) }))} />{label(c)} <span className="text-xs break-all">{c.uri}</span></label>
++                    {item && <div className="pl-6">{Object.values(schema.datatype_properties).map(a => <label key={a.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={busy} checked={item.attributes.includes(a.uri)} onCheckedChange={v => modify(schema,s => ({ ...s, classes:s.classes.map(x => x.uri === c.uri ? { ...x, attributes:toggle(x.attributes,a.uri,v === true) } : x) }))} />{label(a)}（domain: {a.domain || '未定义'}）</label>)}</div>}</div> })}
++                  <h4 className="mt-3 font-medium">对象关系</h4>{Object.values(schema.object_properties).map(r => <label key={r.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={busy} checked={!!sel?.relations.includes(r.uri)} onCheckedChange={v => modify(schema,s => ({ ...s, relations:toggle(s.relations,r.uri,v === true) }))} />{label(r)} · {r.domain || '*'} → {r.range || '*'}</label>)}
++                </details> })}
++              <Button disabled={busy || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
++              <Button variant="outline" disabled={busy} onClick={() => setDraft(null)}>取消修改</Button>
++            </div>}
++          </section>}
++        </div>
++      </>}
++    </DialogContent>
++  </Dialog>
++}

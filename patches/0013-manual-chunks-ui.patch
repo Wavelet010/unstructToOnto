@@ -1,0 +1,168 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -10,7 +10,8 @@
+ import OntologyExtractionPanel from './OntologyExtractionPanel'
+ import OntologyFusionPanel from './OntologyFusionPanel'
+ import OntologyScopeEditor, { type Scope, type Selection, type Definition } from './OntologyScopeEditor'
+-import OntologyJobPanel from './OntologyJobPanel'
++import OntologyJobPanel from './OntologyJobPanel'
++import OntologyChunkEditPanel from './OntologyChunkEditPanel'
+ 
+ type Ref = { profile_id: string; version: string }
+ type SchemaSummary = Scope & { matchable: boolean }
+@@ -22,7 +23,7 @@
+ type Assignment = { origin: string; profile: Ref | null; selections: Selection[]; extraction_instruction: string; excluded_examples: { id: string; reason: string }[] }
+ type Review = { chunk_id: string; revision: number; state: 'pending' | 'draft' | 'confirmed' | 'skipped'; locked: boolean; assignment: Assignment | null; candidates: { ontology: { candidates: Candidate[] }; profiles: { candidates: ProfileCandidate[] } } | null }
+ type Row = { chunk: { chunk_id: string; content: string; chunk_order_index?: number; heading_breadcrumb?: string; sidecar?: unknown }; review: Review }
+-type Page = { total: number; chunks: Row[] }
++type Page = { total: number; layout_revision?: number; chunks: Row[] }
+ type Mode = 'hybrid' | 'ontology' | 'profile' | 'fixed'
+ const modes: { value: Mode; label: string }[] = [{ value: 'hybrid', label: '本体与预设联合匹配' }, { value: 'ontology', label: '自动本体匹配' }, { value: 'profile', label: '自动预设匹配' }, { value: 'fixed', label: '固定预设' }]
+ const statuses = { pending: '待匹配/待选择', draft: '待确认', confirmed: '已确认', skipped: '已跳过' }
+@@ -156,13 +157,14 @@
+           <Button size="sm" variant="outline" disabled={busy || jobActive || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
+         </div>
+-        <OntologyJobPanel key={session.review_id} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
++        <OntologyJobPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
+-        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
++        <OntologyFusionPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
++        <OntologyChunkEditPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} disabled={busy||jobActive} selected={chosenRows.map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))} current={current&&!current.review.locked?{chunk_id:current.chunk.chunk_id,expected_revision:current.review.revision}:undefined} onApplied={async edit=>{await loadPage(session,Math.floor(edit.offset/pageSize)+1,pageSize,edit.replacement_chunk_ids[0]); await loadCatalog()}}/>
+         <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
+           <div className="min-w-0 space-y-2">
+             <Table><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>
+             {page.chunks.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
+               <TableCell><Checkbox disabled={busy} checked={checked.includes(r.chunk.chunk_id)} onCheckedChange={v => setChecked(toggle(checked, r.chunk.chunk_id, v === true))} /></TableCell>
+-              <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={() => { setFocused(r.chunk.chunk_id); setDraft(null) }}>块 {(r.chunk.chunk_order_index ?? 0) + 1}</Button><div className="text-xs break-all">{r.chunk.content.slice(0,80)}</div></TableCell>
++              <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={() => { setFocused(r.chunk.chunk_id); setDraft(null) }}>块 {(pageNo-1)*pageSize+page.chunks.indexOf(r)+1}</Button><div className="text-xs break-all">{r.chunk.content.slice(0,80)}</div></TableCell>
+               <TableCell>{statuses[r.review.state]}{r.review.locked ? ' · 锁定' : ''}</TableCell>
+             </TableRow>)}</TableBody></Table>
+             <PaginationControls compact currentPage={pageNo} totalPages={Math.max(1, Math.ceil(page.total / pageSize))} pageSize={pageSize} totalCount={page.total} isLoading={busy}
+@@ -170,7 +172,7 @@
+               onPageSizeChange={n => void run(() => loadPage(session, 1, Math.min(n,100)))} />
+           </div>
+           {current && <section className="min-w-0 space-y-3">
+-            <div className="rounded border p-3"><h3 className="font-medium">原始文本块</h3><p className="text-xs text-muted-foreground break-all">{current.chunk.chunk_id} · revision {current.review.revision} · {current.chunk.heading_breadcrumb}</p><pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto">{current.chunk.content}</pre></div>
++            <div className="rounded border p-3"><h3 className="font-medium">当前抽取文本块</h3><p className="text-xs text-muted-foreground break-all">{current.chunk.chunk_id.startsWith('manual-')?'人工修订 · ':'原生块 · '}{current.chunk.chunk_id} · revision {current.review.revision} · {current.chunk.heading_breadcrumb}</p><pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto">{current.chunk.content}</pre></div>
+             <div className="flex flex-wrap gap-2">
+               <Button size="sm" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
+               <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx
+@@ -0,0 +1,114 @@
++import { useRef, useState } from 'react'
++import Button from '@/components/ui/Button'
++import Textarea from '@/components/ui/Textarea'
++import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog'
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++
++type ChunkRef = { chunk_id: string; expected_revision: number }
++type Segment = { native_chunk_id: string; start: number; end: number; chunk_start: number; chunk_end: number; separator: string; document_start?: number; document_end?: number }
++type Preview = { text: string; preview_hash: string; layout_revision: number; offset: number; source_segments: Segment[] }
++type Edit = { layout_revision: number; offset: number; total: number; replacement_chunk_ids: string[]; new_chunk_ids: string[]; retired_chunk_ids: string[]; retained_chunk_ids: string[] }
++type History = Pick<Edit,'layout_revision'|'new_chunk_ids'|'retired_chunk_ids'|'retained_chunk_ids'> & { created_at: string }
++
++export default function OntologyChunkEditPanel({ reviewId, layoutRevision, selected, current, disabled, onApplied }: {
++  reviewId: string; layoutRevision: number; selected: ChunkRef[]; current?: ChunkRef
++  disabled: boolean; onApplied: (edit: Edit) => Promise<void>
++}) {
++  const [open,setOpen] = useState(false)
++  const [busy,setBusy] = useState(false)
++  const [error,setError] = useState('')
++  const [preview,setPreview] = useState<Preview|null>(null)
++  const [chosen,setChosen] = useState<ChunkRef[]>([])
++  const [cuts,setCuts] = useState<number[]>([])
++  const [history,setHistory] = useState<History[]|null>(null)
++  const [historyOffset,setHistoryOffset] = useState(0)
++  const textarea = useRef<HTMLTextAreaElement>(null)
++  const path = '/ontology/reviews/'+encodeURIComponent(reviewId)+'/chunk-edits'
++  const chars = Array.from(preview?.text ?? '')
++  const bounds = [0,...cuts,chars.length]
++  const pieces = bounds.slice(0,-1).map((a,i)=>{
++    const b=bounds[i+1]
++    const overlapping=(preview?.source_segments??[]).filter(m=>m.chunk_end>a && m.chunk_start<b)
++    // Only synthetic edge separators are discarded by the server; original whitespace stays.
++    return overlapping.length?chars.slice(Math.max(a,overlapping[0].chunk_start),
++      Math.min(b,overlapping[overlapping.length-1].chunk_end)).join(''):''
++  })
++  const stale = preview !== null && preview.layout_revision !== layoutRevision
++
++  async function run(fn:()=>Promise<void>) {
++    if (busy) return
++    setBusy(true); setError('')
++    try { await fn() } catch(e) { setError(errorMessage(e)) } finally { setBusy(false) }
++  }
++  async function begin(rows:ChunkRef[]) {
++    setOpen(true); setPreview(null); setHistory(null); setCuts([]); setChosen(rows)
++    await run(async()=> {
++      const value = await request<Preview>('POST',path+'/preview',{chunks:rows,expected_layout_revision:layoutRevision})
++      setPreview(value)
++    })
++  }
++  async function loadHistory(offset=0) {
++    setOpen(true); setPreview(null); setHistory(null)
++    await run(async()=> { setHistory(await request<History[]>('GET',path+'?offset='+offset+'&limit=20')); setHistoryOffset(offset) })
++  }
++  function addCut() {
++    if (!preview || !textarea.current) return
++    // textarea selection offsets are UTF-16; Python uses Unicode codepoints.
++    // Browser textarea normalizes CRLF/CR to LF, so map the cursor to the
++    // actual preview rather than treating UTF-16 or normalized offsets as source.
++    const target=textarea.current.selectionStart
++    let normalized=0, original=0
++    for (let i=0;i<chars.length && normalized<target;i++) {
++      const c=chars[i]
++      if(c==='\r' && chars[i+1]==='\n') { original+=2; normalized+=1; i++ }
++      else { original++; normalized+=c==='\r'?1:c.length }
++    }
++    if(normalized!==target || original<=0 || original>=chars.length || cuts.includes(original) || cuts.length>=31) return
++    setCuts(old=>[...old,original].sort((a,b)=>a-b))
++  }
++  async function apply() {
++    if (!preview || stale || disabled) return
++    if (!window.confirm('保存后仅变更块需重新匹配与抽取，旧结果保留在历史但不再导出。确认修改？')) return
++    await run(async()=> {
++      const edit=await request<Edit>('POST',path,{chunks:chosen,expected_layout_revision:preview.layout_revision,preview_hash:preview.preview_hash,cuts})
++      setPreview(null)
++      try { await onApplied(edit); setOpen(false) }
++      catch(e) { throw new Error("分块已保存，请关闭窗口并刷新审核页："+errorMessage(e)) }
++    })
++  }
++  return <div className="flex flex-wrap gap-2 items-center">
++    <Button variant="outline" size="sm" disabled={disabled||busy||!current} onClick={()=>void begin([current!])}>拆分当前块</Button>
++    <Button variant="outline" size="sm" disabled={disabled||busy||selected.length<2||selected.length>20} onClick={()=>void begin(selected)}>合并 / 调整选中块边界 ({selected.length})</Button>
++    <Button variant="outline" size="sm" disabled={busy} onClick={()=>void loadHistory()}>分块修订历史</Button>
++    <span className="text-xs text-muted-foreground">版本 {layoutRevision} · 原文不改写 · 同页勾选相邻块</span>
++    <Dialog open={open} onOpenChange={v=>{if(!busy)setOpen(v)}}>
++      <DialogContent className="max-w-5xl w-[92vw] max-h-[85vh] overflow-y-auto">
++        <DialogHeader><DialogTitle>{history?'分块修订历史':'人工分块'}</DialogTitle><DialogDescription>保留原 LightRAG 文本及证据映射，不直接修改原始存储。</DialogDescription></DialogHeader>
++        {error && <p role="alert" className="text-destructive break-words">{error}</p>}
++        {busy && <p>正在读取或保存…</p>}
++        {preview && <>
++          <p className="text-sm">在下方原文中点击光标位置，再按「添加切分点」。多块预览不添加切分点即合并；添加切分点可重新分配边界。不能直接改写文字。</p>
++          <Textarea ref={textarea} value={preview.text} readOnly className="h-52 whitespace-pre-wrap font-mono" aria-label="合并原文预览"/>
++          <div className="flex flex-wrap gap-2">
++            <Button size="sm" variant="outline" disabled={busy||stale||cuts.length>=31} onClick={addCut}>添加切分点</Button>
++            <Button size="sm" variant="outline" disabled={busy||!cuts.length} onClick={()=>setCuts([])}>清除切分点</Button>
++            {cuts.map(c=><Button key={c} size="sm" variant="outline" onClick={()=>setCuts(old=>old.filter(x=>x!==c))}>位置 {c} ×</Button>)}
++          </div>
++          <h3 className="font-medium">新分块预览（{pieces.length} 块）</h3>
++          <div className="grid gap-2 max-h-60 overflow-auto">{pieces.map((t,i)=><div className="border rounded p-2" key={bounds[i]}><div className="text-xs text-muted-foreground">第 {i+1} 块 · {Array.from(t).length} 字符</div><pre className="whitespace-pre-wrap break-words text-sm">{t}</pre></div>)}</div>
++          <h3 className="font-medium">原始来源切片</h3>
++          <div className="max-h-36 overflow-auto"><Table><TableHeader><TableRow><TableHead>原块 ID</TableHead><TableHead>原块内偏移</TableHead><TableHead>合并预览偏移</TableHead></TableRow></TableHeader><TableBody>{preview.source_segments.map((m,i)=><TableRow key={i}><TableCell className="break-all">{m.native_chunk_id}</TableCell><TableCell>{m.start}–{m.end}</TableCell><TableCell>{m.chunk_start}–{m.chunk_end}{m.separator?' · 前有人工分隔符':''}</TableCell></TableRow>)}</TableBody></Table></div>
++          {stale && <p role="alert">分块版本已变化，请关闭后重新预览。</p>}
++          <Button disabled={busy||disabled||stale||(!cuts.length&&chosen.length===1)||pieces.some(t=>!t.trim()||Array.from(t).length>32000)} onClick={()=>void apply()}>保存人工分块</Button>
++        </>}
++        {history && <>
++          <Table><TableHeader><TableRow><TableHead>版本/时间</TableHead><TableHead>退役原块</TableHead><TableHead>新增块</TableHead><TableHead>保留块</TableHead></TableRow></TableHeader><TableBody>{history.map(h=><TableRow key={h.layout_revision}><TableCell>{h.layout_revision} · {h.created_at}</TableCell><TableCell className="break-all">{h.retired_chunk_ids.join('、')}</TableCell><TableCell className="break-all">{h.new_chunk_ids.join('、')}</TableCell><TableCell className="break-all">{h.retained_chunk_ids.join('、')}</TableCell></TableRow>)}</TableBody></Table>
++          {!history.length&&<p>没有更多修订。</p>}
++          <div className="flex gap-2"><Button size="sm" variant="outline" disabled={busy||!historyOffset} onClick={()=>void loadHistory(Math.max(0,historyOffset-20))}>上一页</Button><Button size="sm" variant="outline" disabled={busy||history.length<20} onClick={()=>void loadHistory(historyOffset+20)}>下一页</Button></div>
++        </>}
++      </DialogContent>
++    </Dialog>
++  </div>
++}

@@ -1,0 +1,641 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+@@ -117,7 +117,7 @@
+           <Button size="sm" variant="outline" disabled={busy||!schema||dirty} onClick={()=>void run(loadTtl)}>打开原始 TTL</Button>
+           <Button size="sm" variant="outline" disabled={busy||!schema} onClick={()=>void run(async()=>{if(schema)downloadOntologyFile(id+'-'+schema.version.slice(0,12)+'.ttl',await request<string>('GET',root+'/'+enc(id)+'/ttl?version='+enc(schema.version)),'text/turtle')})}>下载原始版本</Button>
+           <Button size="sm" variant="outline" disabled={busy||!active} onClick={()=>void run(deactivate)}>停用</Button></div>
+-        <label className="text-sm">选择 .ttl 文件<Input key={editorKey} type="file" accept=".ttl,text/turtle" disabled={busy} onChange={e=>{const f=e.target.files?.[0]??null;setFile(f);setDirty(!!f||ttlLoaded)}}/></label>
++        <label className="text-sm">选择 .ttl 文件<Input key={editorKey} type="file" accept=".ttl,text/turtle" disabled={busy} onChange={e=>{const f=e.target.files?.[0]??null;setFile(f);if(f&&!id.trim()){const derived=f.name.replace(/\.ttl$/i,'').replace(/[^A-Za-z0-9_.-]+/g,'-').replace(/^[^A-Za-z0-9]+/,'').slice(0,80);if(derived)setId(derived)}setDirty(!!f||ttlLoaded)}}/></label>
+         {ttlLoaded&&<label className="text-sm">TTL 编辑（选择文件时优先上传文件）<Textarea rows={12} value={ttl} disabled={busy||!!file} onChange={e=>{setTtl(e.target.value);setDirty(true)}}/></label>}
+         <Button disabled={busy||!id.trim()||(!file&&!ttlLoaded)} onClick={()=>void run(save)}>{active?'发布版本':'上传 / 恢复版本'}</Button>
+         {!!versions.length&&<details><summary>历史版本（{versions.length}）</summary>{versions.map(v=><div key={v.version} className="flex items-center gap-2 text-xs break-all"><span>{v.version}{active?.version===v.version?' · 当前':''}</span><Button variant="ghost" size="sm" disabled={busy} onClick={()=>{if(mayDiscard())void run(()=>load(id,v.version))}}>查看</Button></div>)}</details>}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+@@ -82,7 +82,7 @@
+   }
+   async function execute(chunks:ChunkRevision[],force:boolean) {
+     setNotice('');setView(null)
+-    const attempts=await request<Attempt[]>('POST',root+'/extract',{chunks,force})
++    const attempts=await request<Attempt[]>('POST',root+'/extract',{chunks,force,allow_partial:!ready})
+     setNotice(attempts.map(a=>a.chunk_id+'：'+(labels[a.state]??a.state)).join('；'))
+     await read()
+   }
+@@ -92,13 +92,13 @@
+   return <section className="rounded border p-3 space-y-3">
+     <h3 className="font-medium">正式抽取与证据</h3>
+     {status&&<p className="text-sm">审核 {status.confirmed+status.skipped}/{status.total} · 当前完成 {status.current_complete}/{status.total}（含跳过） · 运行 {status.running_attempts} · 最新失败 {status.latest_failed}</p>}
+-    {!ready&&<p className="text-sm text-muted-foreground">所有文本块须确认或跳过后才可正式抽取。可先预览当前配置提示词。</p>}
++    {!ready&&<p className="text-sm text-muted-foreground">当前还有未审核块：已确认的单块/选中块可先行试抽验证效果，但完整归并与导出仍须全文档审核完成。</p>}
+     <div className="flex flex-wrap gap-2">
+       <Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(read)}>刷新状态</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!['draft','confirmed'].includes(state)} onClick={()=>void run(async()=>setPrompt(await request<Prompt>('GET',chunk+'/prompt')))}>查看实际提示词</Button>
+-      <Button size="sm" disabled={disabled||!ready||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],false))}>抽取当前块</Button>
+-      <Button size="sm" variant="outline" disabled={disabled||!ready||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],true))}>强制重抽当前块</Button>
+-      <Button size="sm" variant="outline" disabled={disabled||!ready||!batch.length||batch.length>8} onClick={()=>void run(()=>execute(batch,false))}>抽取已选就绪块 ({batch.length}/8)</Button>
++      <Button size="sm" disabled={disabled||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],false))}>{ready?'抽取当前块':'先行抽取当前块'}</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],true))}>强制重抽当前块</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!batch.length||batch.length>8} onClick={()=>void run(()=>execute(batch,false))}>{ready?'抽取已选就绪块':'先行抽取已选块'} ({batch.length}/8)</Button>
+     </div>
+     {busy&&<p className="text-sm">请求处理中；原模型队列负责并发与超时。</p>}
+     {error&&<p role="alert" className="text-sm text-destructive whitespace-pre-wrap break-all">{error}</p>}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -9,7 +9,7 @@
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+ import { errorMessage } from '@/lib/utils'
+ 
+-type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain_uris?:string[]; parent_uris?:string[] }
++type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain_uris?:string[]; parent_uris?:string[]; equivalent_uris?:string[] }
+ type Schema = { ontology_id:string;version:string;classes:Record<string,Definition>;datatype_properties:Record<string,Definition> }
+ type Rule = {ontology_id:string;version:string;class_uri:string;key_attributes:string[]}
+ type Evidence={quote:string;chunk_id:string;attempt_id:string;spans:{start:number;end:number}[]}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useState } from 'react'
++import { useEffect, useRef, useState } from 'react'
+ import Button from '@/components/ui/Button'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+@@ -10,13 +10,16 @@
+ const phases:Record<string,string>={queued:'排队',starting:'开始',matching:'匹配',confirming:'确认自动建议',review:'审核',extracting:'正式抽取',verifying:'完整性检查',done:'完成'}
+ const operations={match:'全量匹配待审核',extract:'抽取已审核文档',auto:'自动匹配并抽取'}
+ const activeState=(j:Job)=>['queued','running','cancel_requested'].includes(j.state)
+-export default function OntologyJobPanel({reviewId,reviewBusy,onActiveChange}:{reviewId:string;reviewBusy:boolean;onActiveChange:(v:boolean)=>void}) {
++export default function OntologyJobPanel({reviewId,reviewBusy,onActiveChange,onCompleted}:{reviewId:string;reviewBusy:boolean;onActiveChange:(v:boolean)=>void;onCompleted?:()=>void}) {
+   const root='/ontology/reviews/'+encodeURIComponent(reviewId)+'/jobs'
+   const [jobs,setJobs]=useState<Job[]>([])
+   const [busy,setBusy]=useState(false)
+   const [error,setError]=useState('')
+   const active=jobs.find(activeState)
+   const isActive=!!active
++  const wasActiveRef=useRef(false)
++  const onCompletedRef=useRef(onCompleted)
++  onCompletedRef.current=onCompleted
+   async function load(){setJobs(await request<Job[]>('GET',root))}
+   useEffect(()=>{
+     let mounted=true
+@@ -25,6 +28,8 @@
+   },[root,onActiveChange])
+   useEffect(()=>{
+     onActiveChange(isActive)
++    if(wasActiveRef.current&&!isActive){onCompletedRef.current?.()}
++    wasActiveRef.current=isActive
+     if(!isActive)return
+     let mounted=true
+     let inFlight=false
+@@ -49,7 +54,7 @@
+   const disabled=busy||reviewBusy
+   return <section className="rounded border p-3 space-y-2">
+     <h3 className="font-medium">文档级任务</h3>
+-    <p className="text-sm text-muted-foreground">任务保存在服务端；关闭页面不取消。批量匹配不会确认人工草稿；抽取复用当前成功块。任务结束后刷新审核列表。取消在批次边界生效，重启遗留任务可明确放弃后重试。</p>
++    <p className="text-sm text-muted-foreground">任务保存在服务端，关闭页面不取消；完成后将自动刷新审核列表。单块失败不中断后续块，成功结果自动保留，重试任务仅补跑失败或未完成块。</p>
+     <div className="flex flex-wrap gap-2">
+       <Button size="sm" disabled={disabled||isActive} onClick={()=>void run(()=>start('match'))}>全量匹配待审核</Button>
+       <Button size="sm" disabled={disabled||isActive} onClick={()=>void run(()=>start('extract'))}>抽取已审核文档</Button>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -35,11 +35,12 @@
+ 
+ // Only new domain interaction. Dialog/Table/Checkbox/Button/Select/pagination and
+ // authenticated Axios client remain the original LightRAG implementations.
+-export default function OntologyReviewDialog({ docId, fileName }: { docId: string; fileName: string }) {
++export default function OntologyReviewDialog({ docId, fileName, onClosed }: { docId: string; fileName: string; onClosed?: () => void }) {
+   const [open, setOpen] = useState(false)
+   const [busy, setBusy] = useState(false)
+   const [jobActive, setJobActive] = useState(false)
+   const [error, setError] = useState('')
++  const [notice, setNotice] = useState('')
+   const [catalog, setCatalog] = useState<SchemaSummary[]>([])
+   const [profiles, setProfiles] = useState<Profile[]>([])
+   const [sessions, setSessions] = useState<Session[]>([])
+@@ -51,6 +52,7 @@
+   const [page, setPage] = useState<Page>({ total: 0, chunks: [] })
+   const [pageNo, setPageNo] = useState(1)
+   const [pageSize, setPageSize] = useState(10)
++  const [stateFilter, setStateFilter] = useState<'all' | 'pending' | 'draft' | 'confirmed' | 'skipped'>('all')
+   const [focused, setFocused] = useState('')
+   const [checked, setChecked] = useState<string[]>([])
+   const [preset, setPreset] = useState('')
+@@ -58,15 +60,16 @@
+   const [keepProfile, setKeepProfile] = useState(false)
+   const docPath = '/ontology/documents/' + enc(docId) + '/reviews'
+   const path = (s: Session) => '/ontology/reviews/' + enc(s.review_id)
++  const visibleRows = stateFilter === 'all' ? page.chunks : page.chunks.filter(r => r.review.state === stateFilter)
+   const current = page.chunks.find(r => r.chunk.chunk_id === focused)
+   const activeProfiles = profiles.filter(p => eligible(p, session?.scope ?? catalog.filter(s => scopeIds.includes(s.ontology_id))))
+   const chosen = activeProfiles.find(p => p.profile_id === preset)
+   const fixedProfile = activeProfiles.find(p => p.profile_id === fixed)
+   const toggle = (xs: string[], value: string, yes: boolean) => yes ? Array.from(new Set([...xs, value])) : xs.filter(x => x !== value)
+ 
+-  async function run(fn: () => Promise<void>) {
++  async function run(fn: () => Promise<unknown>) {
+     if (busy) return
+-    setBusy(true); setError('')
++    setBusy(true); setError(''); setNotice('')
+     try { await fn() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+   }
+   async function loadCatalog() {
+@@ -82,9 +85,10 @@
+     const result = await request<Page>('GET', path(s) + '/chunks?offset=' + ((n - 1) * size) + '&limit=' + size)
+     setPage(result); setPageNo(n); setPageSize(size); setChecked([]); setDraft(null)
+     setFocused(result.chunks.some(r => r.chunk.chunk_id === preserve) ? preserve : result.chunks[0]?.chunk.chunk_id ?? '')
++    return result
+   }
+   async function selectSession(s: Session) {
+-    setSession(null); setSchemas([]); setPage({ total: 0, chunks: [] })
++    setSession(null); setSchemas([]); setPage({ total: 0, chunks: [] }); setStateFilter('all')
+     const defs = await Promise.all(s.scope.map(o => request<Schema>('GET', '/ontology/schemas/' + enc(o.ontology_id) + '?version=' + enc(o.version))))
+     await loadPage(s, 1, pageSize)
+     setSchemas(defs); setSession(s); setPreset('')
+@@ -92,7 +96,8 @@
+   function changeOpen(next: boolean) {
+     if (busy) return
+     setOpen(next)
+-    if (next) void run(async () => {
++    if (!next) { onClosed?.(); return }
++    void run(async () => {
+       setSession(null); setPage({ total: 0, chunks: [] }); setScopeIds([]); setFixed('')
+       const list = await loadCatalog()
+       if (list.length) await selectSession(list[0])
+@@ -107,11 +112,17 @@
+     await loadCatalog()
+     if (session) await loadPage(session, pageNo, pageSize, focused)
+   }
+-  async function act(action: string, extra: object = {}) {
++  async function act(action: string, extra: object = {}, advanceNext = false) {
+     if (!session || !current) return
+     if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+     await request<Review>('PUT', path(session) + '/chunks/' + enc(current.chunk.chunk_id), { action, expected_revision: current.review.revision, ...extra })
+-    await loadPage(session, pageNo, pageSize, focused)
++    const refreshed = await loadPage(session, pageNo, pageSize, current.chunk.chunk_id)
++    if (advanceNext) {
++      const idx = refreshed.chunks.findIndex(r => r.chunk.chunk_id === current.chunk.chunk_id)
++      const nextUnreviewed = refreshed.chunks.slice(idx + 1).find(r => r.review.state === 'draft' || r.review.state === 'pending')
++        ?? refreshed.chunks.find(r => r.review.state === 'draft' || r.review.state === 'pending')
++      if (nextUnreviewed) setFocused(nextUnreviewed.chunk.chunk_id)
++    }
+   }
+   async function batch(kind: 'match' | 'apply-profile', ids: string[]) {
+     if (!session) return
+@@ -122,20 +133,40 @@
+     await request('POST', path(session) + '/' + kind, { chunks: selected, ...(kind === 'apply-profile' && chosen ? { profile: ref(chosen) } : {}) })
+     await loadPage(session, pageNo, pageSize, focused)
+   }
++  async function batchDecision(action: 'confirm' | 'skip', rows: Row[]) {
++    if (!session || !rows.length) return
++    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
++    const chunks = rows.map(r => ({ chunk_id: r.chunk.chunk_id, expected_revision: r.review.revision }))
++    await request('POST', path(session) + '/batch-action', { chunks, action })
++    setNotice(action === 'confirm' ? `已批量确认 ${chunks.length} 块` : `已批量跳过 ${chunks.length} 块`)
++    await loadPage(session, pageNo, pageSize, focused)
++  }
++  async function confirmAutoAll() {
++    if (!session) return
++    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
++    if (!window.confirm('一键确认整篇文档中所有「未修改的有效自动匹配建议」？手工草稿、空块与无候选块不会受影响。')) return
++    const res = await request<{ confirmed: number; total: number }>('POST', path(session) + '/confirm-auto')
++    setNotice(`已一键确认 ${res.confirmed} 个自动建议块（共 ${res.total} 块）`)
++    await loadPage(session, pageNo, pageSize, focused)
++  }
+   // Range editing is shared with profile management.
+   const editSelection = () => {
+     setDraft(structuredClone(current?.review.assignment?.selections ?? []))
+     setKeepProfile(!!current?.review.assignment?.profile)
+   }
+   const chosenRows = page.chunks.filter(r => checked.includes(r.chunk.chunk_id))
++  const confirmableChosen = chosenRows.filter(r => !r.review.locked && r.review.state === 'draft' && !!r.review.assignment)
++  const skippableChosen = chosenRows.filter(r => !r.review.locked && r.review.state !== 'skipped')
+   const matchable = (r: Review) => !jobActive && !r.locked && r.state !== 'confirmed' && r.state !== 'skipped' && !r.assignment?.origin.startsWith('manual')
+   const canEdit = !!current && !current.review.locked && !busy && !jobActive
++  const allVisibleChecked = visibleRows.length > 0 && visibleRows.every(r => checked.includes(r.chunk.chunk_id))
+ 
+   return <Dialog open={open} onOpenChange={changeOpen}>
+     <DialogTrigger asChild><Button variant="outline" size="sm">本体匹配审核</Button></DialogTrigger>
+     <DialogContent className="w-[96vw] max-w-[96vw] max-h-[90vh] overflow-y-auto">
+       <DialogHeader><DialogTitle>本体匹配审核</DialogTitle><DialogDescription>{fileName} · {docId}</DialogDescription></DialogHeader>
+       {error && <p role="alert" className="whitespace-pre-wrap break-all text-destructive">{error}</p>}
++      {notice && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
+       <div className="flex flex-wrap items-center gap-2">
+         <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
+         <div className="w-80"><Select value={session?.review_id ?? ''} disabled={busy} onValueChange={v => void run(async () => { const s = sessions.find(x => x.review_id === v); if (s) await selectSession(s) })}><SelectTrigger><SelectValue placeholder="选择历史审核任务" /></SelectTrigger><SelectContent>{sessions.map(s => <SelectItem key={s.review_id} value={s.review_id}>{s.config.mode} · {s.created_at} · {s.review_id.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+@@ -144,28 +175,38 @@
+       {!session ? <section className="space-y-3 rounded border p-3">
+         <h3 className="font-medium">授权本体范围</h3>
+         {catalog.filter(s => s.matchable).map(s => <label key={s.ontology_id} className="flex gap-2 items-center"><Checkbox disabled={busy} checked={scopeIds.includes(s.ontology_id)} onCheckedChange={v => { setScopeIds(toggle(scopeIds, s.ontology_id, v === true)); setFixed('') }} />{s.ontology_id} · {s.version.slice(0,10)}</label>)}
+-        {!catalog.some(s => s.matchable) && <p>没有可用本体，请先通过本体管理 API 上传 TTL。</p>}
++        {!catalog.some(s => s.matchable) && <p>没有可用本体，请先通过右上角「本体管理」上传 TTL。</p>}
+         <div className="w-72"><Select value={mode} disabled={busy} onValueChange={v => setMode(v as Mode)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{modes.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+         {mode === 'fixed' && <div className="w-80"><Select value={fixed} disabled={busy} onValueChange={setFixed}><SelectTrigger><SelectValue placeholder="选择固定预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name}</SelectItem>)}</SelectContent></Select></div>}
+         <Button disabled={busy || !scopeIds.length || (mode === 'fixed' && !fixedProfile)} onClick={() => void run(create)}>创建审核任务</Button>
+       </section> : <>
+         <p className="text-sm break-all">任务 {session.review_id} · {session.config.mode} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</p>
+         <div className="flex flex-wrap items-center gap-2">
+-          <div className="w-80"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择全部授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
++          <div className="w-72"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择全部授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+           <Button size="sm" disabled={!canEdit || !chosen} onClick={() => void run(() => act('profile', { profile: ref(chosen!) }))}>应用到当前块</Button>
+           <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中块 ({checked.length})</Button>
+           <Button size="sm" variant="outline" disabled={busy || jobActive || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
++          <Button size="sm" disabled={busy || jobActive || !confirmableChosen.length} onClick={() => void run(() => batchDecision('confirm', confirmableChosen))}>批量确认 ({confirmableChosen.length})</Button>
++          <Button size="sm" variant="outline" disabled={busy || jobActive || !skippableChosen.length} onClick={() => void run(() => batchDecision('skip', skippableChosen))}>批量跳过 ({skippableChosen.length})</Button>
++          <Button size="sm" variant="secondary" disabled={busy || jobActive} onClick={() => void run(confirmAutoAll)}>一键确认全部自动建议</Button>
+         </div>
+-        <OntologyJobPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
++        <OntologyJobPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive} onCompleted={() => void run(reload)}/>
+         <OntologyFusionPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
+         <OntologyChunkEditPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} disabled={busy||jobActive} selected={chosenRows.map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))} current={current&&!current.review.locked?{chunk_id:current.chunk.chunk_id,expected_revision:current.review.revision}:undefined} onApplied={async edit=>{await loadPage(session,Math.floor(edit.offset/pageSize)+1,pageSize,edit.replacement_chunk_ids[0]); await loadCatalog()}}/>
+-        <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
++        <div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_minmax(0,2fr)]">
+           <div className="min-w-0 space-y-2">
+-            <Table><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>
+-            {page.chunks.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
++            <div className="flex flex-wrap gap-1">
++              {([['all','全部'],['pending','待匹配'],['draft','待确认'],['confirmed','已确认'],['skipped','已跳过']] as const).map(([key,lbl]) => (
++                <Button key={key} size="sm" variant={stateFilter === key ? 'secondary' : 'outline'} onClick={() => setStateFilter(key)}>
++                  {lbl} ({key === 'all' ? page.chunks.length : page.chunks.filter(r => r.review.state === key).length})
++                </Button>
++              ))}
++            </div>
++            <Table><TableHeader><TableRow><TableHead><Checkbox disabled={busy || !visibleRows.length} checked={allVisibleChecked} onCheckedChange={v => setChecked(v === true ? Array.from(new Set([...checked, ...visibleRows.map(r => r.chunk.chunk_id)])) : checked.filter(id => !visibleRows.some(r => r.chunk.chunk_id === id)))} /></TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>
++            {visibleRows.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
+               <TableCell><Checkbox disabled={busy} checked={checked.includes(r.chunk.chunk_id)} onCheckedChange={v => setChecked(toggle(checked, r.chunk.chunk_id, v === true))} /></TableCell>
+               <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={() => { setFocused(r.chunk.chunk_id); setDraft(null) }}>块 {(pageNo-1)*pageSize+page.chunks.indexOf(r)+1}</Button><div className="text-xs break-all">{r.chunk.content.slice(0,80)}</div></TableCell>
+-              <TableCell>{statuses[r.review.state]}{r.review.locked ? ' · 锁定' : ''}</TableCell>
++              <TableCell className="text-xs">{statuses[r.review.state]}{r.review.locked ? ' · 锁定' : ''}{r.review.assignment ? <div className="text-muted-foreground">{r.review.assignment.selections.reduce((n,s)=>n+s.classes.length,0)} 类</div> : null}</TableCell>
+             </TableRow>)}</TableBody></Table>
+             <PaginationControls compact currentPage={pageNo} totalPages={Math.max(1, Math.ceil(page.total / pageSize))} pageSize={pageSize} totalCount={page.total} isLoading={busy}
+               onPageChange={n => void run(() => loadPage(session, n, pageSize))}
+@@ -181,7 +222,8 @@
+               <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => { if (window.confirm('重置此块将清除候选、审核决定和当前有效抽取结果，历史记录仍保留。继续？')) void run(() => act('reset')) }}>重置并重新匹配</Button>
+               <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
+               <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>确认</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip'))}>跳过</Button>
++              <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm', {}, true))}>确认并下一块</Button>
++              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip', {}, true))}>跳过并下一块</Button>
+               <Button size="sm" variant="outline" disabled={busy || jobActive || (!current.review.locked && !['confirmed','skipped'].includes(current.review.state))} onClick={() => void run(() => act(current.review.locked ? 'unlock' : 'lock'))}>{current.review.locked ? '解锁' : '锁定'}</Button>
+             </div>
+             <h3 className="font-medium">本体原始候选</h3>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
+@@ -2,25 +2,50 @@
+ 
+ export type Scope = { ontology_id: string; version: string }
+ export type Selection = Scope & { classes: { uri: string; attributes: string[] }[]; relations: string[] }
+-export type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain?:string; range?:string; comment?:string; domain_uris?:string[]; range_uris?:string[]; parent_uris?:string[] }
++export type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain?:string; range?:string; comment?:string; domain_uris?:string[]; range_uris?:string[]; parent_uris?:string[]; equivalent_uris?:string[] }
+ export type SchemaLike = Scope & { classes:Record<string,Definition>; datatype_properties:Record<string,Definition>; object_properties:Record<string,Definition> }
+ export const label = (d:Definition) => d.labels.find(l=>l.lang==='zh'||l.lang?.startsWith('zh-'))?.value || d.labels[0]?.value || d.uri.split(/[#/]/).pop() || d.uri
+ const toggle = (xs:string[],value:string,yes:boolean) => yes ? Array.from(new Set([...xs,value])) : xs.filter(x=>x!==value)
+ 
++// Match backend SchemaConstraints semantics (multi-parent + symmetric equivalentClass + any-of domain/range).
+ function ancestors(schema:Pick<SchemaLike,'classes'>,uri:string) {
+-  const classes = new Map(Object.values(schema.classes).map(c=>[c.uri,c]))
+-  const lineage = new Set<string>()
+-  let node = classes.get(uri)
+-  while(node&&!lineage.has(node.uri)){lineage.add(node.uri);node=classes.get(node.parent_uris?.[0]??'')}
++  const defs = Object.values(schema.classes)
++  const parents = new Map<string,Set<string>>()
++  const equivalents = new Map<string,Set<string>>()
++  for (const d of defs) {
++    parents.set(d.uri, new Set(d.parent_uris ?? []))
++    const eq = equivalents.get(d.uri) ?? new Set<string>()
++    for (const peer of d.equivalent_uris ?? []) {
++      eq.add(peer)
++      const rev = equivalents.get(peer) ?? new Set<string>()
++      rev.add(d.uri)
++      equivalents.set(peer, rev)
++    }
++    equivalents.set(d.uri, eq)
++  }
++  const lineage = new Set<string>([uri])
++  const queue = [uri]
++  while (queue.length) {
++    const cur = queue.pop()!
++    for (const next of [...(parents.get(cur) ?? []), ...(equivalents.get(cur) ?? [])]) {
++      if (!lineage.has(next)) {
++        lineage.add(next)
++        queue.push(next)
++      }
++    }
++  }
+   return lineage
++}
++function accepts(lineage:Set<string>, required?:string[]) {
++  return !required || required.length === 0 || required.some(u => lineage.has(u))
+ }
+ export function validAttributes(schema:Pick<SchemaLike,'classes'|'datatype_properties'>,cls:Definition) {
+   const lineage=ancestors(schema,cls.uri)
+-  return Object.values(schema.datatype_properties).filter(a=>(a.domain_uris??[]).every(d=>lineage.has(d)))
++  return Object.values(schema.datatype_properties).filter(a=>accepts(lineage,a.domain_uris))
+ }
+ export function validRelation(schema:SchemaLike,rel:Definition,classes:string[]) {
+   const lineages=classes.map(c=>ancestors(schema,c))
+-  return lineages.some(l=>(rel.domain_uris??[]).every(d=>l.has(d))) && lineages.some(l=>(rel.range_uris??[]).every(r=>l.has(r)))
++  return lineages.some(l=>accepts(l,rel.domain_uris)) && lineages.some(l=>accepts(l,rel.range_uris))
+ }
+ 
+ // Reused by the document review and profile editor; backend remains authoritative.
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
+@@ -11,13 +11,24 @@
+ type Catalog=Scope&{matchable:boolean}
+ type Profile=Ref&{eligible:boolean;config:{name:string;ontologies:Scope[]}}
+ export type UploadPlan={scope:Scope[];review:{ontology_ids:string[];mode:Mode;fixed_profile:Ref|null};operation:'match'|'auto'}
++const PREFS_KEY='unstruct_ontology_upload_prefs_v1'
++const modeHints:Record<Mode,string>={
++  hybrid:'同时匹配本体元素与业务预设（无预设时自动回退本体匹配，推荐）',
++  ontology:'仅按 TTL 本体类/属性/关系进行向量召回，无需配置预设',
++  profile:'仅按已配置的业务抽取预设匹配',
++  fixed:'整篇文档固定使用指定预设，不做向量召回'
++}
++function readPrefs():{selected?:string[];mode?:Mode;fixed?:string;operation?:'match'|'auto'}{
++  try{return JSON.parse(localStorage.getItem(PREFS_KEY)||'{}')}catch{return {}}
++}
+ export default function OntologyUploadSelector({onChange,disabled}:{onChange:(plan:UploadPlan|null)=>void;disabled:boolean}){
++  const initial=readPrefs()
+   const [catalog,setCatalog]=useState<Catalog[]>([])
+   const [profiles,setProfiles]=useState<Profile[]>([])
+   const [selected,setSelected]=useState<string[]>([])
+-  const [mode,setMode]=useState<Mode>('hybrid')
+-  const [fixed,setFixed]=useState('')
+-  const [operation,setOperation]=useState<'match'|'auto'>('match')
++  const [mode,setMode]=useState<Mode>(initial.mode??'hybrid')
++  const [fixed,setFixed]=useState(initial.fixed??'')
++  const [operation,setOperation]=useState<'match'|'auto'>(initial.operation??'match')
+   const [error,setError]=useState('')
+   const [loading,setLoading]=useState(true)
+   const [generation,setGeneration]=useState(0)
+@@ -25,24 +36,39 @@
+     let live=true
+     onChange(null)
+     Promise.all([request<Catalog[]>('GET','/ontology/schemas'),request<Profile[]>('GET','/ontology/profiles')]).then(([c,p])=>{
+-      if(live){setCatalog(c.filter(s=>s.matchable));setProfiles(p);setSelected([]);setFixed('');setError('')}
++      if(!live)return
++      const usable=c.filter(s=>s.matchable)
++      const saved=readPrefs()
++      const savedIds=(saved.selected??[]).filter(id=>usable.some(s=>s.ontology_id===id))
++      const defaultSelected=savedIds.length?savedIds:(usable.length===1?[usable[0].ontology_id]:[])
++      setCatalog(usable);setProfiles(p);setSelected(defaultSelected)
++      setFixed(saved.fixed&&p.some(x=>x.profile_id===saved.fixed&&x.eligible)?saved.fixed:'')
++      setError('')
+     }).catch(e=>{if(live)setError(errorMessage(e))}).finally(()=>{if(live)setLoading(false)})
+     return ()=>{live=false}
+   },[generation,onChange])
+   useEffect(()=>{
++    if(!loading&&!error){
++      try{localStorage.setItem(PREFS_KEY,JSON.stringify({selected,mode,fixed,operation}))}catch{/* ignore quota */}
++    }
+     const scope=catalog.filter(s=>selected.includes(s.ontology_id)).map(s=>({ontology_id:s.ontology_id,version:s.version}))
+     const p=profiles.find(p=>p.profile_id===fixed&&p.eligible&&p.config.ontologies.every(o=>scope.some(s=>s.ontology_id===o.ontology_id&&s.version===o.version)))
+     onChange(!loading&&!error&&scope.length&&(mode!=='fixed'||p)?{scope,review:{ontology_ids:scope.map(s=>s.ontology_id),mode,fixed_profile:mode==='fixed'&&p?{profile_id:p.profile_id,version:p.version}:null},operation}:null)
+   },[catalog,profiles,selected,mode,fixed,operation,loading,error,onChange])
+   const eligible=profiles.filter(p=>p.eligible&&p.config.ontologies.every(o=>catalog.some(s=>selected.includes(s.ontology_id)&&s.ontology_id===o.ontology_id&&s.version===o.version)))
+-  return <section className="border rounded p-2 space-y-2">
+-    <div className="flex items-center gap-2"><strong className="text-sm">授权本体版本</strong><Button size="sm" variant="ghost" disabled={disabled||loading} onClick={()=>{setLoading(true);setGeneration(v=>v+1)}}>刷新</Button></div>
+-    {loading&&<p>读取本体与预设…</p>}{error&&<p role="alert" className="text-destructive">{error}</p>}
+-    {catalog.map(s=><label key={s.ontology_id} className="flex gap-2 items-center text-sm"><Checkbox disabled={disabled||loading} checked={selected.includes(s.ontology_id)} onCheckedChange={v=>{setSelected(prev=>v===true?[...prev,s.ontology_id]:prev.filter(id=>id!==s.ontology_id));setFixed('')}}/>{s.ontology_id} · {s.version.slice(0,10)}</label>)}
+-    {!loading&&!catalog.length&&<p className="text-sm">请先上传可用 TTL。</p>}
+-    <Select value={mode} disabled={disabled||loading} onValueChange={v=>{setMode(v as Mode);setFixed('')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="hybrid">本体与预设联合匹配</SelectItem><SelectItem value="ontology">自动本体匹配</SelectItem><SelectItem value="profile">自动预设匹配</SelectItem><SelectItem value="fixed">固定预设</SelectItem></SelectContent></Select>
++  return <section className="border rounded p-2.5 space-y-2 bg-muted/20">
++    <div className="flex items-center justify-between gap-2"><strong className="text-sm">授权本体版本（必选）</strong><Button size="sm" variant="ghost" disabled={disabled||loading} onClick={()=>{setLoading(true);setGeneration(v=>v+1)}}>刷新</Button></div>
++    {loading&&<p className="text-xs text-muted-foreground">读取本体与预设…</p>}{error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
++    <div className="flex flex-wrap gap-3">
++      {catalog.map(s=><label key={s.ontology_id} className="flex gap-2 items-center text-sm cursor-pointer"><Checkbox disabled={disabled||loading} checked={selected.includes(s.ontology_id)} onCheckedChange={v=>{setSelected(prev=>v===true?[...prev,s.ontology_id]:prev.filter(id=>id!==s.ontology_id));setFixed('')}}/>{s.ontology_id} <span className="text-xs text-muted-foreground">({s.version.slice(0,8)})</span></label>)}
++    </div>
++    {!loading&&!catalog.length&&<p className="text-sm text-amber-600 dark:text-amber-400">暂无可用本体，请先关闭此弹窗，点击右上角「本体管理」上传 .ttl 文件。</p>}
++    <div className="space-y-1">
++      <Select value={mode} disabled={disabled||loading} onValueChange={v=>{setMode(v as Mode);setFixed('')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="hybrid">本体与预设联合匹配（推荐）</SelectItem><SelectItem value="ontology">仅自动本体匹配（无需预设）</SelectItem><SelectItem value="profile">仅自动预设匹配</SelectItem><SelectItem value="fixed">固定预设</SelectItem></SelectContent></Select>
++      <p className="text-xs text-muted-foreground">{modeHints[mode]}</p>
++    </div>
+     {mode==='fixed'&&<Select value={fixed} disabled={disabled||loading} onValueChange={setFixed}><SelectTrigger><SelectValue placeholder="选择已授权预设"/></SelectTrigger><SelectContent>{eligible.map(p=><SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select>}
+-    <Select value={operation} disabled={disabled||loading} onValueChange={v=>{if(v==='auto'&&!window.confirm('允许自动确认有效自动建议并执行抽取？未匹配块仍暂停审核。'))return;setOperation(v as 'match'|'auto')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="match">自动匹配，人工审核后抽取</SelectItem><SelectItem value="auto">自动匹配并抽取（明确免审）</SelectItem></SelectContent></Select>
+-    <p className="text-xs text-muted-foreground">每个文件独立登记上传任务，原分块结束后自动建立审核与任务。关闭页面不丢失计划；版本发生变化则暂停失败，不自动替换。</p>
++    <Select value={operation} disabled={disabled||loading} onValueChange={v=>{if(v==='auto'&&!window.confirm('允许自动确认有效自动建议并执行抽取？未匹配块仍暂停审核。'))return;setOperation(v as 'match'|'auto')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="match">自动匹配，人工审核后抽取（推荐）</SelectItem><SelectItem value="auto">自动匹配并抽取（明确免审）</SelectItem></SelectContent></Select>
++    <p className="text-xs text-muted-foreground">上传后自动记住当前配置；原分块完成后后台自动创建审核与任务，关闭页面不丢失。</p>
+   </section>
+ }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+@@ -38,14 +38,18 @@
+   const [isUploading, setIsUploading] = useState(false)
+   const [progresses, setProgresses] = useState<Record<string, number>>({})
+   const [fileErrors, setFileErrors] = useState<Record<string, string>>({})
+-  const [chunkingStrategy, setChunkingStrategy] = useState<TextChunkingStrategy>('fixed_token')
++  const [chunkingStrategy, setChunkingStrategy] = useState<TextChunkingStrategy>(() => {
++    try { return (localStorage.getItem('unstruct_upload_chunk_strategy') as TextChunkingStrategy) || 'hierarchical_event' } catch { return 'hierarchical_event' }
++  })
+   const [profileName, setProfileName] = useState('')
+   const [availableProfiles, setAvailableProfiles] = useState<string[]>([])
+   const [profilesLoading, setProfilesLoading] = useState(false)
+   const [chunkingParamsJson, setChunkingParamsJson] = useState('')
+   const [skipGraph, setSkipGraph] = useState(false)
+-  const [ontologyEnabled,setOntologyEnabled]=useState(false)
+-  const [ontologyPlan,setOntologyPlan]=useState<UploadPlan|null>(null)
++  const [ontologyEnabled, setOntologyEnabled] = useState<boolean>(() => {
++    try { return localStorage.getItem('unstruct_upload_ontology_enabled') !== 'false' } catch { return true }
++  })
++  const [ontologyPlan, setOntologyPlan] = useState<UploadPlan|null>(null)
+ 
+   const handleRejectedFiles = useCallback(
+     (rejectedFiles: FileRejection[]) => {
+@@ -271,9 +275,6 @@
+         if (!open) {
+           setProgresses({})
+           setFileErrors({})
+-          setSkipGraph(false)
+-          setOntologyEnabled(false)
+-          setOntologyPlan(null)
+         }
+         setOpen(open)
+       }}
+@@ -291,6 +292,32 @@
+           </DialogDescription>
+         </DialogHeader>
+ 
++        {/* Ontology extraction first: default mode for unstructToOnto */}
++        <div className="space-y-2 px-1">
++          <label className="flex items-center gap-2 text-sm font-medium cursor-pointer select-none">
++            <input
++              type="checkbox"
++              checked={ontologyEnabled}
++              disabled={isUploading}
++              onChange={(e) => {
++                const next = e.target.checked
++                setOntologyEnabled(next)
++                try { localStorage.setItem('unstruct_upload_ontology_enabled', String(next)) } catch {/* ignore */}
++                if (!next) setOntologyPlan(null)
++              }}
++              className="h-4 w-4"
++            />
++            按本体抽取（推荐，自动跳过原生开放图谱）
++          </label>
++          {ontologyEnabled ? (
++            <OntologyUploadSelector onChange={setOntologyPlan} disabled={isUploading} />
++          ) : (
++            <p className="text-xs text-amber-600 dark:text-amber-400">
++              当前未开启本体模式：若也未勾选下方「跳过图谱」，文档将走原生开放图谱流程，无法在文档列表中进入「本体匹配审核」。
++            </p>
++          )}
++        </div>
++
+         {/* Chunking strategy & profile selectors */}
+         <div className="flex flex-col gap-3 px-1 pb-1">
+           <div className="flex items-center gap-2">
+@@ -300,19 +327,21 @@
+             <select
+               value={chunkingStrategy}
+               onChange={(e) => {
+-                setChunkingStrategy(e.target.value as TextChunkingStrategy)
++                const next = e.target.value as TextChunkingStrategy
++                setChunkingStrategy(next)
++                try { localStorage.setItem('unstruct_upload_chunk_strategy', next) } catch {/* ignore */}
+                 setProfileName('')
+                 setChunkingParamsJson('')
+               }}
+               disabled={isUploading}
+               className="border-input bg-background ring-offset-background focus:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+             >
++              <option value="hierarchical_event">H · 层次化事件分块（推荐）</option>
+               <option value="fixed_token">{t('documentPanel.uploadDocuments.strategy.fixed_token')}</option>
+               <option value="recursive_character">{t('documentPanel.uploadDocuments.strategy.recursive_character')}</option>
+               <option value="semantic_vector">{t('documentPanel.uploadDocuments.strategy.semantic_vector')}</option>
+               <option value="paragraph_semantic">{t('documentPanel.uploadDocuments.strategy.paragraph_semantic')}</option>
+               <option value="structure_aware">{t('documentPanel.uploadDocuments.strategy.structure_aware')}</option>
+-              <option value="hierarchical_event">H · 层次化事件分块</option>
+             </select>
+           </div>
+ 
+@@ -361,23 +390,23 @@
+             </select>
+           </div>
+ 
+-          <div className="flex items-center gap-2 px-1">
+-            <input
+-              type="checkbox"
+-              id="skip-graph-upload"
+-              checked={skipGraph || ontologyEnabled}
+-              onChange={(e) => setSkipGraph(e.target.checked)}
+-              disabled={isUploading || ontologyEnabled}
+-              className="h-4 w-4"
+-            />
+-            <label htmlFor="skip-graph-upload" className="text-sm cursor-pointer select-none">
+-              {t('documentPanel.uploadDocuments.skipGraph')}
+-            </label>
+-          </div>
++          {!ontologyEnabled && (
++            <div className="flex items-center gap-2 px-1">
++              <input
++                type="checkbox"
++                id="skip-graph-upload"
++                checked={skipGraph}
++                onChange={(e) => setSkipGraph(e.target.checked)}
++                disabled={isUploading}
++                className="h-4 w-4"
++              />
++              <label htmlFor="skip-graph-upload" className="text-sm cursor-pointer select-none">
++                {t('documentPanel.uploadDocuments.skipGraph')}（仅分块，稍后手动创建本体审核）
++              </label>
++            </div>
++          )}
+         </div>
+ 
+-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={ontologyEnabled} disabled={isUploading} onChange={e=>{setOntologyEnabled(e.target.checked);setOntologyPlan(null)}}/>按本体抽取（跳过普通图谱）</label>
+-        {ontologyEnabled&&<OntologyUploadSelector onChange={setOntologyPlan} disabled={isUploading}/>}
+         <FileUploader
+           maxFileCount={Infinity}
+           maxSize={200 * 1024 * 1024}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -35,6 +35,7 @@
+ import {
+   scanNewDocuments,
+   getDocumentsPaginatedWithTimeout,
++  ontologyReviewRequest,
+   DocsStatusesResponse,
+   DocStatus,
+   DocStatusResponse,
+@@ -449,6 +450,24 @@
+   // State for document selection
+   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([])
+   const isSelectionMode = selectedDocIds.length > 0
++
++  type OntologyDocSummary = {
++    review_id: string
++    mode: string | null
++    scope_stale: boolean
++    active_job: { job_id: string; operation: string; state: string; phase: string } | null
++    total: number
++    confirmed: number
++    skipped: number
++    remaining: number
++    ready: boolean
++    current_complete: number
++    current_missing: number
++    running_attempts: number
++    latest_failed: number
++  } | null
++  const [ontologySummaries, setOntologySummaries] = useState<Record<string, OntologyDocSummary>>({})
++  const [summaryRefreshNonce, setSummaryRefreshNonce] = useState(0)
+ 
+   // Add refs to track previous pipelineActive state and current interval
+   const prevPipelineActiveRef = useRef<boolean | undefined>(undefined);
+@@ -1370,6 +1389,23 @@
+     sortDirection,
+     fetchPaginatedDocuments
+   ]);
++
++  // Batch-load ontology workflow progress badges for visible skip_kg documents
++  const visibleOntologyDocIds = useMemo(
++    () => (filteredAndSortedDocs ?? []).filter(d => d.status === 'processed' && d.metadata?.skip_kg === true).map(d => d.id),
++    [filteredAndSortedDocs]
++  )
++  const visibleOntologyKey = visibleOntologyDocIds.join(',')
++  useEffect(() => {
++    if (currentTab !== 'documents' || !visibleOntologyDocIds.length) return
++    let active = true
++    ontologyReviewRequest<Record<string, OntologyDocSummary>>('POST', '/ontology/documents/summaries', {
++      document_ids: visibleOntologyDocIds
++    })
++      .then(data => { if (active) setOntologySummaries(prev => ({ ...prev, ...data })) })
++      .catch(() => undefined)
++    return () => { active = false }
++  }, [currentTab, visibleOntologyKey, summaryRefreshNonce])
+ 
+   return (
+     <Card className="!rounded-none !overflow-hidden flex flex-col h-full min-h-0">
+@@ -1692,7 +1728,25 @@
+                                 })()}
+ 
+                                 {hasDocumentDetails(doc) && <DocumentStatusDetailsDialog doc={doc} />}
+-                                {doc.status === 'processed' && doc.metadata?.skip_kg === true && <OntologyReviewDialog docId={doc.id} fileName={doc.file_path} />}
++                                {doc.status === 'processed' && doc.metadata?.skip_kg === true && (
++                                  <div className="ml-2 inline-flex items-center gap-1.5 flex-wrap">
++                                    {(() => {
++                                      const sum = ontologySummaries[doc.id]
++                                      if (sum === undefined) return null
++                                      if (sum === null) return <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">待建审核</span>
++                                      if (sum.scope_stale) return <span className="rounded bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">本体版本已变更</span>
++                                      if (sum.active_job || sum.running_attempts > 0) return <span className="rounded bg-blue-100 dark:bg-blue-900/40 px-1.5 py-0.5 text-xs text-blue-700 dark:text-blue-300">任务执行中</span>
++                                      if (!sum.ready) return <span className="rounded bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">待审 {sum.remaining}/{sum.total}</span>
++                                      if (sum.latest_failed > 0) return <span className="rounded bg-red-100 dark:bg-red-900/40 px-1.5 py-0.5 text-xs text-red-700 dark:text-red-300">抽取失败 {sum.latest_failed}</span>
++                                      if (sum.current_missing > 0) return <span className="rounded bg-indigo-100 dark:bg-indigo-900/40 px-1.5 py-0.5 text-xs text-indigo-700 dark:text-indigo-300">已抽取 {sum.current_complete}/{sum.total}</span>
++                                      return <span className="rounded bg-emerald-100 dark:bg-emerald-900/40 px-1.5 py-0.5 text-xs text-emerald-700 dark:text-emerald-300">可归并导出 ({sum.total})</span>
++                                    })()}
++                                    <OntologyReviewDialog docId={doc.id} fileName={doc.file_path} onClosed={() => setSummaryRefreshNonce(n => n + 1)} />
++                                  </div>
++                                )}
++                                {doc.status === 'processed' && doc.metadata?.skip_kg !== true && (
++                                  <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground" title="该文档上传时未开启「按本体抽取 / 跳过图谱」，因此不能进入本体审核">普通图谱</span>
++                                )}
+                               </div>
+                             </TableCell>
+                             <TableCell>{doc.content_length ?? '-'}</TableCell>

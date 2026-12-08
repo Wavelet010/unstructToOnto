@@ -1,0 +1,27 @@
+ARG BASE_IMAGE=lightrag-base:latest
+FROM ${BASE_IMAGE}
+
+USER root
+WORKDIR /app
+
+# Reuse the dependency-complete local LightRAG image, but replace its source
+# and WebUI with this repository's pinned, patched integration tree.
+COPY upstream/lightrag-edp/fixed-pkg/lightrag/lightrag /app/lightrag
+COPY unstruct_to_onto /app/unstruct_to_onto
+COPY examples /app/ontology-smoke/examples
+COPY scripts/smoke-live.py /app/ontology-smoke/scripts/smoke-live.py
+COPY THIRD_PARTY_NOTICES.md /app/ontology-smoke/THIRD_PARTY_NOTICES.md
+COPY licenses /app/ontology-smoke/licenses
+COPY vendor/python /app/vendor/python
+
+ENV PYTHONPATH=/app:/app/vendor/python
+
+# This path is intentionally offline. Fail during build if the reused image
+# does not contain the native runtime dependencies. RDFLib and PyParsing are
+# pure-Python, license-preserved offline vendors because the old base omitted
+# RDFLib even though the integration requires it.
+RUN python -c "import fastapi, faiss, numpy, pyparsing, rdflib; assert rdflib.__version__ == '7.6.0'; import lightrag; import unstruct_to_onto" \
+    && chown -R lightrag:lightrag /app/lightrag /app/unstruct_to_onto /app/ontology-smoke /app/vendor
+
+# Keep the upstream entrypoint and command so mount ownership and privilege
+# dropping behave exactly like the native LightRAG image.

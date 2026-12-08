@@ -1,0 +1,467 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -16,7 +16,8 @@
+ import Checkbox from '@/components/ui/Checkbox'
+ import UploadDocumentsDialog from '@/components/documents/UploadDocumentsDialog'
+ import OntologyReviewDialog from '@/components/documents/OntologyReviewDialog'
+-import OntologyCatalogDialog from '@/components/documents/OntologyCatalogDialog'
++import OntologyCatalogDialog from '@/components/documents/OntologyCatalogDialog'
++import OntologyProfileDialog from '@/components/documents/OntologyProfileDialog'
+ import ClearDocumentsDialog from '@/components/documents/ClearDocumentsDialog'
+ import DeleteDocumentsDialog from '@/components/documents/DeleteDocumentsDialog'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -1441,7 +1442,8 @@
+             ) : !isSelectionMode ? (
+               <ClearDocumentsDialog onDocumentsCleared={handleDocumentsCleared} />
+             ) : null}
+-            <OntologyCatalogDialog />
++            <OntologyCatalogDialog />
++            <OntologyProfileDialog />
+             <UploadDocumentsDialog
+               onUploadBatchAccepted={() => startActivityProbe('upload')}
+               onDocumentsUploaded={async () => { refreshDocumentsThrottled() }}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -7,28 +7,26 @@
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+ import { errorMessage } from '@/lib/utils'
+-import OntologyExtractionPanel from './OntologyExtractionPanel'
+-import OntologyFusionPanel from './OntologyFusionPanel'
+-
+-type Ref = { profile_id: string; version: string }
+-type Scope = { ontology_id: string; version: string }
+-type Selection = Scope & { classes: { uri: string; attributes: string[] }[]; relations: string[] }
+-type Definition = { uri: string; labels: { value: string; lang?: string }[]; domain?: string; range?: string; comment?: string; domain_uris?: string[]; parent_uris?: string[] }
+-type SchemaSummary = Scope & { matchable: boolean }
+-type Schema = Scope & { classes: Record<string, Definition>; datatype_properties: Record<string, Definition>; object_properties: Record<string, Definition> }
+-type Profile = Ref & { eligible: boolean; config: { name: string; ontologies: Selection[]; extraction_instruction: string; scope_policy: string } }
+-type Session = { review_id: string; scope: Scope[]; config: { mode: string }; created_at: string }
+-type Candidate = { rank: number; uri: string; ontology_id: string; element_type: string; score: number; above_threshold: boolean; embedding_text: string }
+-type ProfileCandidate = Ref & { name: string; rank: number; score: number; above_threshold: boolean; components: Record<string, number | null> }
+-type Assignment = { origin: string; profile: Ref | null; selections: Selection[]; extraction_instruction: string; excluded_examples: { id: string; reason: string }[] }
+-type Review = { chunk_id: string; revision: number; state: 'pending' | 'draft' | 'confirmed' | 'skipped'; locked: boolean; assignment: Assignment | null; candidates: { ontology: { candidates: Candidate[] }; profiles: { candidates: ProfileCandidate[] } } | null }
+-type Row = { chunk: { chunk_id: string; content: string; chunk_order_index?: number; heading_breadcrumb?: string; sidecar?: unknown }; review: Review }
+-type Page = { total: number; chunks: Row[] }
+-type Mode = 'hybrid' | 'ontology' | 'profile' | 'fixed'
+-const modes: { value: Mode; label: string }[] = [{ value: 'hybrid', label: '本体与预设联合匹配' }, { value: 'ontology', label: '自动本体匹配' }, { value: 'profile', label: '自动预设匹配' }, { value: 'fixed', label: '固定预设' }]
+-const statuses = { pending: '待匹配/待选择', draft: '待确认', confirmed: '已确认', skipped: '已跳过' }
+-const enc = encodeURIComponent
+-const label = (d: Definition) => d.labels.find(x => x.lang === 'zh')?.value || d.labels[0]?.value || d.uri
++import OntologyExtractionPanel from './OntologyExtractionPanel'
++import OntologyFusionPanel from './OntologyFusionPanel'
++import OntologyScopeEditor, { type Scope, type Selection, type Definition } from './OntologyScopeEditor'
++
++type Ref = { profile_id: string; version: string }
++type SchemaSummary = Scope & { matchable: boolean }
++type Schema = Scope & { classes: Record<string, Definition>; datatype_properties: Record<string, Definition>; object_properties: Record<string, Definition> }
++type Profile = Ref & { eligible: boolean; config: { name: string; ontologies: Selection[]; extraction_instruction: string; scope_policy: string } }
++type Session = { review_id: string; scope: Scope[]; config: { mode: string }; created_at: string }
++type Candidate = { rank: number; uri: string; ontology_id: string; element_type: string; score: number; above_threshold: boolean; embedding_text: string }
++type ProfileCandidate = Ref & { name: string; rank: number; score: number; above_threshold: boolean; components: Record<string, number | null> }
++type Assignment = { origin: string; profile: Ref | null; selections: Selection[]; extraction_instruction: string; excluded_examples: { id: string; reason: string }[] }
++type Review = { chunk_id: string; revision: number; state: 'pending' | 'draft' | 'confirmed' | 'skipped'; locked: boolean; assignment: Assignment | null; candidates: { ontology: { candidates: Candidate[] }; profiles: { candidates: ProfileCandidate[] } } | null }
++type Row = { chunk: { chunk_id: string; content: string; chunk_order_index?: number; heading_breadcrumb?: string; sidecar?: unknown }; review: Review }
++type Page = { total: number; chunks: Row[] }
++type Mode = 'hybrid' | 'ontology' | 'profile' | 'fixed'
++const modes: { value: Mode; label: string }[] = [{ value: 'hybrid', label: '本体与预设联合匹配' }, { value: 'ontology', label: '自动本体匹配' }, { value: 'profile', label: '自动预设匹配' }, { value: 'fixed', label: '固定预设' }]
++const statuses = { pending: '待匹配/待选择', draft: '待确认', confirmed: '已确认', skipped: '已跳过' }
++const enc = encodeURIComponent
++
+ const local = (uri: string) => uri.split(/[#/]/).pop() || uri
+ const ref = (p: Profile): Ref => ({ profile_id: p.profile_id, version: p.version })
+ const eligible = (p: Profile, scope: Scope[]) => p.eligible && p.config.ontologies.every(o => scope.some(s => s.ontology_id === o.ontology_id && s.version === o.version))
+@@ -119,16 +117,7 @@
+     await request('POST', path(session) + '/' + kind, { chunks: selected, ...(kind === 'apply-profile' && chosen ? { profile: ref(chosen) } : {}) })
+     await loadPage(session, pageNo, pageSize, focused)
+   }
+-  function modify(schema: Schema, fn: (s: Selection) => Selection) {
+-    setDraft(previous => {
+-      const next = [...(previous ?? [])]
+-      const index = next.findIndex(s => s.ontology_id === schema.ontology_id)
+-      const updated = fn(index >= 0 ? next[index] : { ontology_id: schema.ontology_id, version: schema.version, classes: [], relations: [] })
+-      if (index >= 0) next[index] = updated
+-      else next.push(updated)
+-      return next
+-    })
+-  }
++  // Range editing is shared with profile management.
+   const editSelection = () => {
+     setDraft(structuredClone(current?.review.assignment?.selections ?? []))
+     setKeepProfile(!!current?.review.assignment?.profile)
+@@ -197,13 +186,7 @@
+             {draft && <div className="rounded border p-3 space-y-3">
+               <h3 className="font-medium">人工配置：完整授权本体</h3><p className="text-xs text-muted-foreground">后端校验类、属性、关系及方向；修改只影响当前块，不改原预设。</p>
+               {current.review.assignment?.profile && <label className="flex items-center gap-2"><Checkbox disabled={busy} checked={keepProfile} onCheckedChange={v => setKeepProfile(v === true)} />保留当前预设规则及兼容示例</label>}
+-              {schemas.map(schema => { const sel = draft.find(s => s.ontology_id === schema.ontology_id)
+-                return <details key={schema.ontology_id} open className="border rounded p-2"><summary>{schema.ontology_id}</summary>
+-                  {Object.values(schema.classes).map(c => { const item = sel?.classes.find(x => x.uri === c.uri)
+-                    return <div key={c.uri} className="mt-2"><label className="flex items-center gap-2"><Checkbox disabled={busy} checked={!!item} onCheckedChange={v => modify(schema, s => ({ ...s, classes: v === true ? [...s.classes,{uri:c.uri,attributes:[]}] : s.classes.filter(x => x.uri !== c.uri) }))} />{label(c)} <span className="text-xs break-all">{c.uri}</span></label>
+-                    {item && <div className="pl-6">{Object.values(schema.datatype_properties).map(a => <label key={a.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={busy} checked={item.attributes.includes(a.uri)} onCheckedChange={v => modify(schema,s => ({ ...s, classes:s.classes.map(x => x.uri === c.uri ? { ...x, attributes:toggle(x.attributes,a.uri,v === true) } : x) }))} />{label(a)}（domain: {a.domain || '未定义'}）</label>)}</div>}</div> })}
+-                  <h4 className="mt-3 font-medium">对象关系</h4>{Object.values(schema.object_properties).map(r => <label key={r.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={busy} checked={!!sel?.relations.includes(r.uri)} onCheckedChange={v => modify(schema,s => ({ ...s, relations:toggle(s.relations,r.uri,v === true) }))} />{label(r)} · {r.domain || '*'} → {r.range || '*'}</label>)}
+-                </details> })}
++               <OntologyScopeEditor schemas={schemas} value={draft} onChange={setDraft} disabled={busy}/>
+               <Button disabled={busy || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
+               <Button variant="outline" disabled={busy} onClick={() => setDraft(null)}>取消修改</Button>
+             </div>}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -1,7 +1,8 @@
+ import { useState } from 'react'
+ import Button from '@/components/ui/Button'
+ import Checkbox from '@/components/ui/Checkbox'
+-import PaginationControls from '@/components/ui/PaginationControls'
++import PaginationControls from '@/components/ui/PaginationControls'
++import { validAttributes } from './OntologyScopeEditor'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+ import { errorMessage } from '@/lib/utils'
+@@ -23,13 +24,7 @@
+     {items.map((e,i)=><p key={e.attempt_id+':'+i} className="text-xs whitespace-pre-wrap break-all">块 {e.chunk_id} · {e.quote} · {e.spans.map(s=>'['+s.start+','+s.end+')').join('、')}</p>)}
+   </details>
+ }
+-function validAttributes(schema:Schema,cls:Definition) {
+-  const classes=new Map(Object.values(schema.classes).map(c=>[c.uri,c]))
+-  const lineage=new Set<string>()
+-  let node:Definition|undefined=cls
+-  while(node&&!lineage.has(node.uri)){lineage.add(node.uri);node=classes.get(node.parent_uris?.[0]??'')}
+-  return Object.values(schema.datatype_properties).filter(a=>(a.domain_uris??[]).every(d=>lineage.has(d)))
+-}
++// Shared class/attribute constraint selector.
+ export default function OntologyFusionPanel({reviewId,schemas,reviewBusy}:{reviewId:string;schemas:Schema[];reviewBusy:boolean}) {
+   const [rules,setRules]=useState<Rule[]>([])
+   const [result,setResult]=useState<Result|null>(null)
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+@@ -42,59 +42,61 @@
+   const [catalog,setCatalog] = useState<Summary[]>([])
+   const [id,setId] = useState('')
+   const [schema,setSchema] = useState<Schema|null>(null)
+-  const [versions,setVersions] = useState<Version[]>([])
+-  const [ttl,setTtl] = useState('')
+-  const [ttlLoaded,setTtlLoaded] = useState(false)
+-  const [file,setFile] = useState<File|null>(null)
+-  const [dirty,setDirty] = useState(false)
+-  const [editorKey,setEditorKey] = useState(0)
+-  const active = catalog.find(s=>s.ontology_id===id)
+-  async function run(fn:()=>Promise<void>) {
+-    if(busy)return
+-    setBusy(true);setError('');setNotice('')
+-    try { await fn() } catch(e) { setError(errorMessage(e)) } finally { setBusy(false) }
+-  }
+-  async function refresh() {
+-    const list=await request<Summary[]>('GET',root)
+-    setCatalog(list)
+-    return list
+-  }
+-  function reset(next='') {
+-    setId(next);setSchema(null);setVersions([]);setFile(null);setTtl('');setTtlLoaded(false);setDirty(false);setEditorKey(k=>k+1)
+-  }
+-  function mayDiscard() { return !dirty || window.confirm('放弃尚未保存的 TTL 修改？') }
+-  async function load(next:string,version?:string) {
+-    const path=root+'/'+enc(next)
+-    const history=await request<Version[]>('GET',path+'/versions')
+-    const activeVersion=catalog.find(x=>x.ontology_id===next)?.version
+-    const target=version??activeVersion??history[0]?.version
+-    if(!target)throw new Error('本体没有历史版本')
+-    const data=await request<Schema>('GET',path+'?version='+enc(target))
+-    reset(next);setSchema(data);setVersions(history)
+-  }
+-  async function loadTtl() {
+-    if(!schema)return
+-    const raw=await request<string>('GET',root+'/'+enc(id)+'/ttl?version='+enc(schema.version))
+-    setTtl(raw);setTtlLoaded(true);setFile(null);setDirty(false);setEditorKey(k=>k+1)
+-  }
+-  async function save() {
+-    const target=id.trim()
+-    if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(target))throw new Error('本体 ID 须为 1–80 个安全 ASCII 字符')
+-    if(!file&&!ttlLoaded)throw new Error('请选择 TTL 文件或打开历史 TTL 编辑器')
+-    if(active && !window.confirm('发布新版本会使引用旧版本的匹配审核或预设失效，确认发布？'))return
+-    const body=new FormData()
+-    body.append('ontology_id',target)
+-    body.append('file',file??new File([ttl],target+'.ttl',{type:'text/turtle'}))
+-    if(active)body.append('expected_version',active.version)
+-    const result=await request<Schema>('POST',root,body)
+-    const history=await request<Version[]>('GET',root+'/'+enc(target)+'/versions')
+-    await refresh();reset(target);setSchema(result);setVersions(history)
+-    setNotice('已保存 '+result.version.slice(0,12)+(result.matchable?'':'；此版本有不支持的本体约束，请检查详情'))
+-  }
+-  async function deactivate() {
+-    if(!active||!window.confirm('停用本体 '+id+'？历史 TTL 与抽取记录保留，引用该版本的任务不能继续。'))return
+-    await request('DELETE',root+'/'+enc(id)+'?expected_version='+enc(active.version))
+-    await refresh();setNotice('已停用；历史版本仍可按 ID 查询')
++  const [expected,setExpected] = useState<string|null>(null)
++  const [versions,setVersions] = useState<Version[]>([])
++  const [ttl,setTtl] = useState('')
++  const [ttlLoaded,setTtlLoaded] = useState(false)
++  const [file,setFile] = useState<File|null>(null)
++  const [dirty,setDirty] = useState(false)
++  const [editorKey,setEditorKey] = useState(0)
++  const active = catalog.find(s=>s.ontology_id===id)
++  async function run(fn:()=>Promise<void>) {
++    if(busy)return
++    setBusy(true);setError('');setNotice('')
++    try { await fn() } catch(e) { setError(errorMessage(e)) } finally { setBusy(false) }
++  }
++  async function refresh() {
++    const list=await request<Summary[]>('GET',root)
++    setCatalog(list)
++    return list
++  }
++  function reset(next='') {
++    setId(next);setSchema(null);setExpected(null);setVersions([]);setFile(null);setTtl('');setTtlLoaded(false);setDirty(false);setEditorKey(k=>k+1)
++  }
++  function mayDiscard() { return !dirty || window.confirm('放弃尚未保存的 TTL 修改？') }
++  async function load(next:string,version?:string) {
++    const path=root+'/'+enc(next)
++    const history=await request<Version[]>('GET',path+'/versions')
++    const activeVersion=catalog.find(x=>x.ontology_id===next)?.version
++    const target=version??activeVersion??history[0]?.version
++    if(!target)throw new Error('本体没有历史版本')
++    const data=await request<Schema>('GET',path+'?version='+enc(target))
++    reset(next);setSchema(data);setVersions(history);setExpected(activeVersion??null)
++  }
++  async function loadTtl() {
++    if(!schema)return
++    const raw=await request<string>('GET',root+'/'+enc(id)+'/ttl?version='+enc(schema.version))
++    setTtl(raw);setTtlLoaded(true);setFile(null);setDirty(false);setEditorKey(k=>k+1)
++  }
++  async function save() {
++    const target=id.trim()
++    if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(target))throw new Error('本体 ID 须为 1–80 个安全 ASCII 字符')
++    if(!file&&!ttlLoaded)throw new Error('请选择 TTL 文件或打开历史 TTL 编辑器')
++    if(active && !window.confirm('发布新版本会使引用旧版本的匹配审核或预设失效，确认发布？'))return
++    const body=new FormData()
++    body.append('ontology_id',target)
++    body.append('file',file??new File([ttl],target+'.ttl',{type:'text/turtle'}))
++    if(expected)body.append('expected_version',expected)
++    const result=await request<Schema>('POST',root,body)
++    const history=await request<Version[]>('GET',root+'/'+enc(target)+'/versions')
++    await refresh();reset(target);setSchema(result);setVersions(history);setExpected(result.version)
++    setNotice('已保存 '+result.version.slice(0,12)+(result.matchable?'':'；此版本有不支持的本体约束，请检查详情'))
++  }
++  async function deactivate() {
++    if(!active||!window.confirm('停用本体 '+id+'？历史 TTL 与抽取记录保留，引用该版本的任务不能继续。'))return
++    if(active.version!==expected)throw new Error('当前版本已变化，请重新查询')
++    await request('DELETE',root+'/'+enc(id)+'?expected_version='+enc(expected))
++    await refresh();setExpected(null);setNotice('已停用；历史版本仍可按 ID 查询')
+   }
+   function changeOpen(next:boolean) {
+     if(busy||(!next&&!mayDiscard()))return
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
+@@ -0,0 +1,51 @@
++import Checkbox from '@/components/ui/Checkbox'
++
++export type Scope = { ontology_id: string; version: string }
++export type Selection = Scope & { classes: { uri: string; attributes: string[] }[]; relations: string[] }
++export type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain?:string; range?:string; comment?:string; domain_uris?:string[]; range_uris?:string[]; parent_uris?:string[] }
++export type SchemaLike = Scope & { classes:Record<string,Definition>; datatype_properties:Record<string,Definition>; object_properties:Record<string,Definition> }
++export const label = (d:Definition) => d.labels.find(l=>l.lang==='zh'||l.lang?.startsWith('zh-'))?.value || d.labels[0]?.value || d.uri.split(/[#/]/).pop() || d.uri
++const toggle = (xs:string[],value:string,yes:boolean) => yes ? Array.from(new Set([...xs,value])) : xs.filter(x=>x!==value)
++
++function ancestors(schema:Pick<SchemaLike,'classes'>,uri:string) {
++  const classes = new Map(Object.values(schema.classes).map(c=>[c.uri,c]))
++  const lineage = new Set<string>()
++  let node = classes.get(uri)
++  while(node&&!lineage.has(node.uri)){lineage.add(node.uri);node=classes.get(node.parent_uris?.[0]??'')}
++  return lineage
++}
++export function validAttributes(schema:Pick<SchemaLike,'classes'|'datatype_properties'>,cls:Definition) {
++  const lineage=ancestors(schema,cls.uri)
++  return Object.values(schema.datatype_properties).filter(a=>(a.domain_uris??[]).every(d=>lineage.has(d)))
++}
++export function validRelation(schema:SchemaLike,rel:Definition,classes:string[]) {
++  const lineages=classes.map(c=>ancestors(schema,c))
++  return lineages.some(l=>(rel.domain_uris??[]).every(d=>l.has(d))) && lineages.some(l=>(rel.range_uris??[]).every(r=>l.has(r)))
++}
++
++// Reused by the document review and profile editor; backend remains authoritative.
++export default function OntologyScopeEditor({schemas,value,onChange,disabled=false}:{schemas:SchemaLike[];value:Selection[];onChange:(v:Selection[])=>void;disabled?:boolean}) {
++  function change(schema:SchemaLike,fn:(s:Selection)=>Selection) {
++    const previous=value.find(s=>s.ontology_id===schema.ontology_id&&s.version===schema.version)
++    const next=fn(previous??{ontology_id:schema.ontology_id,version:schema.version,classes:[],relations:[]})
++    onChange([...value.filter(s=>s.ontology_id!==schema.ontology_id),next])
++  }
++  return <div className="space-y-2">
++    {schemas.map(schema=>{const sel=value.find(s=>s.ontology_id===schema.ontology_id&&s.version===schema.version)
++      const stale=value.some(s=>s.ontology_id===schema.ontology_id&&s.version!==schema.version)
++      return <details key={schema.ontology_id+'@'+schema.version} className="border rounded p-2"><summary>{schema.ontology_id} · {schema.version.slice(0,10)}{stale?' · 请先移除旧版本范围':''}</summary>
++        {Object.values(schema.classes).map(c=>{const item=sel?.classes.find(x=>x.uri===c.uri)
++          return <div key={c.uri} className="mt-2">
++            <label className="flex items-center gap-2"><Checkbox disabled={disabled||stale} checked={!!item} onCheckedChange={v=>change(schema,s=>{
++              const classes=v===true?[...s.classes,{uri:c.uri,attributes:[]}]:s.classes.filter(x=>x.uri!==c.uri)
++              return {...s,classes,relations:s.relations.filter(uri=>{const rel=Object.values(schema.object_properties).find(r=>r.uri===uri);return !!rel&&validRelation(schema,rel,classes.map(x=>x.uri))})}
++            })}/>{label(c)} <span className="text-xs break-all">{c.uri}</span></label>
++            {item&&<div className="pl-6">{validAttributes(schema,c).map(a=><label key={a.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={disabled||stale} checked={item.attributes.includes(a.uri)} onCheckedChange={v=>change(schema,s=>({...s,classes:s.classes.map(x=>x.uri===c.uri?{...x,attributes:toggle(x.attributes,a.uri,v===true)}:x)}))}/>{label(a)} <span className="text-xs break-all">{a.uri}</span></label>)}</div>}
++          </div>
++        })}
++        <h4 className="font-medium mt-3">对象关系</h4>
++        {Object.values(schema.object_properties).map(r=>{const usable=validRelation(schema,r,sel?.classes.map(c=>c.uri)??[]);return <label key={r.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={disabled||stale||!usable} checked={!!sel?.relations.includes(r.uri)} onCheckedChange={v=>change(schema,s=>({...s,relations:toggle(s.relations,r.uri,v===true)}))}/>{label(r)} · {r.domain||'*'} → {r.range||'*'}{!usable?'（先选两端类型）':''}</label>})}
++      </details>
++    })}
++  </div>
++}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+@@ -0,0 +1,152 @@
++import { useState } from 'react'
++import Button from '@/components/ui/Button'
++import Input from '@/components/ui/Input'
++import Textarea from '@/components/ui/Textarea'
++import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog'
++import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++import OntologyScopeEditor, { type Selection, type Scope, type SchemaLike } from './OntologyScopeEditor'
++import { downloadOntologyFile } from './OntologyCatalogDialog'
++
++type Example = { id:string; kind:'positive'|'negative'; text:string; explanation:string; result:unknown }
++type Config = { name:string; description:string; matching_instruction:string; keywords:string[]; exclusion_instruction:string; extraction_instruction:string; scope_policy:'strict'|'expand'; ontologies:Selection[]; examples:Example[] }
++type Profile = { profile_id:string;version:string;active:boolean;scope_current:boolean;eligible:boolean;config:Config;created_at:string }
++type SchemaSummary=Scope&{matchable:boolean}
++type ExampleDraft=Omit<Example,'result'>&{resultJson:string}
++const path='/ontology/profiles'
++const enc=encodeURIComponent
++const empty=():Config=>({name:'',description:'',matching_instruction:'',keywords:[],exclusion_instruction:'',extraction_instruction:'',scope_policy:'strict',ontologies:[],examples:[]})
++const exampleDraft=(e:Example):ExampleDraft=>({id:e.id,kind:e.kind,text:e.text,explanation:e.explanation??'',resultJson:JSON.stringify(e.result,null,2)})
++
++export default function OntologyProfileDialog() {
++  const [open,setOpen]=useState(false)
++  const [busy,setBusy]=useState(false)
++  const [error,setError]=useState('')
++  const [notice,setNotice]=useState('')
++  const [profiles,setProfiles]=useState<Profile[]>([])
++  const [schemas,setSchemas]=useState<SchemaLike[]>([])
++  const [id,setId]=useState('')
++  const [version,setVersion]=useState('')
++  const [expected,setExpected]=useState<string|null>(null)
++  const [history,setHistory]=useState<Profile[]>([])
++  const [config,setConfig]=useState<Config>(empty)
++  const [examples,setExamples]=useState<ExampleDraft[]>([])
++  const [dirty,setDirty]=useState(false)
++  const [copyId,setCopyId]=useState('')
++  const [trialText,setTrialText]=useState('')
++  const [trial,setTrial]=useState<unknown>(null)
++  const [importKey,setImportKey]=useState(0)
++  const current=profiles.find(p=>p.profile_id===id)
++  const stale=config.ontologies.filter(o=>!schemas.some(s=>s.ontology_id===o.ontology_id&&s.version===o.version))
++  async function run(fn:()=>Promise<void>) {
++    if(busy)return
++    setBusy(true);setError('');setNotice('')
++    try{await fn()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
++  }
++  async function refresh() {
++    const [ps,ss]=await Promise.all([request<Profile[]>('GET',path),request<SchemaSummary[]>('GET','/ontology/schemas')])
++    const defs=await Promise.all(ss.filter(s=>s.matchable).map(s=>request<SchemaLike>('GET','/ontology/schemas/'+enc(s.ontology_id)+'?version='+enc(s.version))))
++    setProfiles(ps);setSchemas(defs)
++    return ps
++  }
++  function discard() {return !dirty||window.confirm('放弃尚未保存的预设修改？')}
++  function reset(next='') {
++    setId(next);setVersion('');setExpected(null);setHistory([]);setConfig(empty());setExamples([]);setTrial(null);setCopyId('');setDirty(false);setImportKey(k=>k+1)
++  }
++  function edit<K extends keyof Config>(key:K,value:Config[K]) {setConfig(p=>({...p,[key]:value}));setDirty(true);setTrial(null)}
++  function editExample(i:number,update:Partial<ExampleDraft>) {setExamples(p=>p.map((x,j)=>i===j?{...x,...update}:x));setDirty(true);setTrial(null)}
++  function populate(p:Profile,list:Profile[],activeVersion:string|null) {
++    setId(p.profile_id);setVersion(p.version);setExpected(activeVersion);setHistory(list);setConfig(p.config)
++    setExamples(p.config.examples.map(exampleDraft));setDirty(false);setTrial(null);setCopyId('');setImportKey(k=>k+1)
++  }
++  async function load(next:string,ver?:string) {
++    const list=await request<Profile[]>('GET',path+'/'+enc(next)+'/versions')
++    const active=list.find(p=>p.active)
++    const selected=list.find(p=>p.version===(ver??active?.version??list[0]?.version))
++    if(!selected)throw new Error('未找到该预设版本')
++    populate(selected,list,active?.version??null)
++  }
++  function serialized():Config {
++    return {...config,keywords:Array.from(new Set(config.keywords.map(k=>k.trim()).filter(Boolean))),ontologies:config.ontologies.filter(o=>o.classes.length||o.relations.length),
++      examples:examples.map(({resultJson,...e})=>({...e,result:JSON.parse(resultJson)}))}
++  }
++  async function save() {
++    const target=id.trim()
++    if(!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/.test(target))throw new Error('预设 ID 须为安全 ASCII 字符')
++    if(stale.length)throw new Error('预设存在失效本体版本，请删除旧范围后重新选择并检查示例。')
++    const body=serialized()
++    if(!body.name.trim()||!body.description.trim()||!body.ontologies.length)throw new Error('名称、描述与本体范围不能为空')
++    if(expected&&!window.confirm('发布新预设版本？已确认的历史审核配置不会自动替换。'))return
++    const p=await request<Profile>('PUT',path+'/'+enc(target),{config:body,expected_version:expected})
++    const list=await request<Profile[]>('GET',path+'/'+enc(target)+'/versions')
++    await refresh();populate(p,list,p.version);setNotice('已发布 '+p.version.slice(0,12))
++  }
++  async function deactivate() {
++    if(!current||!expected||current.version!==expected)throw new Error('当前版本已变化，请重新查询')
++    if(!window.confirm('停用当前预设？历史配置和已确认审核结果保留。'))return
++    await request('DELETE',path+'/'+enc(id)+'?expected_version='+enc(expected))
++    await refresh();setExpected(null);setHistory(await request<Profile[]>('GET',path+'/'+enc(id)+'/versions'));setNotice('已停用')
++  }
++  async function copy() {
++    if(!copyId.trim()||!version)return
++    const p=await request<Profile>('POST',path+'/'+enc(id)+'/copy',{target_id:copyId.trim(),version})
++    await refresh();populate(p,await request<Profile[]>('GET',path+'/'+enc(p.profile_id)+'/versions'),p.version)
++    setNotice('已复制')
++  }
++  async function importConfig(file:File) {
++    if(file.size>8*1024*1024)throw new Error('预设文件超过8 MiB')
++    const obj=JSON.parse(await file.text())
++    const c=await request<Config>('POST',path+'/validate',obj?.config??obj)
++    // Validate with M3 before rendering any imported shape; save still uses CAS.
++    setConfig(c);setExamples(c.examples.map(exampleDraft));setDirty(true);setTrial(null)
++  }
++  async function runTrial(previewOnly:boolean) {
++    if(!version||dirty)throw new Error('请先保存或选择一个历史版本')
++    setTrial(null)
++    setTrial(await request('POST',path+'/'+enc(id)+'/trial',{version,text:trialText,preview_only:previewOnly}))
++  }
++  function changeOpen(next:boolean) {
++    if(busy||(!next&&!discard()))return
++    setOpen(next)
++    if(next)void run(async()=>{reset();await refresh()})
++  }
++  return <Dialog open={open} onOpenChange={changeOpen}>
++    <DialogTrigger asChild><Button size="sm" variant="outline">抽取预设管理</Button></DialogTrigger>
++    <DialogContent className="w-[96vw] max-w-[96vw] max-h-[90vh] overflow-y-auto">
++      <DialogHeader><DialogTitle>文本抽取模式预设</DialogTitle><DialogDescription>指定本体范围、业务规则、正负示例；保存即发布不可变版本。</DialogDescription></DialogHeader>
++      {error&&<p role="alert" className="text-destructive whitespace-pre-wrap break-all">{error}</p>}{notice&&<p role="status">{notice}</p>}
++      <div className="flex gap-2 flex-wrap"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void run(async()=>{await refresh()})}>刷新列表</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>{if(discard())reset()}}>新建预设</Button></div>
++      <Table><TableHeader><TableRow><TableHead>预设</TableHead><TableHead>范围</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{profiles.map(p=><TableRow key={p.profile_id}><TableCell>{p.config.name}<div className="text-xs">{p.profile_id}</div></TableCell><TableCell className="text-xs">{p.config.ontologies.map(o=>o.ontology_id+'@'+o.version.slice(0,8)).join('、')}</TableCell><TableCell>{p.eligible?'可用':'本体版本已失效'}</TableCell><TableCell><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(discard())void run(()=>load(p.profile_id,p.version))}}>编辑 / 详情</Button></TableCell></TableRow>)}</TableBody></Table>
++      <section className="rounded border p-3 space-y-3">
++        <label className="text-sm">预设 ID<Input value={id} disabled={busy} onChange={e=>{if(discard())reset(e.target.value)}}/></label>
++        <div className="flex gap-2 flex-wrap"><Button size="sm" variant="outline" disabled={busy||!id.trim()} onClick={()=>{if(discard())void run(()=>load(id.trim()))}}>查询历史</Button><Button size="sm" variant="outline" disabled={busy||!current||dirty} onClick={()=>void run(deactivate)}>停用当前版本</Button></div>
++        {!!history.length&&<details><summary>历史版本</summary>{history.map(p=><div key={p.version} className="flex items-center gap-2 text-xs break-all"><span>{p.version}{p.active?' · 当前':''}</span><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(discard())void run(()=>load(id,p.version))}}>查看 / 编辑</Button></div>)}</details>}
++        <div className="grid gap-2 md:grid-cols-2"><label className="text-sm">名称<Input value={config.name} disabled={busy} onChange={e=>edit('name',e.target.value)}/></label><label className="text-sm">匹配关键词（逗号分隔）<Input value={config.keywords.join(',')} disabled={busy} onChange={e=>edit('keywords',e.target.value.split(','))}/></label></div>
++        {(['description','matching_instruction','extraction_instruction','exclusion_instruction'] as const).map((key,i)=><label key={key} className="block text-sm">{['预设描述','匹配说明','抽取业务提示词','排除规则'][i]}<Textarea rows={3} value={config[key]} disabled={busy} onChange={e=>edit(key,e.target.value)}/></label>)}
++        <label className="text-sm">范围策略</label><div className="w-64"><Select value={config.scope_policy} disabled={busy} onValueChange={v=>edit('scope_policy',v as Config['scope_policy'])}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="strict">严格按预设范围</SelectItem><SelectItem value="expand">允许人工扩展授权范围</SelectItem></SelectContent></Select></div>
++        <h3 className="font-medium">本体、类、属性与关系范围</h3>
++        {stale.map(s=><div key={s.ontology_id} className="border p-2 text-sm text-destructive">失效范围 {s.ontology_id} · {s.version.slice(0,12)}<Button size="sm" variant="outline" disabled={busy} onClick={()=>edit('ontologies',config.ontologies.filter(o=>o.ontology_id!==s.ontology_id))}>删除旧范围（不自动迁移）</Button></div>)}
++        <OntologyScopeEditor schemas={schemas} value={config.ontologies} onChange={v=>edit('ontologies',v)} disabled={busy}/>
++        <h3 className="font-medium">正负示例（保存时校验类型、关系、属性及原文证据）</h3>
++        {examples.map((e,i)=><details key={i} className="border p-2 rounded"><summary>{e.id||'未命名'} · {e.kind==='positive'?'正例':'负例'}</summary>
++          <div className="space-y-2"><label className="text-sm">示例 ID<Input value={e.id} disabled={busy} onChange={ev=>editExample(i,{id:ev.target.value})}/></label>
++          <Select value={e.kind} disabled={busy} onValueChange={v=>editExample(i,{kind:v as Example['kind']})}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="positive">正例</SelectItem><SelectItem value="negative">负例（空结果）</SelectItem></SelectContent></Select>
++          <label className="text-sm">示例文本块<Textarea value={e.text} rows={3} disabled={busy} onChange={ev=>editExample(i,{text:ev.target.value})}/></label>
++          <label className="text-sm">预期抽取结果 JSON（entities / relations，含 evidence）<Textarea className="font-mono" rows={8} value={e.resultJson} disabled={busy} onChange={ev=>editExample(i,{resultJson:ev.target.value})}/></label>
++          <label className="text-sm">解释<Textarea value={e.explanation} disabled={busy} onChange={ev=>editExample(i,{explanation:ev.target.value})}/></label>
++          <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setExamples(p=>p.filter((_,j)=>i!==j));setDirty(true);setTrial(null)}}>移除此示例</Button></div>
++        </details>)}
++        <Button size="sm" variant="outline" disabled={busy||examples.length>=64} onClick={()=>{setExamples(p=>[...p,{id:'example-'+Date.now(),kind:'positive',text:'',explanation:'',resultJson:JSON.stringify({entities:[],relations:[]},null,2)}]);setDirty(true)}}>新增示例</Button>
++        <div className="flex items-center gap-2 flex-wrap"><Button disabled={busy||!id.trim()||!!stale.length} onClick={()=>void run(save)}>校验并发布预设</Button><Button variant="outline" disabled={busy} onClick={()=>void run(async()=>downloadOntologyFile((id||'profile')+'.json',JSON.stringify(serialized(),null,2),'application/json'))}>导出配置 JSON</Button>
++          <label className="text-sm">导入为当前草稿<Input key={importKey} type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f&&discard())void run(()=>importConfig(f))}}/></label></div>
++        <div className="flex gap-2 items-center"><Input placeholder="复制到新预设 ID" value={copyId} disabled={busy} onChange={e=>setCopyId(e.target.value)}/><Button variant="outline" disabled={busy||!version||dirty||!copyId.trim()} onClick={()=>void run(copy)}>复制保存版本</Button></div>
++        <div className="rounded border p-3 space-y-2"><h3 className="font-medium">自由文本试抽取</h3><p className="text-xs text-muted-foreground">对已保存版本使用正式 M5 提示词及模型，不写入文档知识。</p><Textarea rows={4} value={trialText} disabled={busy} onChange={e=>{setTrialText(e.target.value);setTrial(null)}}/>
++          <div className="flex gap-2"><Button variant="outline" disabled={busy||dirty||!version||!trialText.trim()} onClick={()=>void run(()=>runTrial(true))}>预览实际提示词</Button><Button disabled={busy||dirty||!version||!trialText.trim()} onClick={()=>void run(()=>runTrial(false))}>调用模型试抽取</Button></div>
++          {trial!==null&&<pre className="whitespace-pre-wrap break-all max-h-96 overflow-auto text-xs">{JSON.stringify(trial,null,2)}</pre>}
++        </div>
++      </section>
++    </DialogContent>
++  </Dialog>
++}

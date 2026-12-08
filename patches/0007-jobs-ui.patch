@@ -1,0 +1,135 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -10,6 +10,7 @@
+ import OntologyExtractionPanel from './OntologyExtractionPanel'
+ import OntologyFusionPanel from './OntologyFusionPanel'
+ import OntologyScopeEditor, { type Scope, type Selection, type Definition } from './OntologyScopeEditor'
++import OntologyJobPanel from './OntologyJobPanel'
+ 
+ type Ref = { profile_id: string; version: string }
+ type SchemaSummary = Scope & { matchable: boolean }
+@@ -36,6 +37,7 @@
+ export default function OntologyReviewDialog({ docId, fileName }: { docId: string; fileName: string }) {
+   const [open, setOpen] = useState(false)
+   const [busy, setBusy] = useState(false)
++  const [jobActive, setJobActive] = useState(false)
+   const [error, setError] = useState('')
+   const [catalog, setCatalog] = useState<SchemaSummary[]>([])
+   const [profiles, setProfiles] = useState<Profile[]>([])
+@@ -106,11 +108,13 @@
+   }
+   async function act(action: string, extra: object = {}) {
+     if (!session || !current) return
++    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+     await request<Review>('PUT', path(session) + '/chunks/' + enc(current.chunk.chunk_id), { action, expected_revision: current.review.revision, ...extra })
+     await loadPage(session, pageNo, pageSize, focused)
+   }
+   async function batch(kind: 'match' | 'apply-profile', ids: string[]) {
+     if (!session) return
++    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+     const selected = page.chunks.filter(r => ids.includes(r.chunk.chunk_id)).map(r => ({ chunk_id: r.chunk.chunk_id, expected_revision: r.review.revision }))
+     if (kind === 'match' && selected.length > 20) throw new Error('每次最多匹配20块，请分批选择。')
+     if (kind === 'apply-profile' && !chosen) return
+@@ -123,8 +127,8 @@
+     setKeepProfile(!!current?.review.assignment?.profile)
+   }
+   const chosenRows = page.chunks.filter(r => checked.includes(r.chunk.chunk_id))
+-  const matchable = (r: Review) => !r.locked && r.state !== 'confirmed' && r.state !== 'skipped' && !r.assignment?.origin.startsWith('manual')
+-  const canEdit = !!current && !current.review.locked && !busy
++  const matchable = (r: Review) => !jobActive && !r.locked && r.state !== 'confirmed' && r.state !== 'skipped' && !r.assignment?.origin.startsWith('manual')
++  const canEdit = !!current && !current.review.locked && !busy && !jobActive
+ 
+   return <Dialog open={open} onOpenChange={changeOpen}>
+     <DialogTrigger asChild><Button variant="outline" size="sm">本体匹配审核</Button></DialogTrigger>
+@@ -151,7 +155,8 @@
+           <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中块 ({checked.length})</Button>
+           <Button size="sm" variant="outline" disabled={busy || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
+         </div>
+-        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy}/>
++        <OntologyJobPanel key={session.review_id} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive}/>
++        <OntologyFusionPanel key={session.review_id} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive}/>
+         <div className="grid gap-3 xl:grid-cols-[minmax(250px,1fr)_minmax(0,2fr)]">
+           <div className="min-w-0 space-y-2">
+             <Table><TableHeader><TableRow><TableHead>选择</TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>
+@@ -190,7 +195,7 @@
+               <Button disabled={busy || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
+               <Button variant="outline" disabled={busy} onClick={() => setDraft(null)}>取消修改</Button>
+             </div>}
+-            <OntologyExtractionPanel key={session.review_id+':'+current.chunk.chunk_id+':'+current.review.revision} reviewId={session.review_id} chunkId={current.chunk.chunk_id} revision={current.review.revision} state={current.review.state} offset={(pageNo-1)*pageSize+page.chunks.indexOf(current)} reviewBusy={busy} batch={chosenRows.filter(r=>r.review.state==='confirmed'||r.review.state==='skipped').map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))}/>
++            <OntologyExtractionPanel key={session.review_id+':'+current.chunk.chunk_id+':'+current.review.revision} reviewId={session.review_id} chunkId={current.chunk.chunk_id} revision={current.review.revision} state={current.review.state} offset={(pageNo-1)*pageSize+page.chunks.indexOf(current)} reviewBusy={busy||jobActive} batch={chosenRows.filter(r=>r.review.state==='confirmed'||r.review.state==='skipped').map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))}/>
+           </section>}
+         </div>
+       </>}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
+@@ -0,0 +1,67 @@
++import { useEffect, useState } from 'react'
++import Button from '@/components/ui/Button'
++import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++
++type Operation='match'|'extract'|'auto'
++type Job={job_id:string;operation:Operation;state:string;phase:string;updated_at:string;error:string|null;progress:Record<string,unknown>}
++const labels:Record<string,string>={queued:'排队',running:'执行中',cancel_requested:'等待取消',completed:'完成',awaiting_review:'等待人工审核',failed:'失败',canceled:'取消',abandoned:'放弃'}
++const phases:Record<string,string>={queued:'排队',starting:'开始',matching:'匹配',confirming:'确认自动建议',review:'审核',extracting:'正式抽取',verifying:'完整性检查',done:'完成'}
++const operations={match:'全量匹配待审核',extract:'抽取已审核文档',auto:'自动匹配并抽取'}
++const activeState=(j:Job)=>['queued','running','cancel_requested'].includes(j.state)
++export default function OntologyJobPanel({reviewId,reviewBusy,onActiveChange}:{reviewId:string;reviewBusy:boolean;onActiveChange:(v:boolean)=>void}) {
++  const root='/ontology/reviews/'+encodeURIComponent(reviewId)+'/jobs'
++  const [jobs,setJobs]=useState<Job[]>([])
++  const [busy,setBusy]=useState(false)
++  const [error,setError]=useState('')
++  const active=jobs.find(activeState)
++  const isActive=!!active
++  async function load(){setJobs(await request<Job[]>('GET',root))}
++  useEffect(()=>{
++    let mounted=true
++    request<Job[]>('GET',root).then(v=>{if(mounted)setJobs(v)}).catch(e=>{if(mounted)setError(errorMessage(e))})
++    return ()=>{mounted=false;onActiveChange(false)}
++  },[root,onActiveChange])
++  useEffect(()=>{
++    onActiveChange(isActive)
++    if(!isActive)return
++    let mounted=true
++    let inFlight=false
++    const timer=setInterval(()=>{
++      if(inFlight)return
++      inFlight=true
++      request<Job[]>('GET',root).then(v=>{if(mounted){setJobs(v);setError('')}}).catch(e=>{if(mounted)setError(errorMessage(e))}).finally(()=>{inFlight=false})
++    },2000)
++    return ()=>{mounted=false;clearInterval(timer)}
++  },[root,isActive,onActiveChange])
++  async function run(fn:()=>Promise<void>){
++    if(busy||reviewBusy)return
++    setBusy(true);setError('')
++    try{await fn()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
++  }
++  async function start(operation:Operation){
++    if(operation==='auto'&&!window.confirm('明确允许自动确认未修改的有效自动建议并正式抽取？低分无候选、空文本或人工草稿仍暂停审核。'))return
++    const job=await request<Job>('POST',root,{operation})
++    setJobs(previous=>[job,...previous.filter(j=>j.job_id!==job.job_id)])
++    await load()
++  }
++  const disabled=busy||reviewBusy
++  return <section className="rounded border p-3 space-y-2">
++    <h3 className="font-medium">文档级任务</h3>
++    <p className="text-sm text-muted-foreground">任务保存在服务端；关闭页面不取消。批量匹配不会确认人工草稿；抽取复用当前成功块。任务结束后刷新审核列表。取消在批次边界生效，重启遗留任务可明确放弃后重试。</p>
++    <div className="flex flex-wrap gap-2">
++      <Button size="sm" disabled={disabled||isActive} onClick={()=>void run(()=>start('match'))}>全量匹配待审核</Button>
++      <Button size="sm" disabled={disabled||isActive} onClick={()=>void run(()=>start('extract'))}>抽取已审核文档</Button>
++      <Button variant="outline" size="sm" disabled={disabled||isActive} onClick={()=>void run(()=>start('auto'))}>自动匹配并抽取（免审）</Button>
++      <Button variant="outline" size="sm" disabled={disabled} onClick={()=>void run(load)}>刷新任务</Button>
++    </div>
++    {error&&<p role="alert" className="text-destructive whitespace-pre-wrap break-all">{error}</p>}
++    <Table><TableHeader><TableRow><TableHead>任务 / 阶段</TableHead><TableHead>实际进度</TableHead><TableHead>状态 / 操作</TableHead></TableRow></TableHeader>
++      <TableBody>{jobs.map(j=><TableRow key={j.job_id}>
++        <TableCell className="text-xs">{operations[j.operation]}<div>{phases[j.phase]??j.phase} · {j.updated_at}</div><div className="break-all">{j.job_id.slice(0,12)}</div></TableCell>
++        <TableCell className="text-xs">扫描 {String(j.progress.scanned)}/{String(j.progress.total)} · 匹配 {String(j.progress.matched)} · 自动确认 {String(j.progress.auto_confirmed)}<div>新抽取 {String(j.progress.extracted)} · 复用 {String(j.progress.reused)} · 跳过 {String(j.progress.skipped)} · 失败 {String(j.progress.failed)}</div>{j.progress.remaining_review!==undefined&&<div>待审核 {String(j.progress.remaining_review)}</div>}{j.error&&<p className="text-destructive break-all">{j.error}</p>}</TableCell>
++        <TableCell>{labels[j.state]??j.state}{activeState(j)&&<div className="flex flex-wrap gap-1"><Button variant="outline" size="sm" disabled={disabled||j.state==='cancel_requested'} onClick={()=>void run(async()=>{await request('POST',root+'/'+j.job_id+'/cancel');await load()})}>取消</Button><Button variant="outline" size="sm" disabled={disabled} onClick={()=>void run(async()=>{if(!window.confirm('仅用于异常残留任务。放弃不会强行终止已发送模型请求；如有 M5 残留 running 尝试需在抽取历史中另外处理。确定？'))return;await request('POST',root+'/'+j.job_id+'/abandon');await load()})}>放弃残留</Button></div>}</TableCell>
++      </TableRow>)}</TableBody></Table>
++  </section>
++}

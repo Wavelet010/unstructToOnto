@@ -1,0 +1,147 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts b/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/stores/graph.ts
+@@ -205,7 +205,9 @@
+   setOntologySource: (source) => {
+     get().setActiveLayoutSupervisor(null)
+     get().reset()
++    // Bind an empty graph while switching, so a failed build cannot show stale facts.
+     set(state => ({ ontologySource: source, graphSourceEpoch: state.graphSourceEpoch+1,
++      sigmaGraph: new DirectedGraph(), graphNodeCount:0, graphEdgeCount:0,
+       isFetching: false, graphDataFetchAttempted: false, labelsFetchAttempted: false,
+       nodeToExpand: null, nodeToPrune: null, typeColorMap: new Map<string,string>() }))
+   },
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx b/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
+@@ -170,7 +170,7 @@
+   hidden?: boolean
+ }
+ 
+-const fetchGraph = async (label: string, maxDepth: number, maxNodes: number) => {
++const fetchGraph = async (label: string, maxDepth: number, maxNodes: number, epoch = useGraphStore.getState().graphSourceEpoch) => {
+   let rawData: any
+ 
+   // Trigger GraphLabels component to check if the label is valid
+@@ -190,7 +190,7 @@
+     // network/API failure as an empty graph (reset state, render the "Graph Is
+     // Empty" placeholder, stamp the signature as succeeded) — and retries would
+     // never fire. A genuinely empty result still resolves normally below.
+-    useBackendState.getState().setErrorMessage(errorMessage(e), 'Query Graphs Error!')
++    if (useGraphStore.getState().graphSourceEpoch===epoch) useBackendState.getState().setErrorMessage(errorMessage(e), 'Query Graphs Error!')
+     throw e
+   }
+ 
+@@ -432,6 +432,8 @@
+   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+   const [retryNonce, setRetryNonce] = useState(0)
+ 
++  useEffect(()=>{emptyDataHandledRef.current=false},[sourceEpoch])
++
+   // Reset graph when query label is cleared
+   useEffect(() => {
+     if (!ontologySource && !queryLabel && (rawGraph !== null || sigmaGraph !== null)) {
+@@ -446,6 +448,8 @@
+ 
+   // Graph data fetching logic
+   useEffect(() => {
++    // A source change can occur before this effect is scheduled.
++    if (useGraphStore.getState().graphSourceEpoch!==sourceEpoch) return
+     // Skip if fetch is already in progress
+     if (fetchInProgressRef.current === sourceEpoch) {
+       return
+@@ -518,9 +522,9 @@
+ 
+       // 1. If query label is not empty, use fetchGraph
+       if (ontologySource) {
+-        dataPromise = Promise.resolve({rawGraph:rawGraphFromPayload(structuredClone(ontologySource)),is_truncated:false})
++        dataPromise = Promise.resolve().then(()=>({rawGraph:rawGraphFromPayload(structuredClone(ontologySource)),is_truncated:false}))
+       } else if (currentQueryLabel) {
+-        dataPromise = fetchGraph(currentQueryLabel, currentMaxQueryDepth, currentMaxNodes)
++        dataPromise = fetchGraph(currentQueryLabel, currentMaxQueryDepth, currentMaxNodes,sourceEpoch)
+       } else {
+         // 2. If query label is empty, set data to null
+         console.log('Query label is empty, show empty graph')
+@@ -577,7 +581,7 @@
+             }
+ 
+             // Only clear last successful query label if it's not an auth error
+-            if (!isAuthError) {
++            if (!ontologySource && !isAuthError) {
+               state.setLastSuccessfulQueryLabel('')
+             } else {
+               console.log('Keep queryLabel for post-login reload')
+@@ -613,7 +617,7 @@
+             }
+ 
+             // Update last successful query label
+-            state.setLastSuccessfulQueryLabel(currentQueryLabel)
++            if (!ontologySource) state.setLastSuccessfulQueryLabel(currentQueryLabel)
+ 
+             console.log(
+               `[useLightragGraph] sigma graph ready: ${newSigmaGraph?.order} nodes, ${newSigmaGraph?.size} edges`
+@@ -636,7 +640,7 @@
+           state.setIsFetching(false)
+ 
+           // Mark empty data as handled if data is empty and query label is empty
+-          if ((!data || !data.nodes || data.nodes.length === 0) && !currentQueryLabel) {
++          if (!ontologySource && (!data || !data.nodes || data.nodes.length === 0) && !currentQueryLabel) {
+             emptyDataHandledRef.current = true
+           }
+         })
+@@ -652,13 +656,13 @@
+           state.setIsFetching(false)
+           dataLoadedRef.current = false
+           fetchInProgressRef.current = null
+-          state.setLastSuccessfulQueryLabel('') // Clear last successful query label on error
++          if (!ontologySource) state.setLastSuccessfulQueryLabel('') // Clear last successful native query label on error
+ 
+           // Terminal failure: the network fetch succeeded but building/applying
+           // the graph failed. This is deterministic, so do NOT retry (that would
+           // re-fetch identical data and fail identically). Stamp the signature
+           // to suppress re-issue and surface the error once.
+-          if (error instanceof GraphBuildError) {
++          if (ontologySource || error instanceof GraphBuildError) {
+             console.error(
+               '[useLightragGraph] graph build failed (not retrying — deterministic):',
+               fetchSignature
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/SettingsDisplay.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/SettingsDisplay.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/SettingsDisplay.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/SettingsDisplay.tsx
+@@ -12,12 +12,13 @@
+   // Live counts of the rendered graph (reactive: updated on build/expand/prune).
+   // Reading sigmaGraph.order/.size directly would not re-render, since
+   // expand/prune mutate the graph in place.
++  const ontologySource = useGraphStore.use.ontologySource()
+   const graphNodeCount = useGraphStore.use.graphNodeCount()
+   const graphEdgeCount = useGraphStore.use.graphEdgeCount()
+ 
+   return (
+     <div className="absolute bottom-4 left-[calc(1rem+2.5rem)] flex items-center gap-2 text-xs text-gray-400">
+-      <div>{t('graphPanel.sideBar.settings.depth')}: {graphQueryMaxDepth}</div>
++      {ontologySource ? <div>完整快照 · 只读</div> : <div>{t('graphPanel.sideBar.settings.depth')}: {graphQueryMaxDepth}</div>}
+       <div>{t('graphPanel.sideBar.settings.node')}: {graphNodeCount}</div>
+       <div>{t('graphPanel.sideBar.settings.edge')}: {graphEdgeCount}</div>
+     </div>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/GraphControl.tsx
+@@ -459,7 +459,7 @@
+       },
+ 
+       edgeReducer: (edge, data) => {
+-        const newData = { ...data, hidden: data.hidden ?? false, labelColor, color: edgeColor }
++        const newData = { ...data, hidden: data.hidden ?? false, labelColor, color: ontologySource ? (data.color || edgeColor) : edgeColor }
+ 
+         if (focusedNodeValid) {
+           // No graph.extremities() here: it allocates an array per edge.
+@@ -495,7 +495,8 @@
+     hideUnselectedEdges,
+     effectiveEdgeEvents,
+     renderEdgeLabels,
+-    renderLabels
++    renderLabels,
++    ontologySource
+   ])
+ 
+   return null

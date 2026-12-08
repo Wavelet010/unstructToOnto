@@ -1,0 +1,406 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+@@ -5,7 +5,7 @@
+ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ 
+ export type Scope = { ontology_id: string; version: string }
+ export type Definition = { uri: string; labels: { value: string; lang?: string }[]; comment?: string; domain?: string; range?: string; domain_uris: string[]; range_uris: string[]; parent_uris: string[] }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+@@ -6,7 +6,7 @@
+ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ import OntologyScopeEditor, { type Selection, type Scope, type SchemaLike } from './OntologyScopeEditor'
+ import { downloadOntologyFile } from './OntologyCatalogDialog'
+ 
+@@ -20,6 +20,14 @@
+   relations: { ontology_id:string; uri:string; source:string; target:string; evidence:{ quote:string } }[]
+ }
+ type TrialResponse = { trial:boolean; draft?:boolean; prompt?:{ input_tokens:number|null; max_input_tokens:number; system_prompt:string; user_prompt:string }; result?:TrialFactResult }
++type MigrationReport = {
++  upgraded: { ontology_id:string; old_version:string; new_version:string }[]
++  dropped_ontologies: { ontology_id:string; reason:string }[]
++  dropped_classes: { ontology_id:string; uri:string }[]
++  dropped_attributes: { ontology_id:string; class_uri:string; uri:string }[]
++  dropped_relations: { ontology_id:string; uri:string }[]
++  invalid_examples: { id:string; reason:string }[]
++}
+ const path='/ontology/profiles'
+ const enc=encodeURIComponent
+ const empty=():Config=>({name:'',description:'',matching_instruction:'',keywords:[],exclusion_instruction:'',extraction_instruction:'',scope_policy:'strict',ontologies:[],examples:[]})
+@@ -66,6 +74,7 @@
+   const [copyId,setCopyId]=useState('')
+   const [trialText,setTrialText]=useState('')
+   const [trial,setTrial]=useState<TrialResponse|null>(null)
++  const [migrationReport,setMigrationReport]=useState<MigrationReport|null>(null)
+   const [importKey,setImportKey]=useState(0)
+   const current=profiles.find(p=>p.profile_id===id)
+   const stale=config.ontologies.filter(o=>!schemas.some(s=>s.ontology_id===o.ontology_id&&s.version===o.version))
+@@ -83,13 +92,13 @@
+   }
+   function discard() {return !dirty||window.confirm('放弃尚未保存的预设修改？')}
+   function reset(next='') {
+-    setId(next);setVersion('');setExpected(null);setHistory([]);setConfig(empty());setExamples([]);setTrial(null);setCopyId('');setDirty(false);setImportKey(k=>k+1)
++    setId(next);setVersion('');setExpected(null);setHistory([]);setConfig(empty());setExamples([]);setTrial(null);setMigrationReport(null);setCopyId('');setDirty(false);setImportKey(k=>k+1)
+   }
+   function edit<K extends keyof Config>(key:K,value:Config[K]) {setConfig(p=>({...p,[key]:value}));setDirty(true);setTrial(null)}
+   function editExample(i:number,update:Partial<ExampleDraft>) {setExamples(p=>p.map((x,j)=>i===j?{...x,...update}:x));setDirty(true);setTrial(null)}
+   function populate(p:Profile,list:Profile[],activeVersion:string|null) {
+     setId(p.profile_id);setVersion(p.version);setExpected(activeVersion);setHistory(list);setConfig(p.config)
+-    setExamples(p.config.examples.map(exampleDraft));setDirty(false);setTrial(null);setCopyId('');setImportKey(k=>k+1)
++    setExamples(p.config.examples.map(exampleDraft));setDirty(false);setTrial(null);setMigrationReport(null);setCopyId('');setImportKey(k=>k+1)
+   }
+   async function load(next:string,ver?:string) {
+     const list=await request<Profile[]>('GET',path+'/'+enc(next)+'/versions')
+@@ -131,6 +140,16 @@
+     const c=await request<Config>('POST',path+'/validate',obj?.config??obj)
+     // Validate with M3 before rendering any imported shape; save still uses CAS.
+     setConfig(c);setExamples(c.examples.map(exampleDraft));setDirty(true);setTrial(null)
++  }
++  async function migrateDraft() {
++    const body=serialized()
++    const res=await request<{config:Config;report:MigrationReport}>('POST',path+'/migrate-draft',body)
++    setConfig(res.config)
++    setExamples(res.config.examples.map(exampleDraft))
++    setMigrationReport(res.report)
++    setDirty(true)
++    setTrial(null)
++    setNotice('已生成最新本体迁移草稿（尚未发布）：请核对下方差异报告后点击「校验并发布预设」。')
+   }
+   async function runTrial(previewOnly:boolean) {
+     setTrial(null)
+@@ -193,7 +212,25 @@
+           <div className="w-64"><Select value={config.scope_policy} disabled={busy} onValueChange={v=>edit('scope_policy',v as Config['scope_policy'])}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="strict">严格按预设范围</SelectItem><SelectItem value="expand">允许人工扩展授权范围</SelectItem></SelectContent></Select></div>
+         </div>
+         <h3 className="font-medium text-sm">本体、类、属性与关系范围</h3>
+-        {stale.map(s=><div key={s.ontology_id} className="border p-2 text-sm text-destructive flex items-center justify-between gap-2"><span>失效范围 {s.ontology_id} · {s.version.slice(0,12)}</span><Button size="sm" variant="outline" disabled={busy} onClick={()=>edit('ontologies',config.ontologies.filter(o=>o.ontology_id!==s.ontology_id))}>删除旧范围（不自动迁移）</Button></div>)}
++        {!!stale.length && <div className="rounded border border-destructive/50 bg-destructive/5 p-2.5 space-y-2">
++          <div className="flex flex-wrap items-center justify-between gap-2">
++            <span className="text-sm font-medium text-destructive">检测到 {stale.length} 个失效本体版本</span>
++            <Button size="sm" disabled={busy} onClick={()=>void run(migrateDraft)}>一键基于最新本体生成迁移草稿</Button>
++          </div>
++          {stale.map(s=><div key={s.ontology_id} className="flex items-center justify-between gap-2 text-xs text-destructive">
++            <span>{s.ontology_id} · 旧版本 {s.version.slice(0,12)}</span>
++            <Button size="sm" variant="outline" disabled={busy} onClick={()=>edit('ontologies',config.ontologies.filter(o=>o.ontology_id!==s.ontology_id))}>仅移除旧范围</Button>
++          </div>)}
++        </div>}
++        {migrationReport && <div className="rounded border bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-xs space-y-1">
++          <div className="font-medium">迁移差异报告（请确认后发布）</div>
++          <div>已升级本体：{migrationReport.upgraded.map(u=>`${u.ontology_id} (${u.old_version.slice(0,8)}→${u.new_version.slice(0,8)})`).join('、') || '无'}</div>
++          {!!migrationReport.dropped_ontologies.length && <div className="text-destructive">已停用/缺失本体：{migrationReport.dropped_ontologies.map(x=>x.ontology_id).join('、')}</div>}
++          {!!migrationReport.dropped_classes.length && <div className="text-destructive">新版本已移除的类：{migrationReport.dropped_classes.map(x=>x.uri.split(/[#/]/).pop()).join('、')}</div>}
++          {!!migrationReport.dropped_attributes.length && <div className="text-destructive">新版本不兼容的属性：{migrationReport.dropped_attributes.map(x=>x.uri.split(/[#/]/).pop()).join('、')}</div>}
++          {!!migrationReport.dropped_relations.length && <div className="text-destructive">新版本不兼容的关系：{migrationReport.dropped_relations.map(x=>x.uri.split(/[#/]/).pop()).join('、')}</div>}
++          {!!migrationReport.invalid_examples.length && <div className="text-amber-700 dark:text-amber-300">需检查/调整的示例：{migrationReport.invalid_examples.map(x=>`${x.id}（${x.reason}）`).join('；')}</div>}
++        </div>}
+         <OntologyScopeEditor schemas={schemas} value={config.ontologies} onChange={v=>edit('ontologies',v)} disabled={busy}/>
+ 
+         <div className="rounded border p-3 space-y-2 bg-muted/20">
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadSelector.tsx
+@@ -3,14 +3,14 @@
+ import Checkbox from '@/components/ui/Checkbox'
+ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ import type { Scope } from './OntologyScopeEditor'
+ 
+ type Mode='hybrid'|'ontology'|'profile'|'fixed'
+ type Ref={profile_id:string;version:string}
+ type Catalog=Scope&{matchable:boolean}
+ type Profile=Ref&{eligible:boolean;config:{name:string;ontologies:Scope[]}}
+-export type UploadPlan={scope:Scope[];review:{ontology_ids:string[];mode:Mode;fixed_profile:Ref|null};operation:'match'|'auto'}
++export type UploadPlan={scope:Scope[];review:{ontology_ids:string[];mode:Mode;fixed_profile:Ref|null;ontology_threshold:number;profile_threshold:number;use_heading_context:boolean};operation:'match'|'auto'}
+ const PREFS_KEY='unstruct_ontology_upload_prefs_v1'
+ const modeHints:Record<Mode,string>={
+   hybrid:'同时匹配本体元素与业务预设（无预设时自动回退本体匹配，推荐）',
+@@ -18,7 +18,7 @@
+   profile:'仅按已配置的业务抽取预设匹配',
+   fixed:'整篇文档固定使用指定预设，不做向量召回'
+ }
+-function readPrefs():{selected?:string[];mode?:Mode;fixed?:string;operation?:'match'|'auto'}{
++function readPrefs():{selected?:string[];mode?:Mode;fixed?:string;operation?:'match'|'auto';ontologyThreshold?:number;profileThreshold?:number;useHeadingContext?:boolean}{
+   try{return JSON.parse(localStorage.getItem(PREFS_KEY)||'{}')}catch{return {}}
+ }
+ export default function OntologyUploadSelector({onChange,disabled}:{onChange:(plan:UploadPlan|null)=>void;disabled:boolean}){
+@@ -29,6 +29,9 @@
+   const [mode,setMode]=useState<Mode>(initial.mode??'hybrid')
+   const [fixed,setFixed]=useState(initial.fixed??'')
+   const [operation,setOperation]=useState<'match'|'auto'>(initial.operation??'match')
++  const [ontologyThreshold,setOntologyThreshold]=useState<number>(typeof initial.ontologyThreshold==='number'?initial.ontologyThreshold:0.3)
++  const [profileThreshold,setProfileThreshold]=useState<number>(typeof initial.profileThreshold==='number'?initial.profileThreshold:0.3)
++  const [useHeadingContext,setUseHeadingContext]=useState<boolean>(initial.useHeadingContext??true)
+   const [error,setError]=useState('')
+   const [loading,setLoading]=useState(true)
+   const [generation,setGeneration]=useState(0)
+@@ -49,26 +52,36 @@
+   },[generation,onChange])
+   useEffect(()=>{
+     if(!loading&&!error){
+-      try{localStorage.setItem(PREFS_KEY,JSON.stringify({selected,mode,fixed,operation}))}catch{/* ignore quota */}
++      try{localStorage.setItem(PREFS_KEY,JSON.stringify({selected,mode,fixed,operation,ontologyThreshold,profileThreshold,useHeadingContext}))}catch{/* ignore quota */}
+     }
+     const scope=catalog.filter(s=>selected.includes(s.ontology_id)).map(s=>({ontology_id:s.ontology_id,version:s.version}))
+     const p=profiles.find(p=>p.profile_id===fixed&&p.eligible&&p.config.ontologies.every(o=>scope.some(s=>s.ontology_id===o.ontology_id&&s.version===o.version)))
+-    onChange(!loading&&!error&&scope.length&&(mode!=='fixed'||p)?{scope,review:{ontology_ids:scope.map(s=>s.ontology_id),mode,fixed_profile:mode==='fixed'&&p?{profile_id:p.profile_id,version:p.version}:null},operation}:null)
+-  },[catalog,profiles,selected,mode,fixed,operation,loading,error,onChange])
++    onChange(!loading&&!error&&scope.length&&(mode!=='fixed'||p)?{scope,review:{ontology_ids:scope.map(s=>s.ontology_id),mode,fixed_profile:mode==='fixed'&&p?{profile_id:p.profile_id,version:p.version}:null,ontology_threshold:ontologyThreshold,profile_threshold:profileThreshold,use_heading_context:useHeadingContext},operation}:null)
++  },[catalog,profiles,selected,mode,fixed,operation,ontologyThreshold,profileThreshold,useHeadingContext,loading,error,onChange])
+   const eligible=profiles.filter(p=>p.eligible&&p.config.ontologies.every(o=>catalog.some(s=>selected.includes(s.ontology_id)&&s.ontology_id===o.ontology_id&&s.version===o.version)))
+   return <section className="border rounded p-2.5 space-y-2 bg-muted/20">
+     <div className="flex items-center justify-between gap-2"><strong className="text-sm">授权本体版本（必选）</strong><Button size="sm" variant="ghost" disabled={disabled||loading} onClick={()=>{setLoading(true);setGeneration(v=>v+1)}}>刷新</Button></div>
+-    {loading&&<p className="text-xs text-muted-foreground">读取本体与预设…</p>}{error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
++    {loading&&<p className="text-xs text-muted-foreground">读取本体与预设…</p>}{error&&<p role="alert" className="text-destructive text-sm whitespace-pre-wrap">{error}</p>}
+     <div className="flex flex-wrap gap-3">
+       {catalog.map(s=><label key={s.ontology_id} className="flex gap-2 items-center text-sm cursor-pointer"><Checkbox disabled={disabled||loading} checked={selected.includes(s.ontology_id)} onCheckedChange={v=>{setSelected(prev=>v===true?[...prev,s.ontology_id]:prev.filter(id=>id!==s.ontology_id));setFixed('')}}/>{s.ontology_id} <span className="text-xs text-muted-foreground">({s.version.slice(0,8)})</span></label>)}
+     </div>
+-    {!loading&&!catalog.length&&<p className="text-sm text-amber-600 dark:text-amber-400">暂无可用本体，请先关闭此弹窗，点击右上角「本体管理」上传 .ttl 文件。</p>}
++    {!loading&&!catalog.length&&<p className="text-sm text-amber-600 dark:text-amber-400">暂无可用本体，请先在顶栏「本体与预设」上传 .ttl 文件。</p>}
+     <div className="space-y-1">
+       <Select value={mode} disabled={disabled||loading} onValueChange={v=>{setMode(v as Mode);setFixed('')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="hybrid">本体与预设联合匹配（推荐）</SelectItem><SelectItem value="ontology">仅自动本体匹配（无需预设）</SelectItem><SelectItem value="profile">仅自动预设匹配</SelectItem><SelectItem value="fixed">固定预设</SelectItem></SelectContent></Select>
+       <p className="text-xs text-muted-foreground">{modeHints[mode]}</p>
+     </div>
+     {mode==='fixed'&&<Select value={fixed} disabled={disabled||loading} onValueChange={setFixed}><SelectTrigger><SelectValue placeholder="选择已授权预设"/></SelectTrigger><SelectContent>{eligible.map(p=><SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select>}
+     <Select value={operation} disabled={disabled||loading} onValueChange={v=>{if(v==='auto'&&!window.confirm('允许自动确认有效自动建议并执行抽取？未匹配块仍暂停审核。'))return;setOperation(v as 'match'|'auto')}}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="match">自动匹配，人工审核后抽取（推荐）</SelectItem><SelectItem value="auto">自动匹配并抽取（明确免审）</SelectItem></SelectContent></Select>
++    <details className="rounded border bg-background/60 p-2 text-xs space-y-2">
++      <summary className="cursor-pointer font-medium">匹配阈值与上下文设置（本体 {ontologyThreshold.toFixed(2)} / 预设 {profileThreshold.toFixed(2)} · {useHeadingContext?'含章节标题':'仅正文'}）</summary>
++      <div className="space-y-2 pt-1.5">
++        <label className="flex items-center gap-2 cursor-pointer"><Checkbox disabled={disabled||loading} checked={useHeadingContext} onCheckedChange={v=>setUseHeadingContext(v===true)}/>匹配时附带章节标题上下文（仅提升向量召回，不作为证据）</label>
++        <div className="grid gap-2 sm:grid-cols-2">
++          <label className="space-y-1"><span>本体匹配阈值：{ontologyThreshold.toFixed(2)}</span><input type="range" min={0} max={0.9} step={0.05} value={ontologyThreshold} disabled={disabled||loading} onChange={e=>setOntologyThreshold(parseFloat(e.target.value))} className="w-full"/></label>
++          <label className="space-y-1"><span>预设匹配阈值：{profileThreshold.toFixed(2)}</span><input type="range" min={0} max={0.9} step={0.05} value={profileThreshold} disabled={disabled||loading} onChange={e=>setProfileThreshold(parseFloat(e.target.value))} className="w-full"/></label>
++        </div>
++      </div>
++    </details>
+     <p className="text-xs text-muted-foreground">上传后自动记住当前配置；原分块完成后后台自动创建审核与任务，关闭页面不丢失。</p>
+   </section>
+ }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
+@@ -4,7 +4,7 @@
+ import { Dialog,DialogContent,DialogDescription,DialogHeader,DialogTitle,DialogTrigger } from '@/components/ui/Dialog'
+ import { Table,TableBody,TableCell,TableHead,TableHeader,TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ type Row={track_id:string;filename:string;state:string;error:string|null;document_id:string|null;review_id:string|null;job?:{state:string;phase:string;error:string|null;progress:Record<string,unknown>};plan:{operation:string;review:{mode:string}}}
+ const states:Record<string,string>={queued:'等待原生处理',waiting:'等待原生分块',failed:'衔接失败',linked:'已建立审核任务'}
+ const jobs:Record<string,string>={queued:'排队',running:'执行中',awaiting_review:'待人工审核',completed:'完成',failed:'失败',canceled:'取消',abandoned:'放弃',cancel_requested:'等待取消'}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -6,7 +6,7 @@
+ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ import OntologyExtractionPanel, { type ExtractionStatus, type Span } from './OntologyExtractionPanel'
+ import OntologyFusionPanel from './OntologyFusionPanel'
+ import OntologyScopeEditor, { type Scope, type Selection, type Definition } from './OntologyScopeEditor'
+@@ -17,7 +17,7 @@
+ type SchemaSummary = Scope & { matchable: boolean }
+ type Schema = Scope & { classes: Record<string, Definition>; datatype_properties: Record<string, Definition>; object_properties: Record<string, Definition> }
+ type Profile = Ref & { eligible: boolean; config: { name: string; ontologies: Selection[]; extraction_instruction: string; scope_policy: string } }
+-type Session = { review_id: string; scope: Scope[]; config: { mode: string }; created_at: string }
++type Session = { review_id: string; scope: Scope[]; config: { mode: string; ontology_threshold?: number; profile_threshold?: number; use_heading_context?: boolean }; created_at: string; clone_summary?: { layout_cloned: boolean; skipped_cloned: number; draft_cloned: number; reset_to_pending: number } }
+ type Candidate = { rank: number; uri: string; ontology_id: string; element_type: string; score: number; above_threshold: boolean; embedding_text: string }
+ type ProfileCandidate = Ref & { name: string; rank: number; score: number; above_threshold: boolean; components: Record<string, number | null> }
+ type Assignment = { origin: string; profile: Ref | null; selections: Selection[]; extraction_instruction: string; excluded_examples: { id: string; reason: string }[] }
+@@ -88,6 +88,10 @@
+   const [scopeIds, setScopeIds] = useState<string[]>([])
+   const [mode, setMode] = useState<Mode>('hybrid')
+   const [fixed, setFixed] = useState('')
++  const [ontologyThreshold, setOntologyThreshold] = useState(0.3)
++  const [profileThreshold, setProfileThreshold] = useState(0.3)
++  const [useHeadingContext, setUseHeadingContext] = useState(true)
++  const [cloneFromId, setCloneFromId] = useState('')
+   const [schemas, setSchemas] = useState<Schema[]>([])
+   const [page, setPage] = useState<Page>({ total: 0, chunks: [] })
+   const [pageNo, setPageNo] = useState(1)
+@@ -167,10 +171,24 @@
+     if (externalOpen === undefined) initializeOnOpen()
+   }
+   async function create() {
+-    const s = await request<Session>('POST', docPath, { ontology_ids: scopeIds, mode, fixed_profile: mode === 'fixed' && fixedProfile ? ref(fixedProfile) : null })
++    const s = await request<Session>('POST', docPath, {
++      ontology_ids: scopeIds,
++      mode,
++      fixed_profile: mode === 'fixed' && fixedProfile ? ref(fixedProfile) : null,
++      ontology_threshold: ontologyThreshold,
++      profile_threshold: profileThreshold,
++      use_heading_context: useHeadingContext,
++      ...(cloneFromId ? { clone_from_review_id: cloneFromId } : {}),
++    })
+     setSessions(await request<Session[]>('GET', docPath))
+     await selectSession(s)
+-    setStep('prepare')
++    if (s.clone_summary) {
++      const c = s.clone_summary
++      setNotice(`已从历史审核继承：${c.layout_cloned ? '人工分块布局、' : ''}${c.draft_cloned} 个兼容范围草稿、${c.skipped_cloned} 个跳过块（${c.reset_to_pending} 个待重新匹配）。`)
++      setStep('review')
++    } else {
++      setStep('prepare')
++    }
+   }
+   async function reload() {
+     await loadCatalog()
+@@ -267,9 +285,9 @@
+         <div className="flex flex-wrap items-center gap-2">
+           <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
+           <div className="w-72"><Select value={session?.review_id ?? ''} disabled={busy} onValueChange={v => void run(async () => { const s = sessions.find(x => x.review_id === v); if (s) await selectSession(s) })}><SelectTrigger><SelectValue placeholder="选择历史审核任务" /></SelectTrigger><SelectContent>{sessions.map(s => <SelectItem key={s.review_id} value={s.review_id}>{s.config.mode} · {s.created_at} · {s.review_id.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+-          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setSession(null); setScopeIds([]); setFixed(''); setDraft(null); setPreset(''); setExtStatus(null) }}>新建独立审核</Button>
++          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setSession(null); setScopeIds([]); setFixed(''); setCloneFromId(sessions[0]?.review_id ?? ''); setDraft(null); setPreset(''); setExtStatus(null) }}>新建独立审核</Button>
+         </div>
+-        {session && <span className="text-xs text-muted-foreground break-all">{session.config.mode} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</span>}
++        {session && <span className="text-xs text-muted-foreground break-all">{session.config.mode} · 阈值 {(session.config.ontology_threshold ?? 0.3).toFixed(2)}/{(session.config.profile_threshold ?? 0.3).toFixed(2)}{session.config.use_heading_context ? ' · 含标题上下文' : ''} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</span>}
+       </div>
+ 
+       {!session ? <section className="space-y-3 rounded border p-4">
+@@ -278,6 +296,25 @@
+         {!catalog.some(s => s.matchable) && <p className="text-sm text-amber-600 dark:text-amber-400">没有可用本体，请先在顶栏「本体与预设」上传 TTL。</p>}
+         <div className="w-72"><Select value={mode} disabled={busy} onValueChange={v => setMode(v as Mode)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{modes.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+         {mode === 'fixed' && <div className="w-80"><Select value={fixed} disabled={busy} onValueChange={setFixed}><SelectTrigger><SelectValue placeholder="选择固定预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name}</SelectItem>)}</SelectContent></Select></div>}
++        <div className="rounded border p-3 space-y-2 bg-muted/20 max-w-xl">
++          <label className="flex items-center gap-2 text-sm cursor-pointer"><Checkbox disabled={busy} checked={useHeadingContext} onCheckedChange={v => setUseHeadingContext(v === true)} />匹配时附带章节标题上下文（仅提升召回，不作为证据）</label>
++          <div className="grid gap-3 sm:grid-cols-2 text-xs">
++            <label className="space-y-1"><span>本体匹配阈值：{ontologyThreshold.toFixed(2)}</span><input type="range" min={0} max={0.9} step={0.05} value={ontologyThreshold} disabled={busy} onChange={e => setOntologyThreshold(parseFloat(e.target.value))} className="w-full" /></label>
++            <label className="space-y-1"><span>预设匹配阈值：{profileThreshold.toFixed(2)}</span><input type="range" min={0} max={0.9} step={0.05} value={profileThreshold} disabled={busy} onChange={e => setProfileThreshold(parseFloat(e.target.value))} className="w-full" /></label>
++          </div>
++        </div>
++        {sessions.length > 0 && <div className="space-y-1 max-w-xl">
++          <label className="text-sm font-medium">从历史审核继承分块布局与兼容范围（可选，适用于本体升版）</label>
++          <select
++            value={cloneFromId}
++            disabled={busy}
++            onChange={e => setCloneFromId(e.target.value)}
++            className="border-input bg-background flex h-9 w-full rounded-md border px-3 py-1 text-sm"
++          >
++            <option value="">不继承，从原生分块全新开始</option>
++            {sessions.map(s => <option key={s.review_id} value={s.review_id}>继承 {s.config.mode} · {s.created_at} · {s.review_id.slice(0,8)}</option>)}
++          </select>
++        </div>}
+         <Button disabled={busy || !scopeIds.length || (mode === 'fixed' && !fixedProfile)} onClick={() => void run(create)}>创建审核任务</Button>
+       </section> : <>
+         {/* 4-Step Guided Stepper */}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyJobPanel.tsx
+@@ -2,7 +2,7 @@
+ import Button from '@/components/ui/Button'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ 
+ type Operation='match'|'extract'|'auto'
+ type Job={job_id:string;operation:Operation;state:string;phase:string;updated_at:string;error:string|null;progress:Record<string,unknown>}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+@@ -2,7 +2,7 @@
+ import Button from '@/components/ui/Button'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ 
+ type ChunkRevision = { chunk_id: string; expected_revision: number }
+ export type Span = { start: number; end: number }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -7,7 +7,7 @@
+ import { validAttributes } from './OntologyScopeEditor'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ 
+ type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain_uris?:string[]; parent_uris?:string[]; equivalent_uris?:string[] }
+ type Schema = { ontology_id:string;version:string;classes:Record<string,Definition>;datatype_properties:Record<string,Definition> }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyChunkEditPanel.tsx
+@@ -4,7 +4,7 @@
+ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+-import { errorMessage } from '@/lib/utils'
++import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ 
+ type ChunkRef = { chunk_id: string; expected_revision: number }
+ type Segment = { native_chunk_id: string; start: number; end: number; chunk_start: number; chunk_end: number; separator: string; document_start?: number; document_end?: number }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+@@ -32,6 +32,7 @@
+ import { useSettingsStore } from '@/stores/settings'
+ import { useGraphStore, type OntologyGraphProjection } from '@/stores/graph'
+ import { ontologyReviewRequest } from '@/api/lightrag'
++import { formatOntologyError } from '@/utils/ontologyErrors'
+ import useIsDarkMode from '@/hooks/useIsDarkMode'
+ import { labelColorDarkTheme, labelColorLightTheme, edgeColorDarkTheme, EDGE_PERF_LIMIT } from '@/lib/constants'
+ 
+@@ -188,7 +189,7 @@
+       try { sessionStorage.setItem('unstruct_last_graph_review_id', reviewId) } catch {/* ignore */}
+       useGraphStore.getState().setOntologySource(projection)
+     } catch (err) {
+-      setSnapshotError(err instanceof Error ? err.message : String(err))
++      setSnapshotError(formatOntologyError(err))
+     } finally {
+       setSnapshotLoading(false)
+     }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/utils/ontologyErrors.ts b/fixed-pkg/lightrag/lightrag_webui/src/utils/ontologyErrors.ts
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/utils/ontologyErrors.ts
+@@ -0,0 +1,36 @@
++import { errorMessage } from '@/lib/utils'
++
++const PATTERNS: [RegExp, string][] = [
++  [/Ontology scope changed; create a new review/i, '关联本体已发布新版本或被停用：请点击「新建独立审核」（可选择从当前审核继承分块与兼容范围）。'],
++  [/Confirm or skip all document chunks before formal extraction/i, '整篇文档尚未全部审核完成：请先在「2. 匹配审核」确认或跳过剩余块（或使用单块「先行抽取」验证效果）。'],
++  [/Chunk revision changed; reload/i, '该文本块状态已被其他操作更新：请点击「刷新数据」后重试。'],
++  [/Chunk layout changed/i, '文档分块布局已更新：请点击「刷新数据」重新加载最新分块后再操作。'],
++  [/Chunk is locked; unlock first/i, '该文本块处于锁定状态：请先点击「解锁」后再修改。'],
++  [/Reset the manual or confirmed decision before rematching/i, '该块已手动修改或已确认：如需重新匹配，请先点击「重置并重新匹配」。'],
++  [/Finish\/cancel the active job or extraction before editing chunks/i, '当前有后台任务或抽取正在运行：请等待完成或先取消任务，再调整分块。'],
++  [/Native upload was not prepared in ontology mode/i, '该文档上传时未开启「按本体抽取 / 跳过图谱」：请重新上传并保持开启本体模式。'],
++  [/Configure LightRAG embedding model first|LightRAG embedding call failed/i, 'Embedding 模型未配置或调用失败：请检查 Ollama / Embedding 服务是否正常运行。'],
++  [/Configure LightRAG extract role LLM|Extraction model call failed/i, '抽取模型（LLM）未配置或调用失败：请检查 Ollama / LLM 服务是否正常运行。'],
++  [/Frozen schema and source exceed extraction token budget/i, '文本块与本体范围超出模型上下文 Token 预算：请先拆分文本块或缩小抽取范围。'],
++  [/Generated multimodal chunk is not original text/i, '该块为系统生成的图/表/公式描述，不能作为原文证据：请跳过此块。'],
++  [/Blank source chunk|Cannot match a blank chunk/i, '该文本块内容为空白：请直接跳过此块。'],
++  [/Only a nonempty draft assignment can be confirmed|must be a nonempty draft to confirm/i, '仅非空「待确认」状态的文本块可确认：请先匹配或手工选择抽取范围。'],
++  [/Strict profile cannot add/i, '当前为「严格预设」策略，仅允许缩小范围：如需扩展类/属性/关系，请取消「保留当前预设」或改用允许扩展的预设。'],
++  [/Select adjacent chunks in document order/i, '合并或重分边界必须勾选当前页中「连续相邻」的文本块。'],
++  [/Fusion preview changed; refresh before downloading/i, '抽取结果在预览后发生了变化：请重新点击「预览当前完整结果」后再下载。'],
++  [/Upload ontology versions changed; select again/i, '所选本体在上传期间已升版：请点击刷新重新选择最新本体版本。'],
++  [/Document source changed|Chunk source changed/i, '底层文档内容已变更：请新建独立审核任务。'],
++  [/Chunk extraction already running/i, '该文本块已有正在运行的抽取尝试：请等待结束或在历史尝试中「放弃」残留任务。'],
++  [/One or more chunks failed|chunk\(s\) failed/i, '部分文本块抽取失败（已成功块已自动保留）：请查看失败块的抽取历史，排查后重新点击「抽取已审核文档」补跑。'],
++]
++
++export function formatOntologyError(err: unknown): string {
++  const raw = errorMessage(err)
++  if (!raw) return '操作失败，请重试。'
++  for (const [pattern, friendly] of PATTERNS) {
++    if (pattern.test(raw)) {
++      return `${friendly}\n（原始信息：${raw}）`
++    }
++  }
++  return raw
++}

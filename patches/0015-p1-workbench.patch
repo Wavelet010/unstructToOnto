@@ -1,0 +1,1388 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+@@ -13,6 +13,7 @@
+ 
+ import GraphViewer from '@/features/GraphViewer'
+ import DocumentManager from '@/features/DocumentManager'
++import OntologyStudio from '@/features/OntologyStudio'
+ import RetrievalView from '@/features/RetrievalView'
+ import ApiSite from '@/features/ApiSite'
+ 
+@@ -210,6 +211,9 @@
+                 <TabsContent value="documents" className="absolute top-0 right-0 bottom-0 left-0 overflow-auto">
+                   <DocumentManager />
+                 </TabsContent>
++                <TabsContent value="ontology" className="absolute top-0 right-0 bottom-0 left-0 overflow-auto">
++                  <OntologyStudio />
++                </TabsContent>
+                 <TabsContent value="knowledge-graph" className="absolute top-0 right-0 bottom-0 left-0 overflow-hidden">
+                   <GraphViewer />
+                 </TabsContent>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/stores/settings.ts b/fixed-pkg/lightrag/lightrag_webui/src/stores/settings.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/stores/settings.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/stores/settings.ts
+@@ -6,7 +6,7 @@
+ 
+ type Theme = 'dark' | 'light' | 'system'
+ type Language = 'en' | 'zh' | 'fr' | 'ar' | 'zh_TW' | 'ru' | 'ja' | 'de' | 'uk' | 'ko' | 'vi'
+-type Tab = 'documents' | 'knowledge-graph' | 'retrieval' | 'api'
++type Tab = 'documents' | 'ontology' | 'knowledge-graph' | 'retrieval' | 'api'
+ 
+ interface SettingsState {
+   // Document manager settings
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+@@ -41,11 +41,11 @@
+         <NavigationTab value="documents" currentTab={currentTab}>
+           {t('header.documents')}
+         </NavigationTab>
++        <NavigationTab value="ontology" currentTab={currentTab}>
++          本体与预设
++        </NavigationTab>
+         <NavigationTab value="knowledge-graph" currentTab={currentTab}>
+           {t('header.knowledgeGraph')}
+-        </NavigationTab>
+-        <NavigationTab value="retrieval" currentTab={currentTab}>
+-          {t('header.retrieval')}
+         </NavigationTab>
+         <NavigationTab value="api" currentTab={currentTab}>
+           {t('header.api')}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -468,6 +468,7 @@
+   } | null
+   const [ontologySummaries, setOntologySummaries] = useState<Record<string, OntologyDocSummary>>({})
+   const [summaryRefreshNonce, setSummaryRefreshNonce] = useState(0)
++  const [jumpReviewTarget, setJumpReviewTarget] = useState<{ docId: string; fileName: string } | null>(null)
+ 
+   // Add refs to track previous pipelineActive state and current interval
+   const prevPipelineActiveRef = useRef<boolean | undefined>(undefined);
+@@ -1481,7 +1482,17 @@
+             ) : null}
+             <OntologyCatalogDialog />
+             <OntologyProfileDialog />
+-            <OntologyUploadStatusDialog />
++            <OntologyUploadStatusDialog onOpenReview={(docId, fileName) => setJumpReviewTarget({ docId, fileName })} />
++            {jumpReviewTarget && (
++              <OntologyReviewDialog
++                docId={jumpReviewTarget.docId}
++                fileName={jumpReviewTarget.fileName}
++                externalOpen={true}
++                hideTrigger
++                onExternalOpenChange={(open) => { if (!open) setJumpReviewTarget(null) }}
++                onClosed={() => { setJumpReviewTarget(null); setSummaryRefreshNonce(n => n + 1) }}
++              />
++            )}
+             <UploadDocumentsDialog
+               onUploadBatchAccepted={() => startActivityProbe('upload')}
+               onDocumentsUploaded={async () => { refreshDocumentsThrottled() }}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+@@ -30,7 +30,8 @@
+ import LegendButton from '@/components/graph/LegendButton'
+ 
+ import { useSettingsStore } from '@/stores/settings'
+-import { useGraphStore } from '@/stores/graph'
++import { useGraphStore, type OntologyGraphProjection } from '@/stores/graph'
++import { ontologyReviewRequest } from '@/api/lightrag'
+ import useIsDarkMode from '@/hooks/useIsDarkMode'
+ import { labelColorDarkTheme, labelColorLightTheme, edgeColorDarkTheme, EDGE_PERF_LIMIT } from '@/lib/constants'
+ 
+@@ -173,6 +174,46 @@
+   const effectiveEdgeEvents = (enableEdgeEvents || !!ontologySource) && graphEdgeCount <= EDGE_PERF_LIMIT
+ 
+   const [isThemeSwitching, setIsThemeSwitching] = useState(false)
++  const currentTab = useSettingsStore.use.currentTab()
++  type CompletedReview = { review_id: string; document_id: string; created_at: string; total: number; scope: { ontology_id: string; version: string }[] }
++  const [completedReviews, setCompletedReviews] = useState<CompletedReview[]>([])
++  const [snapshotLoading, setSnapshotLoading] = useState(false)
++  const [snapshotError, setSnapshotError] = useState('')
++  const restoredOnceRef = useRef(false)
++
++  const loadOntologyGraph = useCallback(async (reviewId: string) => {
++    setSnapshotLoading(true); setSnapshotError('')
++    try {
++      const projection = await ontologyReviewRequest<OntologyGraphProjection>('POST', '/ontology/reviews/' + encodeURIComponent(reviewId) + '/graph-latest')
++      try { sessionStorage.setItem('unstruct_last_graph_review_id', reviewId) } catch {/* ignore */}
++      useGraphStore.getState().setOntologySource(projection)
++    } catch (err) {
++      setSnapshotError(err instanceof Error ? err.message : String(err))
++    } finally {
++      setSnapshotLoading(false)
++    }
++  }, [])
++
++  useEffect(() => {
++    if (currentTab !== 'knowledge-graph') return
++    let live = true
++    ontologyReviewRequest<CompletedReview[]>('GET', '/ontology/completed-reviews')
++      .then((list) => {
++        if (!live) return
++        setCompletedReviews(list)
++        if (!restoredOnceRef.current && !useGraphStore.getState().ontologySource) {
++          restoredOnceRef.current = true
++          try {
++            const lastId = sessionStorage.getItem('unstruct_last_graph_review_id')
++            if (lastId && list.some(r => r.review_id === lastId)) {
++              void loadOntologyGraph(lastId)
++            }
++          } catch {/* ignore */}
++        }
++      })
++      .catch(() => undefined)
++    return () => { live = false }
++  }, [currentTab, loadOntologyGraph])
+ 
+   // Resolve effective dark mode (handles theme === 'system' against the OS
+   // preference, and stays reactive to OS color-scheme changes).
+@@ -270,13 +311,42 @@
+         <FocusOnNode node={autoFocusedNode} move={moveToSelectedNode} />
+ 
+         <div className="absolute top-2 left-2 flex items-start gap-2">
+-          {ontologySource ? <div className="bg-background/90 border rounded p-2 max-w-sm space-y-1">
+-            <p className="font-medium text-sm">本体实例图谱 · 只读快照</p>
+-            <p className="text-xs break-all">{ontologySource.document_id} · {ontologySource.snapshot_id.slice(0,12)}</p>
+-            <p className="text-xs">自环 {ontologySource.self_loop_count} 条（节点 ↻ 标记；点击节点后查看关系）</p>
+-            <p className="text-xs">如需更新，返回文档审核重新预览。</p>
+-            <Button size="sm" variant="outline" onClick={()=>useGraphStore.getState().setOntologySource(null)}>返回普通图谱</Button>
+-          </div> : <GraphLabels />}
++          <div className="bg-background/90 border rounded p-2 max-w-sm space-y-1.5 backdrop-blur">
++            <div className="flex items-center gap-2">
++              <span className="text-xs font-medium whitespace-nowrap">图谱源</span>
++              <select
++                value={ontologySource?.review_id ?? ''}
++                disabled={snapshotLoading}
++                onChange={(e) => {
++                  const next = e.target.value
++                  if (!next) {
++                    try { sessionStorage.removeItem('unstruct_last_graph_review_id') } catch {/* ignore */}
++                    useGraphStore.getState().setOntologySource(null)
++                    return
++                  }
++                  void loadOntologyGraph(next)
++                }}
++                className="border-input bg-background h-7 max-w-[230px] rounded border px-2 text-xs"
++              >
++                <option value="">原生普通图谱</option>
++                {completedReviews.map(r => (
++                  <option key={r.review_id} value={r.review_id}>
++                    {r.document_id.slice(0, 14)} · {r.total}块 · {r.scope.map(s => s.ontology_id).join(',')}
++                  </option>
++                ))}
++              </select>
++            </div>
++            {snapshotError && <p className="text-xs text-destructive break-all">{snapshotError}</p>}
++            {ontologySource ? <>
++              <p className="font-medium text-xs">本体实例图谱 · 只读快照</p>
++              <p className="text-xs text-muted-foreground break-all">{ontologySource.document_id} · {ontologySource.snapshot_id.slice(0,12)}</p>
++              <p className="text-xs">自环 {ontologySource.self_loop_count} 条（节点 ↻ 标记；点击节点后查看关系）</p>
++              <div className="flex gap-1.5">
++                <Button size="sm" variant="outline" disabled={snapshotLoading} onClick={() => void loadOntologyGraph(ontologySource.review_id)}>刷新快照</Button>
++                <Button size="sm" variant="ghost" onClick={() => { try { sessionStorage.removeItem('unstruct_last_graph_review_id') } catch {/* ignore */} useGraphStore.getState().setOntologySource(null) }}>返回普通图谱</Button>
++              </div>
++            </> : <GraphLabels />}
++          </div>
+           {showNodeSearchBar && !isThemeSwitching && (
+             <GraphSearch
+               value={searchInitSelectedNode}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyCatalogDialog.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react'
++import { useEffect, useState } from 'react'
+ import Button from '@/components/ui/Button'
+ import Input from '@/components/ui/Input'
+ import Textarea from '@/components/ui/Textarea'
+@@ -27,15 +27,14 @@
+     <p className="text-sm break-all">版本 {schema.version} · {schema.matchable ? '可用于匹配' : '仅保存，暂不支持匹配'}</p>
+     {!!schema.issues.length && <div className="rounded border p-2 text-sm text-destructive">{schema.issues.map(i => <p key={i}>{i}</p>)}</div>}
+     {([['本体类',schema.classes],['数据属性',schema.datatype_properties],['对象关系',schema.object_properties]] as const).map(([title, defs]) =>
+-      <details key={title} className="rounded border p-2"><summary>{title}（{Object.keys(defs).length}）</summary>
++      <details key={title} open={title === '本体类'} className="rounded border p-2"><summary className="cursor-pointer font-medium text-sm">{title}（{Object.keys(defs).length}）</summary>
+         <Table><TableHeader><TableRow><TableHead>名称 / URI</TableHead><TableHead>约束 / 描述</TableHead></TableRow></TableHeader>
+-          <TableBody>{Object.values(defs).map(d => <TableRow key={d.uri}><TableCell className="break-all">{schemaLabel(d)}<div className="text-xs">{d.uri}</div></TableCell><TableCell className="break-all text-xs">{d.parent_uris.length ? '父类：'+d.parent_uris.join('、') : ''}<div>{d.domain_uris.length ? 'Domain：'+d.domain_uris.join('、') : ''}</div><div>{d.range_uris.length ? 'Range：'+d.range_uris.join('、') : ''}</div>{d.comment}</TableCell></TableRow>)}</TableBody></Table>
++          <TableBody>{Object.values(defs).map(d => <TableRow key={d.uri}><TableCell className="break-all">{schemaLabel(d)}<div className="text-xs text-muted-foreground">{d.uri}</div></TableCell><TableCell className="break-all text-xs">{d.parent_uris.length ? '父类：'+d.parent_uris.join('、') : ''}<div>{d.domain_uris.length ? 'Domain：'+d.domain_uris.join('、') : ''}</div><div>{d.range_uris.length ? 'Range：'+d.range_uris.join('、') : ''}</div>{d.comment}</TableCell></TableRow>)}</TableBody></Table>
+       </details>)}
+   </div>
+ }
+ 
+-export default function OntologyCatalogDialog() {
+-  const [open,setOpen] = useState(false)
++export function OntologyCatalogPanel({ active: isVisible, onDirtyChange }: { active: boolean; onDirtyChange?: (dirty: boolean) => void }) {
+   const [busy,setBusy] = useState(false)
+   const [error,setError] = useState('')
+   const [notice,setNotice] = useState('')
+@@ -47,9 +46,10 @@
+   const [ttl,setTtl] = useState('')
+   const [ttlLoaded,setTtlLoaded] = useState(false)
+   const [file,setFile] = useState<File|null>(null)
+-  const [dirty,setDirty] = useState(false)
++  const [dirty,setDirtyState] = useState(false)
+   const [editorKey,setEditorKey] = useState(0)
+   const active = catalog.find(s=>s.ontology_id===id)
++  function setDirty(v: boolean) { setDirtyState(v); onDirtyChange?.(v) }
+   async function run(fn:()=>Promise<void>) {
+     if(busy)return
+     setBusy(true);setError('');setNotice('')
+@@ -98,31 +98,59 @@
+     await request('DELETE',root+'/'+enc(id)+'?expected_version='+enc(expected))
+     await refresh();setExpected(null);setNotice('已停用；历史版本仍可按 ID 查询')
+   }
++  useEffect(() => {
++    if (!isVisible) return
++    void run(async () => { await refresh() })
++  }, [isVisible])
++
++  return <div className="space-y-3">
++    {error&&<p role="alert" className="text-destructive whitespace-pre-wrap break-all text-sm">{error}</p>}
++    {notice&&<p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
++    <div className="grid gap-4 lg:grid-cols-[minmax(300px,1fr)_minmax(0,2fr)]">
++      <div className="space-y-2">
++        <div className="flex flex-wrap gap-2">
++          <Button size="sm" variant="outline" disabled={busy} onClick={()=>void run(async()=>{await refresh()})}>刷新列表</Button>
++          <Button size="sm" disabled={busy} onClick={()=>{if(mayDiscard())reset()}}>上传新本体</Button>
++        </div>
++        <Table><TableHeader><TableRow><TableHead>ID</TableHead><TableHead>类/属性/关系</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>
++          {catalog.map(s=><TableRow key={s.ontology_id} className={s.ontology_id===id?'bg-muted':''}><TableCell className="break-all">{s.ontology_id}<div className="text-xs text-muted-foreground">{s.version.slice(0,10)}</div></TableCell><TableCell className="text-xs">{s.classes_count}/{s.datatype_properties_count}/{s.object_properties_count}</TableCell><TableCell className="text-xs">{s.matchable?'可用':'不兼容'}</TableCell><TableCell><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(mayDiscard())void run(()=>load(s.ontology_id,s.version))}}>查看</Button></TableCell></TableRow>)}
++          {!catalog.length && <TableRow><TableCell colSpan={4} className="text-center text-xs text-muted-foreground py-6">暂无已上传本体，请在右侧选择 .ttl 文件上传。</TableCell></TableRow>}
++        </TableBody></Table>
++      </div>
++      <section className="rounded border p-4 space-y-3">
++        <label className="block text-sm font-medium">选择 .ttl 文件（选文件将自动填充本体 ID）
++          <Input key={editorKey} className="mt-1" type="file" accept=".ttl,text/turtle" disabled={busy} onChange={e=>{const f=e.target.files?.[0]??null;setFile(f);if(f&&!id.trim()){const derived=f.name.replace(/\.ttl$/i,'').replace(/[^A-Za-z0-9_.-]+/g,'-').replace(/^[^A-Za-z0-9]+/,'').slice(0,80);if(derived)setId(derived)}setDirty(!!f||ttlLoaded)}}/>
++        </label>
++        <label className="block text-sm">本体 ID（1–80 位 ASCII，支持新建、更新或查询已停用本体）
++          <Input className="mt-1" value={id} disabled={busy} placeholder="例如 devices" onChange={e=>{if(mayDiscard())reset(e.target.value)}} />
++        </label>
++        <div className="flex gap-2 flex-wrap">
++          <Button disabled={busy||!id.trim()||(!file&&!ttlLoaded)} onClick={()=>void run(save)}>{active?'发布新版本':'上传 / 恢复版本'}</Button>
++          <Button size="sm" variant="outline" disabled={busy||!id.trim()} onClick={()=>{if(mayDiscard())void run(()=>load(id.trim()))}}>查询历史</Button>
++          <Button size="sm" variant="outline" disabled={busy||!schema||dirty} onClick={()=>void run(loadTtl)}>在线编辑 TTL</Button>
++          <Button size="sm" variant="outline" disabled={busy||!schema} onClick={()=>void run(async()=>{if(schema)downloadOntologyFile(id+'-'+schema.version.slice(0,12)+'.ttl',await request<string>('GET',root+'/'+enc(id)+'/ttl?version='+enc(schema.version)),'text/turtle')})}>下载原始版本</Button>
++          <Button size="sm" variant="outline" disabled={busy||!active} onClick={()=>void run(deactivate)}>停用</Button>
++        </div>
++        {ttlLoaded&&<label className="block text-sm">TTL 源码编辑（选择文件时优先上传文件）<Textarea className="mt-1 font-mono text-xs" rows={12} value={ttl} disabled={busy||!!file} onChange={e=>{setTtl(e.target.value);setDirty(true)}}/></label>}
++        {!!versions.length&&<details><summary className="text-sm cursor-pointer">历史版本（{versions.length}）</summary><div className="mt-1 space-y-1">{versions.map(v=><div key={v.version} className="flex items-center gap-2 text-xs break-all"><span>{v.version}{active?.version===v.version?' · 当前':''}</span><Button variant="ghost" size="sm" disabled={busy} onClick={()=>{if(mayDiscard())void run(()=>load(id,v.version))}}>查看</Button></div>)}</div></details>}
++        {schema&&<SchemaTable schema={schema}/>}
++      </section>
++    </div>
++  </div>
++}
++
++export default function OntologyCatalogDialog() {
++  const [open,setOpen] = useState(false)
++  const [dirty,setDirty] = useState(false)
+   function changeOpen(next:boolean) {
+-    if(busy||(!next&&!mayDiscard()))return
++    if(!next && dirty && !window.confirm('放弃尚未保存的 TTL 修改？')) return
+     setOpen(next)
+-    if(next)void run(async()=>{reset();await refresh()})
+   }
+   return <Dialog open={open} onOpenChange={changeOpen}>
+     <DialogTrigger asChild><Button size="sm" variant="outline">本体管理</Button></DialogTrigger>
+     <DialogContent className="w-[94vw] max-w-[94vw] max-h-[90vh] overflow-y-auto">
+       <DialogHeader><DialogTitle>本体管理</DialogTitle><DialogDescription>上传、查看、更新或停用 TTL。本体历史版本不可变，原文可下载。</DialogDescription></DialogHeader>
+-      {error&&<p role="alert" className="text-destructive whitespace-pre-wrap break-all">{error}</p>}
+-      {notice&&<p role="status" className="text-sm">{notice}</p>}
+-      <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void run(async()=>{await refresh()})}>刷新</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>{if(mayDiscard())reset()}}>新建本体</Button></div>
+-      <Table><TableHeader><TableRow><TableHead>ID</TableHead><TableHead>类 / 属性 / 关系</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{catalog.map(s=><TableRow key={s.ontology_id}><TableCell className="break-all">{s.ontology_id}<div className="text-xs">{s.version.slice(0,12)}</div></TableCell><TableCell>{s.classes_count} / {s.datatype_properties_count} / {s.object_properties_count}</TableCell><TableCell>{s.matchable?'可用':'不兼容'}</TableCell><TableCell><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(mayDiscard())void run(()=>load(s.ontology_id,s.version))}}>详情</Button></TableCell></TableRow>)}</TableBody></Table>
+-      <section className="rounded border p-3 space-y-2">
+-        <label className="text-sm">本体 ID（新建、更新或查询已停用本体）<Input value={id} disabled={busy} onChange={e=>{if(mayDiscard())reset(e.target.value)}} /></label>
+-        <div className="flex gap-2 flex-wrap"><Button size="sm" variant="outline" disabled={busy||!id.trim()} onClick={()=>{if(mayDiscard())void run(()=>load(id.trim()))}}>查询历史</Button>
+-          <Button size="sm" variant="outline" disabled={busy||!schema||dirty} onClick={()=>void run(loadTtl)}>打开原始 TTL</Button>
+-          <Button size="sm" variant="outline" disabled={busy||!schema} onClick={()=>void run(async()=>{if(schema)downloadOntologyFile(id+'-'+schema.version.slice(0,12)+'.ttl',await request<string>('GET',root+'/'+enc(id)+'/ttl?version='+enc(schema.version)),'text/turtle')})}>下载原始版本</Button>
+-          <Button size="sm" variant="outline" disabled={busy||!active} onClick={()=>void run(deactivate)}>停用</Button></div>
+-        <label className="text-sm">选择 .ttl 文件<Input key={editorKey} type="file" accept=".ttl,text/turtle" disabled={busy} onChange={e=>{const f=e.target.files?.[0]??null;setFile(f);if(f&&!id.trim()){const derived=f.name.replace(/\.ttl$/i,'').replace(/[^A-Za-z0-9_.-]+/g,'-').replace(/^[^A-Za-z0-9]+/,'').slice(0,80);if(derived)setId(derived)}setDirty(!!f||ttlLoaded)}}/></label>
+-        {ttlLoaded&&<label className="text-sm">TTL 编辑（选择文件时优先上传文件）<Textarea rows={12} value={ttl} disabled={busy||!!file} onChange={e=>{setTtl(e.target.value);setDirty(true)}}/></label>}
+-        <Button disabled={busy||!id.trim()||(!file&&!ttlLoaded)} onClick={()=>void run(save)}>{active?'发布版本':'上传 / 恢复版本'}</Button>
+-        {!!versions.length&&<details><summary>历史版本（{versions.length}）</summary>{versions.map(v=><div key={v.version} className="flex items-center gap-2 text-xs break-all"><span>{v.version}{active?.version===v.version?' · 当前':''}</span><Button variant="ghost" size="sm" disabled={busy} onClick={()=>{if(mayDiscard())void run(()=>load(id,v.version))}}>查看</Button></div>)}</details>}
+-        {schema&&<SchemaTable schema={schema}/>}
+-      </section>
++      <OntologyCatalogPanel active={open} onDirtyChange={setDirty} />
+     </DialogContent>
+   </Dialog>
+ }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react'
++import { useEffect, useState } from 'react'
+ import Button from '@/components/ui/Button'
+ import Input from '@/components/ui/Input'
+ import Textarea from '@/components/ui/Textarea'
+@@ -15,13 +15,42 @@
+ type Profile = { profile_id:string;version:string;active:boolean;scope_current:boolean;eligible:boolean;config:Config;created_at:string }
+ type SchemaSummary=Scope&{matchable:boolean}
+ type ExampleDraft=Omit<Example,'result'>&{resultJson:string}
++type TrialFactResult = {
++  entities: { id:string; ontology_id:string; class_uri:string; name:string; evidence:{ quote:string }; attributes:{ uri:string; value:string|number|boolean; unit?:string|null; evidence:{ quote:string } }[] }[]
++  relations: { ontology_id:string; uri:string; source:string; target:string; evidence:{ quote:string } }[]
++}
++type TrialResponse = { trial:boolean; draft?:boolean; prompt?:{ input_tokens:number|null; max_input_tokens:number; system_prompt:string; user_prompt:string }; result?:TrialFactResult }
+ const path='/ontology/profiles'
+ const enc=encodeURIComponent
+ const empty=():Config=>({name:'',description:'',matching_instruction:'',keywords:[],exclusion_instruction:'',extraction_instruction:'',scope_policy:'strict',ontologies:[],examples:[]})
+ const exampleDraft=(e:Example):ExampleDraft=>({id:e.id,kind:e.kind,text:e.text,explanation:e.explanation??'',resultJson:JSON.stringify(e.result,null,2)})
+ 
+-export default function OntologyProfileDialog() {
+-  const [open,setOpen]=useState(false)
++function trialResultToExampleResult(result: TrialFactResult) {
++  return {
++    entities: result.entities.map(e => ({
++      id: e.id,
++      ontology_id: e.ontology_id,
++      class_uri: e.class_uri,
++      name: e.name,
++      evidence: e.evidence.quote,
++      attributes: e.attributes.map(a => ({
++        uri: a.uri,
++        value: a.value,
++        unit: a.unit ?? null,
++        evidence: a.evidence.quote,
++      })),
++    })),
++    relations: result.relations.map(r => ({
++      ontology_id: r.ontology_id,
++      uri: r.uri,
++      source: r.source,
++      target: r.target,
++      evidence: r.evidence.quote,
++    })),
++  }
++}
++
++export function OntologyProfilePanel({ active: isVisible, onDirtyChange }: { active: boolean; onDirtyChange?: (dirty: boolean) => void }) {
+   const [busy,setBusy]=useState(false)
+   const [error,setError]=useState('')
+   const [notice,setNotice]=useState('')
+@@ -33,13 +62,14 @@
+   const [history,setHistory]=useState<Profile[]>([])
+   const [config,setConfig]=useState<Config>(empty)
+   const [examples,setExamples]=useState<ExampleDraft[]>([])
+-  const [dirty,setDirty]=useState(false)
++  const [dirty,setDirtyState]=useState(false)
+   const [copyId,setCopyId]=useState('')
+   const [trialText,setTrialText]=useState('')
+-  const [trial,setTrial]=useState<unknown>(null)
++  const [trial,setTrial]=useState<TrialResponse|null>(null)
+   const [importKey,setImportKey]=useState(0)
+   const current=profiles.find(p=>p.profile_id===id)
+   const stale=config.ontologies.filter(o=>!schemas.some(s=>s.ontology_id===o.ontology_id&&s.version===o.version))
++  function setDirty(v:boolean){setDirtyState(v);onDirtyChange?.(v)}
+   async function run(fn:()=>Promise<void>) {
+     if(busy)return
+     setBusy(true);setError('');setNotice('')
+@@ -103,50 +133,114 @@
+     setConfig(c);setExamples(c.examples.map(exampleDraft));setDirty(true);setTrial(null)
+   }
+   async function runTrial(previewOnly:boolean) {
+-    if(!version||dirty)throw new Error('请先保存或选择一个历史版本')
+     setTrial(null)
+-    setTrial(await request('POST',path+'/'+enc(id)+'/trial',{version,text:trialText,preview_only:previewOnly}))
+-  }
++    if(version && !dirty) {
++      setTrial(await request<TrialResponse>('POST',path+'/'+enc(id)+'/trial',{version,text:trialText,preview_only:previewOnly}))
++      return
++    }
++    if(stale.length) throw new Error('草稿包含失效本体版本，请先移除旧范围再试抽取。')
++    const body=serialized()
++    if(!body.name.trim()||!body.description.trim()||!body.ontologies.length) throw new Error('草稿试抽取前请填写名称、描述并至少选择一个本体类')
++    setTrial(await request<TrialResponse>('POST',path+'/trial-draft',{config:body,text:trialText,preview_only:previewOnly}))
++  }
++  function saveTrialAsExample() {
++    if(!trial?.result) return
++    const converted = trialResultToExampleResult(trial.result)
++    const isPositive = converted.entities.length > 0
++    const next: ExampleDraft = {
++      id: (isPositive ? 'pos-' : 'neg-') + Date.now(),
++      kind: isPositive ? 'positive' : 'negative',
++      text: trialText,
++      explanation: isPositive ? '由试抽取结果一键生成（请按需微调）' : '模型返回空结果，保存为负例',
++      resultJson: JSON.stringify(converted, null, 2),
++    }
++    setExamples(prev => [...prev, next])
++    setDirty(true)
++    setNotice(isPositive ? '已将本次试抽结果添加到「正负示例」，检查后点击「校验并发布预设」即可生效。' : '已添加为负例（空结果）。')
++  }
++  useEffect(() => {
++    if (!isVisible) return
++    void run(async () => { await refresh() })
++  }, [isVisible])
++
++  const canRunDraftOrSaved = !!trialText.trim() && (!!(version && !dirty) || (!!config.name.trim() && !!config.description.trim() && config.ontologies.some(o => o.classes.length > 0) && !stale.length))
++
++  return <div className="space-y-3">
++    <p className="text-xs text-muted-foreground">提示：预设为可选增强配置（无预设也可直接按本体抽取）。修改草稿后可先直接「草稿试抽取」调试提示词，满意后再发布版本。</p>
++    {error&&<p role="alert" className="text-destructive whitespace-pre-wrap break-all text-sm">{error}</p>}
++    {notice&&<p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
++    <div className="grid gap-4 lg:grid-cols-[minmax(280px,1fr)_minmax(0,2fr)]">
++      <div className="space-y-2">
++        <div className="flex gap-2 flex-wrap">
++          <Button size="sm" variant="outline" disabled={busy} onClick={()=>void run(async()=>{await refresh()})}>刷新列表</Button>
++          <Button size="sm" disabled={busy} onClick={()=>{if(discard())reset()}}>新建预设</Button>
++        </div>
++        <Table><TableHeader><TableRow><TableHead>预设</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>
++          {profiles.map(p=><TableRow key={p.profile_id} className={p.profile_id===id?'bg-muted':''}><TableCell>{p.config.name}<div className="text-xs text-muted-foreground">{p.profile_id} · {p.config.ontologies.map(o=>o.ontology_id).join('、')}</div></TableCell><TableCell className="text-xs">{p.eligible?'可用':'本体已失效'}</TableCell><TableCell><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(discard())void run(()=>load(p.profile_id,p.version))}}>编辑</Button></TableCell></TableRow>)}
++          {!profiles.length && <TableRow><TableCell colSpan={3} className="text-center text-xs text-muted-foreground py-6">暂无预设，可直接按本体抽取，或在右侧新建。</TableCell></TableRow>}
++        </TableBody></Table>
++      </div>
++      <section className="rounded border p-4 space-y-3">
++        <div className="grid gap-2 md:grid-cols-2">
++          <label className="text-sm">预设 ID（ASCII）<Input value={id} disabled={busy} placeholder="例如 inspection" onChange={e=>{if(discard())reset(e.target.value)}}/></label>
++          <div className="flex items-end gap-2 flex-wrap"><Button size="sm" variant="outline" disabled={busy||!id.trim()} onClick={()=>{if(discard())void run(()=>load(id.trim()))}}>查询历史</Button><Button size="sm" variant="outline" disabled={busy||!current||dirty} onClick={()=>void run(deactivate)}>停用当前版本</Button></div>
++        </div>
++        {!!history.length&&<details><summary className="text-sm cursor-pointer">历史版本（{history.length}）</summary>{history.map(p=><div key={p.version} className="flex items-center gap-2 text-xs break-all"><span>{p.version}{p.active?' · 当前':''}</span><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(discard())void run(()=>load(id,p.version))}}>查看 / 编辑</Button></div>)}</details>}
++        <div className="grid gap-2 md:grid-cols-2"><label className="text-sm">名称<Input value={config.name} disabled={busy} onChange={e=>edit('name',e.target.value)}/></label><label className="text-sm">匹配关键词（逗号分隔）<Input value={config.keywords.join(',')} disabled={busy} onChange={e=>edit('keywords',e.target.value.split(','))}/></label></div>
++        {(['description','matching_instruction','extraction_instruction','exclusion_instruction'] as const).map((key,i)=><label key={key} className="block text-sm">{['预设描述（必填）','匹配说明','抽取业务提示词','排除规则'][i]}<Textarea rows={2} value={config[key]} disabled={busy} onChange={e=>edit(key,e.target.value)}/></label>)}
++        <div className="flex items-center gap-3 flex-wrap">
++          <label className="text-sm">范围策略</label>
++          <div className="w-64"><Select value={config.scope_policy} disabled={busy} onValueChange={v=>edit('scope_policy',v as Config['scope_policy'])}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="strict">严格按预设范围</SelectItem><SelectItem value="expand">允许人工扩展授权范围</SelectItem></SelectContent></Select></div>
++        </div>
++        <h3 className="font-medium text-sm">本体、类、属性与关系范围</h3>
++        {stale.map(s=><div key={s.ontology_id} className="border p-2 text-sm text-destructive flex items-center justify-between gap-2"><span>失效范围 {s.ontology_id} · {s.version.slice(0,12)}</span><Button size="sm" variant="outline" disabled={busy} onClick={()=>edit('ontologies',config.ontologies.filter(o=>o.ontology_id!==s.ontology_id))}>删除旧范围（不自动迁移）</Button></div>)}
++        <OntologyScopeEditor schemas={schemas} value={config.ontologies} onChange={v=>edit('ontologies',v)} disabled={busy}/>
++
++        <div className="rounded border p-3 space-y-2 bg-muted/20">
++          <h3 className="font-medium text-sm">自由文本试抽取（支持未保存草稿调试）</h3>
++          <p className="text-xs text-muted-foreground">使用正式 M5 提示词及模型验证当前配置，不写入文档知识；试抽成功后可一键保存为下方正例，无需手写 JSON。</p>
++          <Textarea rows={4} placeholder="粘贴一段典型文本用于试抽取…" value={trialText} disabled={busy} onChange={e=>{setTrialText(e.target.value);setTrial(null)}}/>
++          <div className="flex flex-wrap gap-2">
++            <Button size="sm" variant="outline" disabled={busy||!canRunDraftOrSaved} onClick={()=>void run(()=>runTrial(true))}>{version&&!dirty?'预览实际提示词':'预览草稿提示词'}</Button>
++            <Button size="sm" disabled={busy||!canRunDraftOrSaved} onClick={()=>void run(()=>runTrial(false))}>{version&&!dirty?'调用模型试抽取':'用当前草稿试抽取'}</Button>
++            {trial?.result && <Button size="sm" variant="secondary" disabled={busy||examples.length>=64} onClick={saveTrialAsExample}>{trial.result.entities.length ? '将本次试抽结果一键转为正例' : '将空结果一键转为负例'}</Button>}
++          </div>
++          {trial!==null&&<pre className="whitespace-pre-wrap break-all max-h-80 overflow-auto text-xs rounded border bg-background p-2">{JSON.stringify(trial,null,2)}</pre>}
++        </div>
++
++        <h3 className="font-medium text-sm">正负示例（{examples.length} 条；保存时校验类型、关系、属性及原文证据）</h3>
++        {examples.map((e,i)=><details key={i} className="border p-2 rounded"><summary className="cursor-pointer text-sm">{e.id||'未命名'} · {e.kind==='positive'?'正例':'负例'}</summary>
++          <div className="space-y-2 mt-2"><label className="text-sm">示例 ID<Input value={e.id} disabled={busy} onChange={ev=>editExample(i,{id:ev.target.value})}/></label>
++          <Select value={e.kind} disabled={busy} onValueChange={v=>editExample(i,{kind:v as Example['kind']})}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="positive">正例</SelectItem><SelectItem value="negative">负例（空结果）</SelectItem></SelectContent></Select>
++          <label className="text-sm">示例文本块<Textarea value={e.text} rows={3} disabled={busy} onChange={ev=>editExample(i,{text:ev.target.value})}/></label>
++          <label className="text-sm">预期抽取结果 JSON（entities / relations，含 evidence）<Textarea className="font-mono text-xs" rows={8} value={e.resultJson} disabled={busy} onChange={ev=>editExample(i,{resultJson:ev.target.value})}/></label>
++          <label className="text-sm">解释<Textarea value={e.explanation} disabled={busy} onChange={ev=>editExample(i,{explanation:ev.target.value})}/></label>
++          <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setExamples(p=>p.filter((_,j)=>i!==j));setDirty(true);setTrial(null)}}>移除此示例</Button></div>
++        </details>)}
++        <Button size="sm" variant="outline" disabled={busy||examples.length>=64} onClick={()=>{setExamples(p=>[...p,{id:'example-'+Date.now(),kind:'positive',text:'',explanation:'',resultJson:JSON.stringify({entities:[],relations:[]},null,2)}]);setDirty(true)}}>手工新增示例</Button>
++        <div className="flex items-center gap-2 flex-wrap pt-2 border-t">
++          <Button disabled={busy||!id.trim()||!!stale.length} onClick={()=>void run(save)}>校验并发布预设</Button>
++          <Button variant="outline" size="sm" disabled={busy} onClick={()=>void run(async()=>downloadOntologyFile((id||'profile')+'.json',JSON.stringify(serialized(),null,2),'application/json'))}>导出配置 JSON</Button>
++          <label className="text-xs flex items-center gap-2">导入 JSON 草稿<Input key={importKey} className="w-56" type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f&&discard())void run(()=>importConfig(f))}}/></label>
++        </div>
++        <div className="flex gap-2 items-center"><Input className="max-w-xs" placeholder="复制到新预设 ID" value={copyId} disabled={busy} onChange={e=>setCopyId(e.target.value)}/><Button variant="outline" size="sm" disabled={busy||!version||dirty||!copyId.trim()} onClick={()=>void run(copy)}>复制保存版本</Button></div>
++      </section>
++    </div>
++  </div>
++}
++
++export default function OntologyProfileDialog() {
++  const [open,setOpen]=useState(false)
++  const [dirty,setDirty]=useState(false)
+   function changeOpen(next:boolean) {
+-    if(busy||(!next&&!discard()))return
++    if(!next && dirty && !window.confirm('放弃尚未保存的预设修改？')) return
+     setOpen(next)
+-    if(next)void run(async()=>{reset();await refresh()})
+   }
+   return <Dialog open={open} onOpenChange={changeOpen}>
+     <DialogTrigger asChild><Button size="sm" variant="outline">抽取预设管理</Button></DialogTrigger>
+     <DialogContent className="w-[96vw] max-w-[96vw] max-h-[90vh] overflow-y-auto">
+-      <DialogHeader><DialogTitle>文本抽取模式预设</DialogTitle><DialogDescription>指定本体范围、业务规则、正负示例；保存即发布不可变版本。</DialogDescription></DialogHeader>
+-      {error&&<p role="alert" className="text-destructive whitespace-pre-wrap break-all">{error}</p>}{notice&&<p role="status">{notice}</p>}
+-      <div className="flex gap-2 flex-wrap"><Button size="sm" variant="outline" disabled={busy} onClick={()=>void run(async()=>{await refresh()})}>刷新列表</Button><Button size="sm" variant="outline" disabled={busy} onClick={()=>{if(discard())reset()}}>新建预设</Button></div>
+-      <Table><TableHeader><TableRow><TableHead>预设</TableHead><TableHead>范围</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{profiles.map(p=><TableRow key={p.profile_id}><TableCell>{p.config.name}<div className="text-xs">{p.profile_id}</div></TableCell><TableCell className="text-xs">{p.config.ontologies.map(o=>o.ontology_id+'@'+o.version.slice(0,8)).join('、')}</TableCell><TableCell>{p.eligible?'可用':'本体版本已失效'}</TableCell><TableCell><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(discard())void run(()=>load(p.profile_id,p.version))}}>编辑 / 详情</Button></TableCell></TableRow>)}</TableBody></Table>
+-      <section className="rounded border p-3 space-y-3">
+-        <label className="text-sm">预设 ID<Input value={id} disabled={busy} onChange={e=>{if(discard())reset(e.target.value)}}/></label>
+-        <div className="flex gap-2 flex-wrap"><Button size="sm" variant="outline" disabled={busy||!id.trim()} onClick={()=>{if(discard())void run(()=>load(id.trim()))}}>查询历史</Button><Button size="sm" variant="outline" disabled={busy||!current||dirty} onClick={()=>void run(deactivate)}>停用当前版本</Button></div>
+-        {!!history.length&&<details><summary>历史版本</summary>{history.map(p=><div key={p.version} className="flex items-center gap-2 text-xs break-all"><span>{p.version}{p.active?' · 当前':''}</span><Button size="sm" variant="ghost" disabled={busy} onClick={()=>{if(discard())void run(()=>load(id,p.version))}}>查看 / 编辑</Button></div>)}</details>}
+-        <div className="grid gap-2 md:grid-cols-2"><label className="text-sm">名称<Input value={config.name} disabled={busy} onChange={e=>edit('name',e.target.value)}/></label><label className="text-sm">匹配关键词（逗号分隔）<Input value={config.keywords.join(',')} disabled={busy} onChange={e=>edit('keywords',e.target.value.split(','))}/></label></div>
+-        {(['description','matching_instruction','extraction_instruction','exclusion_instruction'] as const).map((key,i)=><label key={key} className="block text-sm">{['预设描述','匹配说明','抽取业务提示词','排除规则'][i]}<Textarea rows={3} value={config[key]} disabled={busy} onChange={e=>edit(key,e.target.value)}/></label>)}
+-        <label className="text-sm">范围策略</label><div className="w-64"><Select value={config.scope_policy} disabled={busy} onValueChange={v=>edit('scope_policy',v as Config['scope_policy'])}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="strict">严格按预设范围</SelectItem><SelectItem value="expand">允许人工扩展授权范围</SelectItem></SelectContent></Select></div>
+-        <h3 className="font-medium">本体、类、属性与关系范围</h3>
+-        {stale.map(s=><div key={s.ontology_id} className="border p-2 text-sm text-destructive">失效范围 {s.ontology_id} · {s.version.slice(0,12)}<Button size="sm" variant="outline" disabled={busy} onClick={()=>edit('ontologies',config.ontologies.filter(o=>o.ontology_id!==s.ontology_id))}>删除旧范围（不自动迁移）</Button></div>)}
+-        <OntologyScopeEditor schemas={schemas} value={config.ontologies} onChange={v=>edit('ontologies',v)} disabled={busy}/>
+-        <h3 className="font-medium">正负示例（保存时校验类型、关系、属性及原文证据）</h3>
+-        {examples.map((e,i)=><details key={i} className="border p-2 rounded"><summary>{e.id||'未命名'} · {e.kind==='positive'?'正例':'负例'}</summary>
+-          <div className="space-y-2"><label className="text-sm">示例 ID<Input value={e.id} disabled={busy} onChange={ev=>editExample(i,{id:ev.target.value})}/></label>
+-          <Select value={e.kind} disabled={busy} onValueChange={v=>editExample(i,{kind:v as Example['kind']})}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectItem value="positive">正例</SelectItem><SelectItem value="negative">负例（空结果）</SelectItem></SelectContent></Select>
+-          <label className="text-sm">示例文本块<Textarea value={e.text} rows={3} disabled={busy} onChange={ev=>editExample(i,{text:ev.target.value})}/></label>
+-          <label className="text-sm">预期抽取结果 JSON（entities / relations，含 evidence）<Textarea className="font-mono" rows={8} value={e.resultJson} disabled={busy} onChange={ev=>editExample(i,{resultJson:ev.target.value})}/></label>
+-          <label className="text-sm">解释<Textarea value={e.explanation} disabled={busy} onChange={ev=>editExample(i,{explanation:ev.target.value})}/></label>
+-          <Button size="sm" variant="outline" disabled={busy} onClick={()=>{setExamples(p=>p.filter((_,j)=>i!==j));setDirty(true);setTrial(null)}}>移除此示例</Button></div>
+-        </details>)}
+-        <Button size="sm" variant="outline" disabled={busy||examples.length>=64} onClick={()=>{setExamples(p=>[...p,{id:'example-'+Date.now(),kind:'positive',text:'',explanation:'',resultJson:JSON.stringify({entities:[],relations:[]},null,2)}]);setDirty(true)}}>新增示例</Button>
+-        <div className="flex items-center gap-2 flex-wrap"><Button disabled={busy||!id.trim()||!!stale.length} onClick={()=>void run(save)}>校验并发布预设</Button><Button variant="outline" disabled={busy} onClick={()=>void run(async()=>downloadOntologyFile((id||'profile')+'.json',JSON.stringify(serialized(),null,2),'application/json'))}>导出配置 JSON</Button>
+-          <label className="text-sm">导入为当前草稿<Input key={importKey} type="file" accept=".json,application/json" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f&&discard())void run(()=>importConfig(f))}}/></label></div>
+-        <div className="flex gap-2 items-center"><Input placeholder="复制到新预设 ID" value={copyId} disabled={busy} onChange={e=>setCopyId(e.target.value)}/><Button variant="outline" disabled={busy||!version||dirty||!copyId.trim()} onClick={()=>void run(copy)}>复制保存版本</Button></div>
+-        <div className="rounded border p-3 space-y-2"><h3 className="font-medium">自由文本试抽取</h3><p className="text-xs text-muted-foreground">对已保存版本使用正式 M5 提示词及模型，不写入文档知识。</p><Textarea rows={4} value={trialText} disabled={busy} onChange={e=>{setTrialText(e.target.value);setTrial(null)}}/>
+-          <div className="flex gap-2"><Button variant="outline" disabled={busy||dirty||!version||!trialText.trim()} onClick={()=>void run(()=>runTrial(true))}>预览实际提示词</Button><Button disabled={busy||dirty||!version||!trialText.trim()} onClick={()=>void run(()=>runTrial(false))}>调用模型试抽取</Button></div>
+-          {trial!==null&&<pre className="whitespace-pre-wrap break-all max-h-96 overflow-auto text-xs">{JSON.stringify(trial,null,2)}</pre>}
+-        </div>
+-      </section>
++      <DialogHeader><DialogTitle>文本抽取模式预设</DialogTitle><DialogDescription>指定本体范围、业务规则、正负示例；支持草稿试抽取后再发布不可变版本。</DialogDescription></DialogHeader>
++      <OntologyProfilePanel active={open} onDirtyChange={setDirty} />
+     </DialogContent>
+   </Dialog>
+ }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyUploadStatusDialog.tsx
+@@ -8,7 +8,7 @@
+ type Row={track_id:string;filename:string;state:string;error:string|null;document_id:string|null;review_id:string|null;job?:{state:string;phase:string;error:string|null;progress:Record<string,unknown>};plan:{operation:string;review:{mode:string}}}
+ const states:Record<string,string>={queued:'等待原生处理',waiting:'等待原生分块',failed:'衔接失败',linked:'已建立审核任务'}
+ const jobs:Record<string,string>={queued:'排队',running:'执行中',awaiting_review:'待人工审核',completed:'完成',failed:'失败',canceled:'取消',abandoned:'放弃',cancel_requested:'等待取消'}
+-export default function OntologyUploadStatusDialog(){
++export default function OntologyUploadStatusDialog({onOpenReview}:{onOpenReview?:(docId:string,fileName:string)=>void}){
+   const [open,setOpen]=useState(false)
+   const [rows,setRows]=useState<Row[]>([])
+   const [error,setError]=useState('')
+@@ -35,10 +35,10 @@
+     try{await request('POST','/ontology/uploads/'+encodeURIComponent(row.track_id)+'/retry');setGeneration(g=>g+1)}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
+   }
+   return <Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button size="sm" variant="outline">本体上传任务</Button></DialogTrigger>
+-  <DialogContent className="w-[94vw] max-w-[94vw] max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>本体上传任务</DialogTitle><DialogDescription>独立于浏览器的上传配置与首次匹配/抽取任务。后续审核和重试正式抽取在原文档行的本体审核中操作。</DialogDescription></DialogHeader>
++  <DialogContent className="w-[94vw] max-w-[94vw] max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>本体上传任务</DialogTitle><DialogDescription>独立于浏览器的上传配置与首次匹配/抽取任务。衔接完成后可直接点击「打开工作台」进入审核与导出。</DialogDescription></DialogHeader>
+     {error&&<p role="alert" className="text-destructive break-all">{error}</p>}
+     <Table><TableHeader><TableRow><TableHead>文件 / track</TableHead><TableHead>模式</TableHead><TableHead>状态</TableHead><TableHead>审核 / 操作</TableHead></TableRow></TableHeader><TableBody>
+-    {rows.map(r=><TableRow key={r.track_id}><TableCell className="break-all">{r.filename}<div className="text-xs">{r.track_id}</div></TableCell><TableCell>{r.plan.review.mode} · {r.plan.operation==='auto'?'免审':'人工审核'}</TableCell><TableCell>{states[r.state]??r.state}{r.job&&<div>{jobs[r.job.state]??r.job.state} · {r.job.phase}<p className="text-xs">扫描 {String(r.job.progress.scanned)}/{String(r.job.progress.total)} · 新抽取 {String(r.job.progress.extracted)}</p></div>}{(r.error||r.job?.error)&&<p className="text-destructive text-xs break-all">{r.error||r.job?.error}</p>}</TableCell><TableCell>{r.review_id?<div className="text-xs break-all">文档 {r.document_id}<div>审核 {r.review_id}</div></div>:<Button size="sm" variant="outline" disabled={busy} onClick={()=>void retry(r)}>重新衔接</Button>}</TableCell></TableRow>)}
++    {rows.map(r=><TableRow key={r.track_id}><TableCell className="break-all">{r.filename}<div className="text-xs text-muted-foreground">{r.track_id}</div></TableCell><TableCell>{r.plan.review.mode} · {r.plan.operation==='auto'?'免审':'人工审核'}</TableCell><TableCell>{states[r.state]??r.state}{r.job&&<div>{jobs[r.job.state]??r.job.state} · {r.job.phase}<p className="text-xs">扫描 {String(r.job.progress.scanned)}/{String(r.job.progress.total)} · 新抽取 {String(r.job.progress.extracted)}</p></div>}{(r.error||r.job?.error)&&<p className="text-destructive text-xs break-all">{r.error||r.job?.error}</p>}</TableCell><TableCell>{r.review_id&&r.document_id?<div className="space-y-1"><div className="text-xs break-all text-muted-foreground">审核 {r.review_id.slice(0,12)}</div>{onOpenReview&&<Button size="sm" onClick={()=>{setOpen(false);onOpenReview(r.document_id!,r.filename)}}>打开工作台</Button>}</div>:<Button size="sm" variant="outline" disabled={busy} onClick={()=>void retry(r)}>重新衔接</Button>}</TableCell></TableRow>)}
+     </TableBody></Table>
+     <PaginationControls compact currentPage={Math.floor(offset/size)+1} totalPages={Math.max(1,Math.ceil(total/size))} pageSize={size} totalCount={total} isLoading={busy} onPageChange={p=>setOffset((p-1)*size)} onPageSizeChange={s=>{setSize(Math.min(s,100));setOffset(0)}}/>
+   </DialogContent></Dialog>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react'
++import { useEffect, useState } from 'react'
+ import Button from '@/components/ui/Button'
+ import Checkbox from '@/components/ui/Checkbox'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -7,7 +7,7 @@
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+ import { ontologyReviewRequest as request } from '@/api/lightrag'
+ import { errorMessage } from '@/lib/utils'
+-import OntologyExtractionPanel from './OntologyExtractionPanel'
++import OntologyExtractionPanel, { type ExtractionStatus, type Span } from './OntologyExtractionPanel'
+ import OntologyFusionPanel from './OntologyFusionPanel'
+ import OntologyScopeEditor, { type Scope, type Selection, type Definition } from './OntologyScopeEditor'
+ import OntologyJobPanel from './OntologyJobPanel'
+@@ -25,6 +25,7 @@
+ type Row = { chunk: { chunk_id: string; content: string; chunk_order_index?: number; heading_breadcrumb?: string; sidecar?: unknown }; review: Review }
+ type Page = { total: number; layout_revision?: number; chunks: Row[] }
+ type Mode = 'hybrid' | 'ontology' | 'profile' | 'fixed'
++type Step = 'prepare' | 'review' | 'extract' | 'export'
+ const modes: { value: Mode; label: string }[] = [{ value: 'hybrid', label: '本体与预设联合匹配' }, { value: 'ontology', label: '自动本体匹配' }, { value: 'profile', label: '自动预设匹配' }, { value: 'fixed', label: '固定预设' }]
+ const statuses = { pending: '待匹配/待选择', draft: '待确认', confirmed: '已确认', skipped: '已跳过' }
+ const enc = encodeURIComponent
+@@ -33,10 +34,49 @@
+ const ref = (p: Profile): Ref => ({ profile_id: p.profile_id, version: p.version })
+ const eligible = (p: Profile, scope: Scope[]) => p.eligible && p.config.ontologies.every(o => scope.some(s => s.ontology_id === o.ontology_id && s.version === o.version))
+ 
+-// Only new domain interaction. Dialog/Table/Checkbox/Button/Select/pagination and
+-// authenticated Axios client remain the original LightRAG implementations.
+-export default function OntologyReviewDialog({ docId, fileName, onClosed }: { docId: string; fileName: string; onClosed?: () => void }) {
+-  const [open, setOpen] = useState(false)
++function HighlightedSource({ content, spans, activeLabel }: { content: string; spans: Span[]; activeLabel: string }) {
++  const chars = Array.from(content)
++  const merged: Span[] = []
++  for (const s of [...spans].filter(x => x.end > x.start && x.start >= 0).sort((a, b) => a.start - b.start)) {
++    const start = Math.min(s.start, chars.length)
++    const end = Math.min(s.end, chars.length)
++    if (merged.length && start <= merged[merged.length - 1].end) {
++      merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, end)
++    } else if (end > start) {
++      merged.push({ start, end })
++    }
++  }
++  const segments: { text: string; hit: boolean; key: number }[] = []
++  let cursor = 0
++  for (const s of merged) {
++    if (s.start > cursor) segments.push({ text: chars.slice(cursor, s.start).join(''), hit: false, key: cursor })
++    segments.push({ text: chars.slice(s.start, s.end).join(''), hit: true, key: s.start })
++    cursor = s.end
++  }
++  if (cursor < chars.length) segments.push({ text: chars.slice(cursor).join(''), hit: false, key: cursor })
++
++  return <div className="space-y-1.5">
++    {activeLabel && <div className="text-xs font-medium text-amber-700 dark:text-amber-300">当前高亮证据：{activeLabel}（{merged.length} 处匹配）</div>}
++    <pre className="whitespace-pre-wrap break-words text-sm max-h-[52vh] overflow-y-auto rounded bg-muted/20 p-2.5 leading-relaxed">
++      {segments.map(seg => seg.hit
++        ? <mark key={seg.key} className="rounded bg-amber-300/80 dark:bg-amber-600/70 px-0.5 text-foreground font-medium">{seg.text}</mark>
++        : <span key={seg.key}>{seg.text}</span>
++      )}
++    </pre>
++  </div>
++}
++
++// 4-step guided ontology workbench reusing original LightRAG Dialog/Table/Checkbox/Button/Select/Pagination.
++export default function OntologyReviewDialog({
++  docId, fileName, onClosed, externalOpen, onExternalOpenChange, hideTrigger = false
++}: {
++  docId: string; fileName: string; onClosed?: () => void
++  externalOpen?: boolean; onExternalOpenChange?: (v: boolean) => void; hideTrigger?: boolean
++}) {
++  const [internalOpen, setInternalOpen] = useState(false)
++  const open = externalOpen ?? internalOpen
++  const setOpenState = (v: boolean) => { setInternalOpen(v); onExternalOpenChange?.(v) }
++  const [step, setStep] = useState<Step>('review')
+   const [busy, setBusy] = useState(false)
+   const [jobActive, setJobActive] = useState(false)
+   const [error, setError] = useState('')
+@@ -58,6 +98,9 @@
+   const [preset, setPreset] = useState('')
+   const [draft, setDraft] = useState<Selection[] | null>(null)
+   const [keepProfile, setKeepProfile] = useState(false)
++  const [highlightSpans, setHighlightSpans] = useState<Span[]>([])
++  const [highlightLabel, setHighlightLabel] = useState('')
++  const [extStatus, setExtStatus] = useState<ExtractionStatus | null>(null)
+   const docPath = '/ontology/documents/' + enc(docId) + '/reviews'
+   const path = (s: Session) => '/ontology/reviews/' + enc(s.review_id)
+   const visibleRows = stateFilter === 'all' ? page.chunks : page.chunks.filter(r => r.review.state === stateFilter)
+@@ -83,40 +126,65 @@
+   }
+   async function loadPage(s: Session, n: number, size: number, preserve = '') {
+     const result = await request<Page>('GET', path(s) + '/chunks?offset=' + ((n - 1) * size) + '&limit=' + size)
+-    setPage(result); setPageNo(n); setPageSize(size); setChecked([]); setDraft(null)
++    setPage(result); setPageNo(n); setPageSize(size); setChecked([]); setDraft(null); setHighlightSpans([]); setHighlightLabel('')
+     setFocused(result.chunks.some(r => r.chunk.chunk_id === preserve) ? preserve : result.chunks[0]?.chunk.chunk_id ?? '')
+     return result
+   }
++  async function refreshExtStatus(s: Session) {
++    try {
++      const st = await request<ExtractionStatus>('GET', path(s) + '/extraction-status')
++      setExtStatus(st)
++      return st
++    } catch { return null }
++  }
+   async function selectSession(s: Session) {
+-    setSession(null); setSchemas([]); setPage({ total: 0, chunks: [] }); setStateFilter('all')
+-    const defs = await Promise.all(s.scope.map(o => request<Schema>('GET', '/ontology/schemas/' + enc(o.ontology_id) + '?version=' + enc(o.version))))
++    setSession(null); setSchemas([]); setPage({ total: 0, chunks: [] }); setStateFilter('all'); setExtStatus(null)
++    const [defs, st] = await Promise.all([
++      Promise.all(s.scope.map(o => request<Schema>('GET', '/ontology/schemas/' + enc(o.ontology_id) + '?version=' + enc(o.version)))),
++      refreshExtStatus(s)
++    ])
+     await loadPage(s, 1, pageSize)
+     setSchemas(defs); setSession(s); setPreset('')
+-  }
+-  function changeOpen(next: boolean) {
+-    if (busy) return
+-    setOpen(next)
+-    if (!next) { onClosed?.(); return }
++    // Smart default step based on actual progress
++    if (st && st.ready && st.current_missing === 0 && st.total > 0) setStep('export')
++    else if (st && st.ready) setStep('extract')
++    else setStep('review')
++  }
++  function initializeOnOpen() {
+     void run(async () => {
+-      setSession(null); setPage({ total: 0, chunks: [] }); setScopeIds([]); setFixed('')
++      setSession(null); setPage({ total: 0, chunks: [] }); setScopeIds([]); setFixed(''); setExtStatus(null)
+       const list = await loadCatalog()
+       if (list.length) await selectSession(list[0])
+     })
++  }
++  useEffect(() => {
++    if (externalOpen) initializeOnOpen()
++  }, [externalOpen, docId])
++  function changeOpen(next: boolean) {
++    if (busy) return
++    setOpenState(next)
++    if (!next) { onClosed?.(); return }
++    if (externalOpen === undefined) initializeOnOpen()
+   }
+   async function create() {
+     const s = await request<Session>('POST', docPath, { ontology_ids: scopeIds, mode, fixed_profile: mode === 'fixed' && fixedProfile ? ref(fixedProfile) : null })
+     setSessions(await request<Session[]>('GET', docPath))
+     await selectSession(s)
++    setStep('prepare')
+   }
+   async function reload() {
+     await loadCatalog()
+-    if (session) await loadPage(session, pageNo, pageSize, focused)
++    if (session) {
++      await loadPage(session, pageNo, pageSize, focused)
++      await refreshExtStatus(session)
++    }
+   }
+   async function act(action: string, extra: object = {}, advanceNext = false) {
+     if (!session || !current) return
+     if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+     await request<Review>('PUT', path(session) + '/chunks/' + enc(current.chunk.chunk_id), { action, expected_revision: current.review.revision, ...extra })
+     const refreshed = await loadPage(session, pageNo, pageSize, current.chunk.chunk_id)
++    await refreshExtStatus(session)
+     if (advanceNext) {
+       const idx = refreshed.chunks.findIndex(r => r.chunk.chunk_id === current.chunk.chunk_id)
+       const nextUnreviewed = refreshed.chunks.slice(idx + 1).find(r => r.review.state === 'draft' || r.review.state === 'pending')
+@@ -132,6 +200,7 @@
+     if (kind === 'apply-profile' && !chosen) return
+     await request('POST', path(session) + '/' + kind, { chunks: selected, ...(kind === 'apply-profile' && chosen ? { profile: ref(chosen) } : {}) })
+     await loadPage(session, pageNo, pageSize, focused)
++    await refreshExtStatus(session)
+   }
+   async function batchDecision(action: 'confirm' | 'skip', rows: Row[]) {
+     if (!session || !rows.length) return
+@@ -140,6 +209,7 @@
+     await request('POST', path(session) + '/batch-action', { chunks, action })
+     setNotice(action === 'confirm' ? `已批量确认 ${chunks.length} 块` : `已批量跳过 ${chunks.length} 块`)
+     await loadPage(session, pageNo, pageSize, focused)
++    await refreshExtStatus(session)
+   }
+   async function confirmAutoAll() {
+     if (!session) return
+@@ -148,8 +218,8 @@
+     const res = await request<{ confirmed: number; total: number }>('POST', path(session) + '/confirm-auto')
+     setNotice(`已一键确认 ${res.confirmed} 个自动建议块（共 ${res.total} 块）`)
+     await loadPage(session, pageNo, pageSize, focused)
+-  }
+-  // Range editing is shared with profile management.
++    await refreshExtStatus(session)
++  }
+   const editSelection = () => {
+     setDraft(structuredClone(current?.review.assignment?.selections ?? []))
+     setKeepProfile(!!current?.review.assignment?.profile)
+@@ -161,88 +231,196 @@
+   const canEdit = !!current && !current.review.locked && !busy && !jobActive
+   const allVisibleChecked = visibleRows.length > 0 && visibleRows.every(r => checked.includes(r.chunk.chunk_id))
+ 
++  const stepItems: { key: Step; title: string; badge?: string }[] = [
++    { key: 'prepare', title: '1. 任务与分块', badge: `${page.total} 块` },
++    { key: 'review', title: '2. 匹配审核', badge: extStatus ? `${extStatus.confirmed + extStatus.skipped}/${extStatus.total}` : undefined },
++    { key: 'extract', title: '3. 抽取与证据', badge: extStatus ? `${extStatus.current_complete}/${extStatus.total}` : undefined },
++    { key: 'export', title: '4. 归并与导出', badge: extStatus && extStatus.ready && extStatus.current_missing === 0 ? '就绪' : undefined },
++  ]
++
++  const chunkTable = <div className="min-w-0 space-y-2">
++    <div className="flex flex-wrap gap-1">
++      {([['all','全部'],['pending','待匹配'],['draft','待确认'],['confirmed','已确认'],['skipped','已跳过']] as const).map(([key,lbl]) => (
++        <Button key={key} size="sm" variant={stateFilter === key ? 'secondary' : 'outline'} onClick={() => setStateFilter(key)}>
++          {lbl} ({key === 'all' ? page.chunks.length : page.chunks.filter(r => r.review.state === key).length})
++        </Button>
++      ))}
++    </div>
++    <Table><TableHeader><TableRow><TableHead><Checkbox disabled={busy || !visibleRows.length} checked={allVisibleChecked} onCheckedChange={v => setChecked(v === true ? Array.from(new Set([...checked, ...visibleRows.map(r => r.chunk.chunk_id)])) : checked.filter(id => !visibleRows.some(r => r.chunk.chunk_id === id)))} /></TableHead><TableHead>文本块</TableHead><TableHead>状态</TableHead></TableRow></TableHeader><TableBody>
++    {visibleRows.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
++      <TableCell><Checkbox disabled={busy} checked={checked.includes(r.chunk.chunk_id)} onCheckedChange={v => setChecked(toggle(checked, r.chunk.chunk_id, v === true))} /></TableCell>
++      <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={() => { setFocused(r.chunk.chunk_id); setDraft(null); setHighlightSpans([]); setHighlightLabel('') }}>块 {(pageNo-1)*pageSize+page.chunks.indexOf(r)+1}</Button><div className="text-xs break-all text-muted-foreground">{r.chunk.content.slice(0,70)}</div></TableCell>
++      <TableCell className="text-xs">{statuses[r.review.state]}{r.review.locked ? ' · 锁' : ''}{r.review.assignment ? <div className="text-muted-foreground">{r.review.assignment.selections.reduce((n,s)=>n+s.classes.length,0)} 类</div> : null}</TableCell>
++    </TableRow>)}</TableBody></Table>
++    <PaginationControls compact currentPage={pageNo} totalPages={Math.max(1, Math.ceil(page.total / pageSize))} pageSize={pageSize} totalCount={page.total} isLoading={busy}
++      onPageChange={n => void run(() => loadPage(session!, n, pageSize))}
++      onPageSizeChange={n => void run(() => loadPage(session!, 1, Math.min(n,100)))} />
++  </div>
++
+   return <Dialog open={open} onOpenChange={changeOpen}>
+-    <DialogTrigger asChild><Button variant="outline" size="sm">本体匹配审核</Button></DialogTrigger>
+-    <DialogContent className="w-[96vw] max-w-[96vw] max-h-[90vh] overflow-y-auto">
+-      <DialogHeader><DialogTitle>本体匹配审核</DialogTitle><DialogDescription>{fileName} · {docId}</DialogDescription></DialogHeader>
+-      {error && <p role="alert" className="whitespace-pre-wrap break-all text-destructive">{error}</p>}
++    {!hideTrigger && <DialogTrigger asChild><Button variant="outline" size="sm">本体工作台</Button></DialogTrigger>}
++    <DialogContent className="w-[96vw] max-w-[96vw] max-h-[92vh] overflow-y-auto">
++      <DialogHeader><DialogTitle>文档本体抽取工作台</DialogTitle><DialogDescription>{fileName} · {docId}</DialogDescription></DialogHeader>
++      {error && <p role="alert" className="whitespace-pre-wrap break-all text-destructive text-sm">{error}</p>}
+       {notice && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
+-      <div className="flex flex-wrap items-center gap-2">
+-        <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
+-        <div className="w-80"><Select value={session?.review_id ?? ''} disabled={busy} onValueChange={v => void run(async () => { const s = sessions.find(x => x.review_id === v); if (s) await selectSession(s) })}><SelectTrigger><SelectValue placeholder="选择历史审核任务" /></SelectTrigger><SelectContent>{sessions.map(s => <SelectItem key={s.review_id} value={s.review_id}>{s.config.mode} · {s.created_at} · {s.review_id.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+-        <Button variant="outline" size="sm" disabled={busy} onClick={() => { setSession(null); setScopeIds([]); setFixed(''); setDraft(null); setPreset('') }}>新建独立审核</Button>
++      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b">
++        <div className="flex flex-wrap items-center gap-2">
++          <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
++          <div className="w-72"><Select value={session?.review_id ?? ''} disabled={busy} onValueChange={v => void run(async () => { const s = sessions.find(x => x.review_id === v); if (s) await selectSession(s) })}><SelectTrigger><SelectValue placeholder="选择历史审核任务" /></SelectTrigger><SelectContent>{sessions.map(s => <SelectItem key={s.review_id} value={s.review_id}>{s.config.mode} · {s.created_at} · {s.review_id.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
++          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setSession(null); setScopeIds([]); setFixed(''); setDraft(null); setPreset(''); setExtStatus(null) }}>新建独立审核</Button>
++        </div>
++        {session && <span className="text-xs text-muted-foreground break-all">{session.config.mode} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</span>}
+       </div>
+-      {!session ? <section className="space-y-3 rounded border p-3">
+-        <h3 className="font-medium">授权本体范围</h3>
+-        {catalog.filter(s => s.matchable).map(s => <label key={s.ontology_id} className="flex gap-2 items-center"><Checkbox disabled={busy} checked={scopeIds.includes(s.ontology_id)} onCheckedChange={v => { setScopeIds(toggle(scopeIds, s.ontology_id, v === true)); setFixed('') }} />{s.ontology_id} · {s.version.slice(0,10)}</label>)}
+-        {!catalog.some(s => s.matchable) && <p>没有可用本体，请先通过右上角「本体管理」上传 TTL。</p>}
++
++      {!session ? <section className="space-y-3 rounded border p-4">
++        <h3 className="font-medium">初始化审核：选择授权本体范围与匹配模式</h3>
++        {catalog.filter(s => s.matchable).map(s => <label key={s.ontology_id} className="flex gap-2 items-center text-sm"><Checkbox disabled={busy} checked={scopeIds.includes(s.ontology_id)} onCheckedChange={v => { setScopeIds(toggle(scopeIds, s.ontology_id, v === true)); setFixed('') }} />{s.ontology_id} · {s.version.slice(0,10)}</label>)}
++        {!catalog.some(s => s.matchable) && <p className="text-sm text-amber-600 dark:text-amber-400">没有可用本体，请先在顶栏「本体与预设」上传 TTL。</p>}
+         <div className="w-72"><Select value={mode} disabled={busy} onValueChange={v => setMode(v as Mode)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{modes.map(m => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+         {mode === 'fixed' && <div className="w-80"><Select value={fixed} disabled={busy} onValueChange={setFixed}><SelectTrigger><SelectValue placeholder="选择固定预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name}</SelectItem>)}</SelectContent></Select></div>}
+         <Button disabled={busy || !scopeIds.length || (mode === 'fixed' && !fixedProfile)} onClick={() => void run(create)}>创建审核任务</Button>
+       </section> : <>
+-        <p className="text-sm break-all">任务 {session.review_id} · {session.config.mode} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</p>
+-        <div className="flex flex-wrap items-center gap-2">
+-          <div className="w-72"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择全部授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+-          <Button size="sm" disabled={!canEdit || !chosen} onClick={() => void run(() => act('profile', { profile: ref(chosen!) }))}>应用到当前块</Button>
+-          <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中块 ({checked.length})</Button>
+-          <Button size="sm" variant="outline" disabled={busy || jobActive || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
+-          <Button size="sm" disabled={busy || jobActive || !confirmableChosen.length} onClick={() => void run(() => batchDecision('confirm', confirmableChosen))}>批量确认 ({confirmableChosen.length})</Button>
+-          <Button size="sm" variant="outline" disabled={busy || jobActive || !skippableChosen.length} onClick={() => void run(() => batchDecision('skip', skippableChosen))}>批量跳过 ({skippableChosen.length})</Button>
+-          <Button size="sm" variant="secondary" disabled={busy || jobActive} onClick={() => void run(confirmAutoAll)}>一键确认全部自动建议</Button>
+-        </div>
+-        <OntologyJobPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive} onCompleted={() => void run(reload)}/>
+-        <OntologyFusionPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} schemas={schemas} reviewBusy={busy||jobActive} onOpenGraph={()=>setOpen(false)}/>
+-        <OntologyChunkEditPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} disabled={busy||jobActive} selected={chosenRows.map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))} current={current&&!current.review.locked?{chunk_id:current.chunk.chunk_id,expected_revision:current.review.revision}:undefined} onApplied={async edit=>{await loadPage(session,Math.floor(edit.offset/pageSize)+1,pageSize,edit.replacement_chunk_ids[0]); await loadCatalog()}}/>
+-        <div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_minmax(0,2fr)]">
+-          <div className="min-w-0 space-y-2">
+-            <div className="flex flex-wrap gap-1">
+-              {([['all','全部'],['pending','待匹配'],['draft','待确认'],['confirmed','已确认'],['skipped','已跳过']] as const).map(([key,lbl]) => (
+-                <Button key={key} size="sm" variant={stateFilter === key ? 'secondary' : 'outline'} onClick={() => setStateFilter(key)}>
+-                  {lbl} ({key === 'all' ? page.chunks.length : page.chunks.filter(r => r.review.state === key).length})
+-                </Button>
+-              ))}
++        {/* 4-Step Guided Stepper */}
++        <nav aria-label="本体抽取步骤" className="grid grid-cols-2 md:grid-cols-4 gap-2">
++          {stepItems.map(item => (
++            <button
++              key={item.key}
++              type="button"
++              onClick={() => setStep(item.key)}
++              className={`flex items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
++                step === item.key
++                  ? 'border-primary bg-primary/10 font-semibold text-foreground shadow-sm'
++                  : 'border-border bg-background hover:bg-muted/50 text-muted-foreground'
++              }`}
++            >
++              <span>{item.title}</span>
++              {item.badge && <span className="rounded bg-muted px-1.5 py-0.5 text-xs">{item.badge}</span>}
++            </button>
++          ))}
++        </nav>
++
++        {/* STEP 1: Document Jobs & Chunk Layout */}
++        {step === 'prepare' && <div className="space-y-3">
++          <OntologyJobPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive} onCompleted={() => void run(reload)}/>
++          <div className="rounded border p-3 space-y-2">
++            <div className="flex flex-wrap items-center justify-between gap-2">
++              <h3 className="font-medium text-sm">人工分块修订（可选，原文不可改写）</h3>
++              <Button size="sm" onClick={() => setStep('review')}>进入下一步：匹配审核 →</Button>
+             </div>
+-            <Table><TableHeader><TableRow><TableHead><Checkbox disabled={busy || !visibleRows.length} checked={allVisibleChecked} onCheckedChange={v => setChecked(v === true ? Array.from(new Set([...checked, ...visibleRows.map(r => r.chunk.chunk_id)])) : checked.filter(id => !visibleRows.some(r => r.chunk.chunk_id === id)))} /></TableHead><TableHead>文本块</TableHead><TableHead>审核状态</TableHead></TableRow></TableHeader><TableBody>
+-            {visibleRows.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
+-              <TableCell><Checkbox disabled={busy} checked={checked.includes(r.chunk.chunk_id)} onCheckedChange={v => setChecked(toggle(checked, r.chunk.chunk_id, v === true))} /></TableCell>
+-              <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={() => { setFocused(r.chunk.chunk_id); setDraft(null) }}>块 {(pageNo-1)*pageSize+page.chunks.indexOf(r)+1}</Button><div className="text-xs break-all">{r.chunk.content.slice(0,80)}</div></TableCell>
+-              <TableCell className="text-xs">{statuses[r.review.state]}{r.review.locked ? ' · 锁定' : ''}{r.review.assignment ? <div className="text-muted-foreground">{r.review.assignment.selections.reduce((n,s)=>n+s.classes.length,0)} 类</div> : null}</TableCell>
+-            </TableRow>)}</TableBody></Table>
+-            <PaginationControls compact currentPage={pageNo} totalPages={Math.max(1, Math.ceil(page.total / pageSize))} pageSize={pageSize} totalCount={page.total} isLoading={busy}
+-              onPageChange={n => void run(() => loadPage(session, n, pageSize))}
+-              onPageSizeChange={n => void run(() => loadPage(session, 1, Math.min(n,100)))} />
++            <OntologyChunkEditPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} disabled={busy||jobActive} selected={chosenRows.map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))} current={current&&!current.review.locked?{chunk_id:current.chunk.chunk_id,expected_revision:current.review.revision}:undefined} onApplied={async edit=>{await loadPage(session,Math.floor(edit.offset/pageSize)+1,pageSize,edit.replacement_chunk_ids[0]); await loadCatalog(); await refreshExtStatus(session)}}/>
+           </div>
+-          {current && <section className="min-w-0 space-y-3">
+-            <div className="rounded border p-3"><h3 className="font-medium">当前抽取文本块</h3><p className="text-xs text-muted-foreground break-all">{current.chunk.chunk_id.startsWith('manual-')?'人工修订 · ':'原生块 · '}{current.chunk.chunk_id} · revision {current.review.revision} · {current.chunk.heading_breadcrumb}</p><pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto">{current.chunk.content}</pre></div>
+-            <div className="flex flex-wrap gap-2">
+-              <Button size="sm" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('recommended_profile'))}>采用推荐预设</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('auto'))}>恢复自动建议</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => { if (window.confirm('重置此块将清除候选、审核决定和当前有效抽取结果，历史记录仍保留。继续？')) void run(() => act('reset')) }}>重置并重新匹配</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
+-              <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>确认</Button>
+-              <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm', {}, true))}>确认并下一块</Button>
+-              <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip', {}, true))}>跳过并下一块</Button>
+-              <Button size="sm" variant="outline" disabled={busy || jobActive || (!current.review.locked && !['confirmed','skipped'].includes(current.review.state))} onClick={() => void run(() => act(current.review.locked ? 'unlock' : 'lock'))}>{current.review.locked ? '解锁' : '锁定'}</Button>
++          {chunkTable}
++        </div>}
++
++        {/* STEP 2: Matching & Review */}
++        {step === 'review' && <div className="space-y-3">
++          <div className="flex flex-wrap items-center justify-between gap-2 rounded border p-2.5 bg-muted/20">
++            <div className="flex flex-wrap items-center gap-2">
++              <div className="w-64"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
++              <Button size="sm" variant="outline" disabled={!canEdit || !chosen} onClick={() => void run(() => act('profile', { profile: ref(chosen!) }))}>应用当前块</Button>
++              <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中 ({checked.length})</Button>
++              <Button size="sm" variant="outline" disabled={busy || jobActive || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
++              <Button size="sm" disabled={busy || jobActive || !confirmableChosen.length} onClick={() => void run(() => batchDecision('confirm', confirmableChosen))}>批量确认 ({confirmableChosen.length})</Button>
++              <Button size="sm" variant="outline" disabled={busy || jobActive || !skippableChosen.length} onClick={() => void run(() => batchDecision('skip', skippableChosen))}>批量跳过 ({skippableChosen.length})</Button>
++              <Button size="sm" variant="secondary" disabled={busy || jobActive} onClick={() => void run(confirmAutoAll)}>一键确认全部自动建议</Button>
+             </div>
+-            <h3 className="font-medium">本体原始候选</h3>
+-            {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>元素/类型</TableHead><TableHead>余弦分数</TableHead><TableHead>阈值</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.ontology.candidates.map(c => <TableRow key={c.rank}><TableCell className="break-all" title={c.embedding_text}>{c.ontology_id} · {local(c.uri)} · {c.element_type}</TableCell><TableCell>{c.score.toFixed(4)}</TableCell><TableCell>{c.above_threshold ? '通过' : '未通过'}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-sm text-muted-foreground">尚未计算本体候选。</p>}
+-            <h3 className="font-medium">预设原始候选</h3>
+-            {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>模式</TableHead><TableHead>综合分数</TableHead><TableHead>分项</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.profiles.candidates.map(c => <TableRow key={c.profile_id}><TableCell>{c.name}</TableCell><TableCell>{c.score.toFixed(4)} · {c.above_threshold ? '通过' : '未通过'}</TableCell><TableCell>{Object.entries(c.components).map(([key,v]) => key + ': ' + (v?.toFixed(3) ?? '无')).join(' / ')}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-sm text-muted-foreground">尚未计算预设候选。</p>}
+-            <div className="rounded border p-3 space-y-2"><h3 className="font-medium">最终抽取范围（{statuses[current.review.state]}）</h3>
+-              {current.review.assignment ? <>{current.review.assignment.selections.map(s => <div key={s.ontology_id}><strong>{s.ontology_id}</strong><ul className="list-disc pl-5 text-sm">{s.classes.map(c => <li key={c.uri}>{local(c.uri)}：{c.attributes.map(local).join('、') || '无属性'}</li>)}</ul><p className="text-sm">关系：{s.relations.map(local).join('、') || '无'}</p></div>)}<p className="whitespace-pre-wrap text-sm">{current.review.assignment.extraction_instruction}</p>{current.review.assignment.excluded_examples.map(e => <p key={e.id} className="text-sm text-muted-foreground">排除示例 {e.id}：{e.reason}</p>)}</> : <p>尚无抽取配置。</p>}
++            <Button size="sm" variant="outline" onClick={() => setStep('extract')}>前往抽取与证据 →</Button>
++          </div>
++          <div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_minmax(0,2fr)]">
++            {chunkTable}
++            {current && <section className="min-w-0 space-y-3">
++              <div className="rounded border p-3">
++                <div className="flex items-center justify-between gap-2 mb-1">
++                  <h3 className="font-medium text-sm">当前文本块</h3>
++                  <span className="text-xs text-muted-foreground">{current.chunk.chunk_id.startsWith('manual-')?'人工修订':'原生块'} · rev {current.review.revision}</span>
++                </div>
++                {current.chunk.heading_breadcrumb && <p className="text-xs text-muted-foreground mb-1">{current.chunk.heading_breadcrumb}</p>}
++                <pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto rounded bg-muted/20 p-2">{current.chunk.content}</pre>
++              </div>
++              <div className="flex flex-wrap gap-2">
++                <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm', {}, true))}>确认并下一块</Button>
++                <Button size="sm" variant="outline" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>仅确认</Button>
++                <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip', {}, true))}>跳过并下一块</Button>
++                <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
++                <Button size="sm" variant="outline" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
++                <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
++                <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('recommended_profile'))}>采用推荐预设</Button>
++                <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('auto'))}>恢复自动建议</Button>
++                <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => { if (window.confirm('重置此块将清除候选、审核决定和当前有效抽取结果，历史记录仍保留。继续？')) void run(() => act('reset')) }}>重置并重新匹配</Button>
++                <Button size="sm" variant="outline" disabled={busy || jobActive || (!current.review.locked && !['confirmed','skipped'].includes(current.review.state))} onClick={() => void run(() => act(current.review.locked ? 'unlock' : 'lock'))}>{current.review.locked ? '解锁' : '锁定'}</Button>
++              </div>
++              <div className="rounded border p-3 space-y-2"><h3 className="font-medium text-sm">最终抽取范围（{statuses[current.review.state]}）</h3>
++                {current.review.assignment ? <>{current.review.assignment.selections.map(s => <div key={s.ontology_id}><strong>{s.ontology_id}</strong><ul className="list-disc pl-5 text-sm">{s.classes.map(c => <li key={c.uri}>{local(c.uri)}：{c.attributes.map(local).join('、') || '无属性'}</li>)}</ul><p className="text-sm">关系：{s.relations.map(local).join('、') || '无'}</p></div>)}<p className="whitespace-pre-wrap text-sm">{current.review.assignment.extraction_instruction}</p>{current.review.assignment.excluded_examples.map(e => <p key={e.id} className="text-sm text-muted-foreground">排除示例 {e.id}：{e.reason}</p>)}</> : <p className="text-sm text-muted-foreground">尚无抽取配置；点击「匹配当前块」或在「1. 任务与分块」执行全量匹配。</p>}
++              </div>
++              {draft && <div className="rounded border p-3 space-y-3">
++                <h3 className="font-medium text-sm">人工配置：完整授权本体</h3><p className="text-xs text-muted-foreground">后端校验类、属性、关系及方向；修改只影响当前块，不改原预设。保留严格预设时仅允许缩小范围。</p>
++                {current.review.assignment?.profile && <label className="flex items-center gap-2 text-sm"><Checkbox disabled={busy||jobActive} checked={keepProfile} onCheckedChange={v => setKeepProfile(v === true)} />保留当前预设规则及兼容示例</label>}
++                <OntologyScopeEditor schemas={schemas} value={draft} onChange={setDraft} disabled={busy||jobActive}/>
++                <div className="flex gap-2">
++                  <Button size="sm" disabled={busy || jobActive || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
++                  <Button size="sm" variant="outline" disabled={busy||jobActive} onClick={() => setDraft(null)}>取消修改</Button>
++                </div>
++              </div>}
++              <details className="rounded border p-2.5">
++                <summary className="cursor-pointer font-medium text-sm">查看原始匹配候选分数（本体 / 预设）</summary>
++                <div className="mt-2 space-y-3">
++                  <h4 className="font-medium text-xs text-muted-foreground">本体原始候选</h4>
++                  {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>元素/类型</TableHead><TableHead>余弦分数</TableHead><TableHead>阈值</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.ontology.candidates.map(c => <TableRow key={c.rank}><TableCell className="break-all text-xs" title={c.embedding_text}>{c.ontology_id} · {local(c.uri)} · {c.element_type}</TableCell><TableCell className="text-xs">{c.score.toFixed(4)}</TableCell><TableCell className="text-xs">{c.above_threshold ? '通过' : '未通过'}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-xs text-muted-foreground">尚未计算本体候选。</p>}
++                  <h4 className="font-medium text-xs text-muted-foreground">预设原始候选</h4>
++                  {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>模式</TableHead><TableHead>综合分数</TableHead><TableHead>分项</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.profiles.candidates.map(c => <TableRow key={c.profile_id}><TableCell className="text-xs">{c.name}</TableCell><TableCell className="text-xs">{c.score.toFixed(4)} · {c.above_threshold ? '通过' : '未通过'}</TableCell><TableCell className="text-xs">{Object.entries(c.components).map(([key,v]) => key + ': ' + (v?.toFixed(3) ?? '无')).join(' / ')}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-xs text-muted-foreground">尚未计算预设候选。</p>}
++                </div>
++              </details>
++            </section>}
++          </div>
++        </div>}
++
++        {/* STEP 3: Extraction & Side-by-Side Evidence Highlighting */}
++        {step === 'extract' && <div className="space-y-3">
++          <div className="flex flex-wrap items-center justify-between gap-2">
++            <p className="text-xs text-muted-foreground">在右侧点击任意抽取出的实体、属性或关系卡片，左侧原文将自动高亮其精确证据区间。批量整篇抽取可在「1. 任务与分块」执行。</p>
++            <div className="flex gap-2">
++              <Button size="sm" variant="outline" onClick={() => setStep('prepare')}>后台整篇抽取任务</Button>
++              <Button size="sm" onClick={() => setStep('export')}>下一步：归并与导出 →</Button>
+             </div>
+-            {draft && <div className="rounded border p-3 space-y-3">
+-              <h3 className="font-medium">人工配置：完整授权本体</h3><p className="text-xs text-muted-foreground">后端校验类、属性、关系及方向；修改只影响当前块，不改原预设。保留严格预设时仅允许缩小范围；如需扩展，请取消保留预设或选择允许扩展的预设。</p>
+-              {current.review.assignment?.profile && <label className="flex items-center gap-2"><Checkbox disabled={busy||jobActive} checked={keepProfile} onCheckedChange={v => setKeepProfile(v === true)} />保留当前预设规则及兼容示例</label>}
+-               <OntologyScopeEditor schemas={schemas} value={draft} onChange={setDraft} disabled={busy||jobActive}/>
+-              <Button disabled={busy || jobActive || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
+-              <Button variant="outline" disabled={busy||jobActive} onClick={() => setDraft(null)}>取消修改</Button>
++          </div>
++          <div className="grid gap-3 xl:grid-cols-[minmax(320px,1fr)_minmax(0,1.25fr)]">
++            <div className="min-w-0 space-y-3">
++              {current && <div className="rounded border p-3 space-y-2">
++                <div className="flex items-center justify-between gap-2">
++                  <h3 className="font-medium text-sm">原文证据对照 · 块 {(pageNo-1)*pageSize+page.chunks.indexOf(current)+1}</h3>
++                  {highlightSpans.length > 0 && <Button size="sm" variant="ghost" onClick={() => { setHighlightSpans([]); setHighlightLabel('') }}>清除高亮</Button>}
++                </div>
++                {current.chunk.heading_breadcrumb && <p className="text-xs text-muted-foreground">{current.chunk.heading_breadcrumb}</p>}
++                <HighlightedSource content={current.chunk.content} spans={highlightSpans} activeLabel={highlightLabel} />
++              </div>}
++              {chunkTable}
++            </div>
++            {current && <div className="min-w-0">
++              <OntologyExtractionPanel
++                key={session.review_id+':'+current.chunk.chunk_id+':'+current.review.revision}
++                reviewId={session.review_id}
++                chunkId={current.chunk.chunk_id}
++                revision={current.review.revision}
++                state={current.review.state}
++                offset={(pageNo-1)*pageSize+page.chunks.indexOf(current)}
++                reviewBusy={busy||jobActive}
++                batch={chosenRows.filter(r=>r.review.state==='confirmed'||r.review.state==='skipped').map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))}
++                onHighlightSpans={(spans, lbl) => { setHighlightSpans(spans); setHighlightLabel(lbl) }}
++                onStatusLoaded={setExtStatus}
++              />
+             </div>}
+-            <OntologyExtractionPanel key={session.review_id+':'+current.chunk.chunk_id+':'+current.review.revision} reviewId={session.review_id} chunkId={current.chunk.chunk_id} revision={current.review.revision} state={current.review.state} offset={(pageNo-1)*pageSize+page.chunks.indexOf(current)} reviewBusy={busy||jobActive} batch={chosenRows.filter(r=>r.review.state==='confirmed'||r.review.state==='skipped').map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))}/>
+-          </section>}
+-        </div>
++          </div>
++        </div>}
++
++        {/* STEP 4: Fusion, Graph & Export */}
++        {step === 'export' && <OntologyFusionPanel
++          key={session.review_id+":"+(page.layout_revision??0)}
++          reviewId={session.review_id}
++          schemas={schemas}
++          reviewBusy={busy||jobActive}
++          defaultExpanded
++          onOpenGraph={()=>setOpenState(false)}
++        />}
+       </>}
+     </DialogContent>
+   </Dialog>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+@@ -5,7 +5,8 @@
+ import { errorMessage } from '@/lib/utils'
+ 
+ type ChunkRevision = { chunk_id: string; expected_revision: number }
+-type Evidence = { quote: string; spans: { start: number; end: number }[]; ambiguous: boolean; offset_basis: string }
++export type Span = { start: number; end: number }
++type Evidence = { quote: string; spans: Span[]; ambiguous: boolean; offset_basis: string }
+ type FactResult = {
+   entities: { id: string; ontology_id: string; class_uri: string; name: string; evidence: Evidence; attributes: { uri: string; value: string | number | boolean; unit?: string | null; evidence: Evidence }[] }[]
+   relations: { ontology_id: string; uri: string; source: string; target: string; evidence: Evidence }[]
+@@ -14,10 +15,14 @@
+   attempt_id: string; chunk_id: string; state: string; created_at: string; review_revision: number
+   result: FactResult | null; error: string | null; prompt_hash: string | null
+ }
+-type Status = { total: number; confirmed: number; skipped: number; ready: boolean; remaining: number; current_complete: number; current_missing: number; running_attempts: number; latest_failed: number }
++export type ExtractionStatus = { total: number; confirmed: number; skipped: number; ready: boolean; remaining: number; current_complete: number; current_missing: number; running_attempts: number; latest_failed: number }
+ type CurrentPage = { chunks: { chunk_id: string; current: Attempt | null }[] }
+ type Prompt = { system_prompt: string; user_prompt: string; input_tokens: number | null; max_input_tokens: number; example_ids: string[]; prompt_hash: string }
+-type Props = { reviewId: string; chunkId: string; revision: number; state: string; offset: number; batch: ChunkRevision[]; reviewBusy: boolean }
++type Props = {
++  reviewId: string; chunkId: string; revision: number; state: string; offset: number; batch: ChunkRevision[]; reviewBusy: boolean
++  onHighlightSpans?: (spans: Span[], label: string) => void
++  onStatusLoaded?: (status: ExtractionStatus) => void
++}
+ const labels: Record<string, string> = { running: '抽取中', succeeded: '成功', skipped: '已跳过', failed: '失败', stale: '配置已变化', abandoned: '已放弃' }
+ const local = (s: string) => s.split(/[#/]/).pop() || s
+ 
+@@ -27,51 +32,90 @@
+   </div>
+ }
+ 
+-function Facts({ result }: { result: FactResult }) {
++function Facts({ result, activeKey, onSelect }: { result: FactResult; activeKey: string; onSelect?: (key: string, spans: Span[], label: string) => void }) {
+   const names = new Map(result.entities.map(e => [e.id, e.name]))
+-  return <div className="space-y-3">
+-    <p className="text-sm">实体 {result.entities.length} · 关系 {result.relations.length} · 属性 {result.entities.reduce((n,e) => n+e.attributes.length,0)}</p>
+-    {result.entities.map(e => <div key={e.id} className="rounded border p-2 space-y-1">
+-      <div className="font-medium break-all">{e.name} · {e.ontology_id} / {local(e.class_uri)}</div>
+-      <Quote evidence={e.evidence}/>
+-      {e.attributes.map((a,i) => <div key={a.uri+':'+i} className="ml-3 border-l pl-2 text-sm">
+-        <div className="break-all">{local(a.uri)}：{String(a.value)} {a.unit ?? ''}</div><Quote evidence={a.evidence}/>
+-      </div>)}
+-    </div>)}
+-    {result.relations.map((r,i) => <div key={r.uri+':'+i} className="rounded border p-2 text-sm">
+-      <div className="break-all">{names.get(r.source) ?? r.source} → {local(r.uri)} → {names.get(r.target) ?? r.target}</div><Quote evidence={r.evidence}/>
+-    </div>)}
++  return <div className="space-y-2.5">
++    <p className="text-xs text-muted-foreground">
++      实体 {result.entities.length} · 关系 {result.relations.length} · 属性 {result.entities.reduce((n,e) => n+e.attributes.length,0)}
++      {onSelect ? '（点击任意事实可在左侧原文高亮定位证据）' : ''}
++    </p>
++    {result.entities.map(e => {
++      const eKey = 'e:' + e.id
++      return <div key={e.id} className="rounded border p-2 space-y-1.5">
++        <div
++          role={onSelect ? 'button' : undefined}
++          tabIndex={onSelect ? 0 : undefined}
++          onClick={() => onSelect?.(eKey, e.evidence.spans, `实体：${e.name}`)}
++          onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(eKey, e.evidence.spans, `实体：${e.name}`) }}
++          className={`rounded p-1 transition-colors ${onSelect ? 'cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/40' : ''} ${activeKey === eKey ? 'bg-amber-100/80 dark:bg-amber-900/40 ring-1 ring-amber-400' : ''}`}
++        >
++          <div className="font-medium text-sm break-all">{e.name} <span className="text-xs font-normal text-muted-foreground">· {e.ontology_id} / {local(e.class_uri)}</span></div>
++          <Quote evidence={e.evidence}/>
++        </div>
++        {e.attributes.map((a,i) => {
++          const aKey = `a:${e.id}:${a.uri}:${i}`
++          return <div
++            key={a.uri+':'+i}
++            role={onSelect ? 'button' : undefined}
++            tabIndex={onSelect ? 0 : undefined}
++            onClick={() => onSelect?.(aKey, a.evidence.spans, `属性：${e.name}.${local(a.uri)}`)}
++            onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(aKey, a.evidence.spans, `属性：${e.name}.${local(a.uri)}`) }}
++            className={`ml-3 border-l pl-2 py-0.5 rounded text-sm transition-colors ${onSelect ? 'cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/40' : ''} ${activeKey === aKey ? 'bg-amber-100/80 dark:bg-amber-900/40 ring-1 ring-amber-400' : ''}`}
++          >
++            <div className="break-all">{local(a.uri)}：{String(a.value)} {a.unit ?? ''}</div>
++            <Quote evidence={a.evidence}/>
++          </div>
++        })}
++      </div>
++    })}
++    {result.relations.map((r,i) => {
++      const rKey = `r:${r.uri}:${i}`
++      const text = `${names.get(r.source) ?? r.source} → ${local(r.uri)} → ${names.get(r.target) ?? r.target}`
++      return <div
++        key={r.uri+':'+i}
++        role={onSelect ? 'button' : undefined}
++        tabIndex={onSelect ? 0 : undefined}
++        onClick={() => onSelect?.(rKey, r.evidence.spans, `关系：${text}`)}
++        onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(rKey, r.evidence.spans, `关系：${text}`) }}
++        className={`rounded border p-2 text-sm transition-colors ${onSelect ? 'cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/40' : ''} ${activeKey === rKey ? 'bg-amber-100/80 dark:bg-amber-900/40 ring-1 ring-amber-400' : ''}`}
++      >
++        <div className="break-all">{text}</div>
++        <Quote evidence={r.evidence}/>
++      </div>
++    })}
+     {!result.entities.length && !result.relations.length && <p className="text-sm">模型明确返回无匹配事实，且通过完整性校验。</p>}
+   </div>
+ }
+ 
+-export default function OntologyExtractionPanel({reviewId,chunkId,revision,state,offset,batch,reviewBusy}:Props) {
++export default function OntologyExtractionPanel({reviewId,chunkId,revision,state,offset,batch,reviewBusy,onHighlightSpans,onStatusLoaded}:Props) {
+   const root='/ontology/reviews/'+encodeURIComponent(reviewId)
+   const chunk=root+'/chunks/'+encodeURIComponent(chunkId)
+-  const [status,setStatus]=useState<Status|null>(null)
++  const [status,setStatus]=useState<ExtractionStatus|null>(null)
+   const [current,setCurrent]=useState<Attempt|null>(null)
+   const [history,setHistory]=useState<Attempt[]>([])
+   const [prompt,setPrompt]=useState<Prompt|null>(null)
+   const [view,setView]=useState<Attempt|null>(null)
++  const [activeKey,setActiveKey]=useState('')
+   const [busy,setBusy]=useState(false)
+   const [error,setError]=useState('')
+   const [notice,setNotice]=useState('')
+   async function read() {
+     const [s,p,h]=await Promise.all([
+-      request<Status>('GET',root+'/extraction-status'),
++      request<ExtractionStatus>('GET',root+'/extraction-status'),
+       request<CurrentPage>('GET',root+'/extractions?offset='+offset+'&limit=1'),
+       request<Attempt[]>('GET',chunk+'/extraction-history?limit=20')
+     ])
+-    setStatus(s);setCurrent(p.chunks.find(c=>c.chunk_id===chunkId)?.current??null);setHistory(h)
++    setStatus(s);onStatusLoaded?.(s);setCurrent(p.chunks.find(c=>c.chunk_id===chunkId)?.current??null);setHistory(h)
+   }
+   useEffect(()=>{
+     let active=true
+-    setStatus(null);setCurrent(null);setHistory([]);setPrompt(null);setView(null);setError('');setNotice('')
++    setStatus(null);setCurrent(null);setHistory([]);setPrompt(null);setView(null);setActiveKey('');setError('');setNotice('')
++    onHighlightSpans?.([], '')
+     Promise.all([
+-      request<Status>('GET',root+'/extraction-status'),
++      request<ExtractionStatus>('GET',root+'/extraction-status'),
+       request<CurrentPage>('GET',root+'/extractions?offset='+offset+'&limit=1'),
+       request<Attempt[]>('GET',chunk+'/extraction-history?limit=20')
+-    ]).then(([s,p,h])=>{if(active){setStatus(s);setCurrent(p.chunks.find(c=>c.chunk_id===chunkId)?.current??null);setHistory(h)}})
++    ]).then(([s,p,h])=>{if(active){setStatus(s);onStatusLoaded?.(s);setCurrent(p.chunks.find(c=>c.chunk_id===chunkId)?.current??null);setHistory(h)}})
+       .catch(e=>{if(active)setError(errorMessage(e))})
+     return ()=>{active=false}
+   },[root,chunk,chunkId,revision,offset])
+@@ -81,10 +125,14 @@
+     try{await fn()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
+   }
+   async function execute(chunks:ChunkRevision[],force:boolean) {
+-    setNotice('');setView(null)
++    setNotice('');setView(null);setActiveKey('');onHighlightSpans?.([], '')
+     const attempts=await request<Attempt[]>('POST',root+'/extract',{chunks,force,allow_partial:!ready})
+     setNotice(attempts.map(a=>a.chunk_id+'：'+(labels[a.state]??a.state)).join('；'))
+     await read()
++  }
++  function handleSelectFact(key: string, spans: Span[], label: string) {
++    setActiveKey(key)
++    onHighlightSpans?.(spans, label)
+   }
+   const ready=!!status?.ready
+   const disabled=busy||reviewBusy
+@@ -102,20 +150,22 @@
+     </div>
+     {busy&&<p className="text-sm">请求处理中；原模型队列负责并发与超时。</p>}
+     {error&&<p role="alert" className="text-sm text-destructive whitespace-pre-wrap break-all">{error}</p>}
+-    {notice&&<p role="status" className="text-sm break-all">{notice}</p>}
+-    {prompt&&<details open className="rounded border p-2"><summary>发送给模型的提示词 · {prompt.input_tokens??'未计数'} tokens / {prompt.max_input_tokens}</summary>
++    {notice&&<p role="status" className="text-sm break-all text-emerald-600 dark:text-emerald-400">{notice}</p>}
++    {prompt&&<details open className="rounded border p-2"><summary className="cursor-pointer text-sm">发送给模型的提示词 · {prompt.input_tokens??'未计数'} tokens / {prompt.max_input_tokens}</summary>
+       <p className="text-xs break-all">示例：{prompt.example_ids.join('、')||'无'} · {prompt.prompt_hash}</p>
+       <h4 className="text-sm font-medium mt-2">System</h4><pre className="whitespace-pre-wrap break-all text-xs max-h-48 overflow-auto">{prompt.system_prompt}</pre>
+       <h4 className="text-sm font-medium mt-2">User</h4><pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto">{prompt.user_prompt}</pre>
+     </details>}
+-    <h4 className="font-medium">当前有效结果</h4>
+-    {current?<><p className="text-sm">{labels[current.state]??current.state} · {current.created_at}</p>{current.result&&<Facts result={current.result}/>}</>:<p className="text-sm text-muted-foreground">当前配置尚无成功结果。</p>}
+-    <h4 className="font-medium">历史尝试（最近20条）</h4>
+-    <Table><TableHeader><TableRow><TableHead>时间</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{history.map(a=><TableRow key={a.attempt_id}>
+-      <TableCell className="text-xs">{a.created_at}</TableCell><TableCell>{labels[a.state]??a.state}{a.attempt_id===current?.attempt_id?' · 当前':''}</TableCell>
+-      <TableCell><Button size="sm" variant="ghost" disabled={disabled} onClick={()=>setView(a)}>详情</Button>{a.state==='running'&&<Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(async()=>{if(!window.confirm('放弃这次尝试？不会强制取消模型请求，但迟到结果不能发布。'))return;await request('POST',root+'/attempts/'+encodeURIComponent(a.attempt_id)+'/abandon');await read()})}>放弃</Button>}</TableCell>
+-    </TableRow>)}</TableBody></Table>
+-    {view&&<div className="border rounded p-2 space-y-2"><p className="text-xs break-all">历史尝试 {view.attempt_id} · {labels[view.state]??view.state} · 审核 revision {view.review_revision}</p>{view.error&&<p className="text-sm text-destructive break-all">{view.error}</p>}{view.result&&<Facts result={view.result}/>}<Button size="sm" variant="outline" onClick={()=>setView(null)}>关闭历史详情</Button></div>}
+-    <p className="text-xs text-muted-foreground">证据区间以解析后文本块为基准，不等于原文件页码或字节偏移。全局归并及正式导出由后续模块处理。</p>
++    <h4 className="font-medium text-sm">当前有效结果</h4>
++    {current?<><p className="text-xs text-muted-foreground">{labels[current.state]??current.state} · {current.created_at}</p>{current.result&&<Facts result={current.result} activeKey={activeKey} onSelect={onHighlightSpans ? handleSelectFact : undefined}/>}</>:<p className="text-sm text-muted-foreground">当前配置尚无成功结果。</p>}
++    <details className="rounded border p-2">
++      <summary className="font-medium text-sm cursor-pointer">历史尝试（最近 {history.length} 条）</summary>
++      <Table className="mt-2"><TableHeader><TableRow><TableHead>时间</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{history.map(a=><TableRow key={a.attempt_id}>
++        <TableCell className="text-xs">{a.created_at}</TableCell><TableCell className="text-xs">{labels[a.state]??a.state}{a.attempt_id===current?.attempt_id?' · 当前':''}</TableCell>
++        <TableCell><Button size="sm" variant="ghost" disabled={disabled} onClick={()=>setView(a)}>详情</Button>{a.state==='running'&&<Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(async()=>{if(!window.confirm('放弃这次尝试？不会强制取消模型请求，但迟到结果不能发布。'))return;await request('POST',root+'/attempts/'+encodeURIComponent(a.attempt_id)+'/abandon');await read()})}>放弃</Button>}</TableCell>
++      </TableRow>)}</TableBody></Table>
++      {view&&<div className="border rounded p-2 mt-2 space-y-2"><p className="text-xs break-all">历史尝试 {view.attempt_id} · {labels[view.state]??view.state} · 审核 revision {view.review_revision}</p>{view.error&&<p className="text-sm text-destructive break-all">{view.error}</p>}{view.result&&<Facts result={view.result} activeKey="" />}<Button size="sm" variant="outline" onClick={()=>setView(null)}>关闭历史详情</Button></div>}
++    </details>
++    <p className="text-xs text-muted-foreground">证据区间以解析后文本块为基准，不等于原文件页码或字节偏移。</p>
+   </section>
+ }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react'
++import { useEffect, useState } from 'react'
+ import { useGraphStore, type OntologyGraphProjection } from '@/stores/graph'
+ import { useSettingsStore } from '@/stores/settings'
+ import Button from '@/components/ui/Button'
+@@ -26,20 +26,30 @@
+     {items.map((e,i)=><p key={e.attempt_id+':'+i} className="text-xs whitespace-pre-wrap break-all">块 {e.chunk_id} · {e.quote} · {e.spans.map(s=>'['+s.start+','+s.end+')').join('、')}</p>)}
+   </details>
+ }
+-// Shared class/attribute constraint selector.
+-export default function OntologyFusionPanel({reviewId,schemas,reviewBusy,onOpenGraph}:{reviewId:string;schemas:Schema[];reviewBusy:boolean;onOpenGraph:()=>void}) {
++// Shared class/attribute constraint selector with persisted ontology-version identity rules.
++export default function OntologyFusionPanel({reviewId,schemas,reviewBusy,onOpenGraph,defaultExpanded=false}:{reviewId:string;schemas:Schema[];reviewBusy:boolean;onOpenGraph:()=>void;defaultExpanded?:boolean}) {
+   const [rules,setRules]=useState<Rule[]>([])
+   const [result,setResult]=useState<Result|null>(null)
+   const [busy,setBusy]=useState(false)
+   const [error,setError]=useState('')
++  const [notice,setNotice]=useState('')
+   const [entityPage,setEntityPage]=useState(0)
+   const [relationPage,setRelationPage]=useState(0)
+   const [entitySize,setEntitySize]=useState(20)
+   const [relationSize,setRelationSize]=useState(20)
+   const path='/ontology/reviews/'+encodeURIComponent(reviewId)
+   const disabled=busy||reviewBusy
++  const scopeKey=schemas.map(s=>s.ontology_id+'@'+s.version).join('|')
++  useEffect(()=>{
++    if(!schemas.length)return
++    let live=true
++    request<Rule[]>('POST','/ontology/fusion/identity-rules/query',{
++      scopes:schemas.map(s=>({ontology_id:s.ontology_id,version:s.version}))
++    }).then(saved=>{if(live&&saved.length)setRules(saved)}).catch(()=>undefined)
++    return ()=>{live=false}
++  },[scopeKey])
+   function toggle(schema:Schema,cls:string,uri:string,yes:boolean) {
+-    setResult(null)
++    setResult(null);setNotice('')
+     setRules(previous=>{
+       const existing=previous.find(r=>r.ontology_id===schema.ontology_id&&r.class_uri===cls)
+       const attributes=existing?.key_attributes??[]
+@@ -49,8 +59,15 @@
+   }
+   async function run(fn:()=>Promise<void>) {
+     if(disabled)return
+-    setBusy(true);setError('')
++    setBusy(true);setError('');setNotice('')
+     try{await fn()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
++  }
++  async function saveDefaultRules() {
++    for (const s of schemas) {
++      const scopedRules = rules.filter(r => r.ontology_id === s.ontology_id && r.version === s.version)
++      await request('PUT','/ontology/fusion/identity-rules',{ontology_id:s.ontology_id,version:s.version,rules:scopedRules})
++    }
++    setNotice('已保存为当前本体版本的默认归并主键，后续文档导出将自动预填。')
+   }
+   async function preview() {
+     setResult(null)
+@@ -60,6 +77,7 @@
+   async function openGraph() {
+     if(!result)return
+     const projection=await request<OntologyGraphProjection>('POST',path+'/graph',{identity_rules:rules,expected_snapshot_id:result.snapshot_id})
++    try{sessionStorage.setItem('unstruct_last_graph_review_id',reviewId)}catch{/* ignore */}
+     useGraphStore.getState().setOntologySource(projection)
+     onOpenGraph()
+     useSettingsStore.getState().setCurrentTab('knowledge-graph')
+@@ -76,32 +94,36 @@
+     setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)
+   }
+   const names=new Map(result?.entities.map(e=>[e.id,e.name])??[])
+-  return <details className="rounded border p-3 space-y-3"><summary className="font-medium cursor-pointer">文档级归并与最终导出</summary>
+-    <p className="text-sm text-muted-foreground">仅使用当前有效抽取结果。请为确实唯一的业务标识选择属性（例如设备编号）；同类的多选属性组成复合键。未配置或缺失键的实例保留独立，不按同名合并。规则仅作用于此次导出。</p>
++  const body = <>
++    <p className="text-sm text-muted-foreground">仅使用当前有效抽取结果。请为确实唯一的业务标识选择属性（例如设备编号）；同类的多选属性组成复合键。未配置或缺失键的实例保留独立，不按同名合并。</p>
+     <div className="max-h-64 overflow-auto space-y-2">
+-      {schemas.map(schema=><details key={schema.ontology_id} className="border rounded p-2"><summary>{schema.ontology_id}</summary>
++      {schemas.map(schema=><details key={schema.ontology_id} open={defaultExpanded} className="border rounded p-2"><summary className="cursor-pointer font-medium text-sm">{schema.ontology_id} · 主键配置</summary>
+         {Object.values(schema.classes).map(cls=><div key={cls.uri} className="mt-2">
+-          <div className="text-sm font-medium">{label(cls)} <span className="text-xs break-all">{cls.uri}</span></div>
+-          {validAttributes(schema,cls).map(a=><label key={a.uri} className="flex items-center gap-2 text-sm">
+-            <Checkbox disabled={disabled} checked={!!rules.find(r=>r.ontology_id===schema.ontology_id&&r.class_uri===cls.uri)?.key_attributes.includes(a.uri)} onCheckedChange={v=>toggle(schema,cls.uri,a.uri,v===true)}/>{label(a)} <span className="text-xs break-all">{a.uri}</span>
+-          </label>)}
++          <div className="text-sm font-medium">{label(cls)} <span className="text-xs text-muted-foreground break-all">{cls.uri}</span></div>
++          <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1 pl-2">
++            {validAttributes(schema,cls).map(a=><label key={a.uri} className="flex items-center gap-1.5 text-sm cursor-pointer">
++              <Checkbox disabled={disabled} checked={!!rules.find(r=>r.ontology_id===schema.ontology_id&&r.class_uri===cls.uri)?.key_attributes.includes(a.uri)} onCheckedChange={v=>toggle(schema,cls.uri,a.uri,v===true)}/>{label(a)}
++            </label>)}
++          </div>
+         </div>)}
+       </details>)}
+     </div>
+     <div className="flex flex-wrap gap-2">
+       <Button size="sm" disabled={disabled} onClick={()=>void run(preview)}>预览当前完整结果</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!schemas.length} onClick={()=>void run(saveDefaultRules)}>保存为默认主键</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('json'))}>下载 JSON</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('ttl'))}>下载 TTL</Button>
+-      <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(openGraph)}>查看本体图谱</Button>
+-      <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>{setRules([]);setResult(null)}}>清空身份规则</Button>
++      <Button size="sm" variant="secondary" disabled={disabled||!result} onClick={()=>void run(openGraph)}>查看本体图谱</Button>
++      <Button size="sm" variant="ghost" disabled={disabled} onClick={()=>{setRules([]);setResult(null)}}>清空本次规则</Button>
+     </div>
+     {error&&<p role="alert" className="text-sm text-destructive whitespace-pre-wrap break-all">{error}</p>}
++    {notice&&<p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
+     {result&&<>
+-      <p className="text-sm">覆盖 {result.coverage.extracted_chunks}/{result.coverage.total_chunks} 块，明确跳过 {result.coverage.skipped_chunks} · 实例 {result.entities.length} · 关系 {result.relations.length} · 多值/功能关系冲突 {result.conflicts.length} · 消歧候选 {result.disambiguation_candidates.length}</p>
++      <p className="text-sm font-medium">覆盖 {result.coverage.extracted_chunks}/{result.coverage.total_chunks} 块，明确跳过 {result.coverage.skipped_chunks} · 实例 {result.entities.length} · 关系 {result.relations.length} · 多值/功能关系冲突 {result.conflicts.length} · 消歧候选 {result.disambiguation_candidates.length}</p>
+       <p className="text-xs break-all text-muted-foreground">预览快照 {result.snapshot_id}；下载时服务器复核，发生变化必须重新预览。</p>
+       <Table><TableHeader><TableRow><TableHead>实例</TableHead><TableHead>属性及证据</TableHead></TableRow></TableHeader><TableBody>
+         {result.entities.slice(entityPage*entitySize,(entityPage+1)*entitySize).map(e=><TableRow key={e.id}>
+-          <TableCell className="align-top break-all"><div>{e.name}</div><div className="text-xs">{e.ontology_id} · {local(e.class_uri)} · {e.identity_status} · {e.mentions.length} 次提及</div><EvidenceList items={e.evidence}/></TableCell>
++          <TableCell className="align-top break-all"><div>{e.name}</div><div className="text-xs text-muted-foreground">{e.ontology_id} · {local(e.class_uri)} · {e.identity_status} · {e.mentions.length} 次提及</div><EvidenceList items={e.evidence}/></TableCell>
+           <TableCell>{e.attributes.map(a=><div key={a.uri} className="mb-2 break-all"><strong className="text-sm">{local(a.uri)}{a.multiple_values?'（多值保留）':''}</strong>
+             {a.values.map((v,i)=><div key={i} className="text-sm">{String(v.value)} {v.unit??''}<EvidenceList items={v.evidence}/></div>)}
+           </div>)}</TableCell>
+@@ -112,8 +134,12 @@
+         {result.relations.slice(relationPage*relationSize,(relationPage+1)*relationSize).map(r=><TableRow key={r.id}><TableCell className="break-all">{names.get(r.source)} → {local(r.uri)} → {names.get(r.target)}</TableCell><TableCell><EvidenceList items={r.evidence}/></TableCell></TableRow>)}
+       </TableBody></Table>
+       <PaginationControls compact currentPage={relationPage+1} totalPages={Math.max(1,Math.ceil(result.relations.length/relationSize))} pageSize={relationSize} totalCount={result.relations.length} isLoading={disabled} onPageChange={p=>setRelationPage(p-1)} onPageSizeChange={size=>{setRelationSize(size);setRelationPage(0)}}/>
+-      <details><summary>多值及功能关系冲突（前50项，完整结果在JSON）</summary>{result.conflicts.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{names.get(c.entity_id)} · {local(c.uri)} · {c.kind}</p>)}</details>
+-      <details><summary>同名消歧候选（前50项，暂不自动合并）</summary>{result.disambiguation_candidates.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{c.ontology_id} · {local(c.class_uri)} · {c.name_hint} · {c.candidate_ids.length} 个不同实例</p>)}</details>
++      <details><summary className="cursor-pointer text-sm">多值及功能关系冲突（前50项，完整结果在JSON）</summary>{result.conflicts.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{names.get(c.entity_id)} · {local(c.uri)} · {c.kind}</p>)}</details>
++      <details><summary className="cursor-pointer text-sm">同名消歧候选（前50项，暂不自动合并）</summary>{result.disambiguation_candidates.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{c.ontology_id} · {local(c.class_uri)} · {c.name_hint} · {c.candidate_ids.length} 个不同实例</p>)}</details>
+     </>}
+-  </details>
++  </>
++  if (defaultExpanded) {
++    return <section className="rounded border p-3 space-y-3"><h3 className="font-medium">文档级归并与最终导出</h3>{body}</section>
++  }
++  return <details className="rounded border p-3 space-y-3"><summary className="font-medium cursor-pointer">文档级归并与最终导出</summary>{body}</details>
+ }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/OntologyStudio.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/OntologyStudio.tsx
+new file mode 100644
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/OntologyStudio.tsx
+@@ -0,0 +1,43 @@
++import { useState } from 'react'
++import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/Card'
++import Button from '@/components/ui/Button'
++import { OntologyCatalogPanel } from '@/components/documents/OntologyCatalogDialog'
++import { OntologyProfilePanel } from '@/components/documents/OntologyProfileDialog'
++
++export default function OntologyStudio() {
++  const [section, setSection] = useState<'catalog' | 'profiles'>('catalog')
++
++  return (
++    <Card className="!rounded-none flex flex-col h-full min-h-0 overflow-hidden">
++      <CardHeader className="py-3 px-6 border-b">
++        <div className="flex flex-wrap items-center justify-between gap-3">
++          <div>
++            <CardTitle className="text-lg">本体与抽取预设</CardTitle>
++            <CardDescription>
++              第 1 步上传并管理 OWL/TTL 本体；第 2 步可按需配置业务抽取预设与正负示例（无预设也可直接按本体抽取）。
++            </CardDescription>
++          </div>
++          <div className="flex gap-2">
++            <Button
++              size="sm"
++              variant={section === 'catalog' ? 'default' : 'outline'}
++              onClick={() => setSection('catalog')}
++            >
++              本体管理（TTL）
++            </Button>
++            <Button
++              size="sm"
++              variant={section === 'profiles' ? 'default' : 'outline'}
++              onClick={() => setSection('profiles')}
++            >
++              抽取预设（可选增强）
++            </Button>
++          </div>
++        </div>
++      </CardHeader>
++      <CardContent className="flex-1 min-h-0 overflow-y-auto p-6">
++        {section === 'catalog' ? <OntologyCatalogPanel active /> : <OntologyProfilePanel active />}
++      </CardContent>
++    </Card>
++  )
++}
