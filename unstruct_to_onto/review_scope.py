@@ -124,7 +124,10 @@ def proposal(ontology_result, profile_result, profiles, schemas, config):
     if config["mode"] == "profile_default":
         return default_assignment(schemas, config, origin="automatic_default")
     if config["mode"] in ("hybrid", "ontology", "subset") and automatic:
-        return freeze_assignment(automatic, schemas, origin="automatic_ontology")
+        assignment = freeze_assignment(automatic, schemas, origin="automatic_ontology")
+        if config["mode"] == "subset":
+            assignment["extraction_instruction"] = config.get("default_prompt", "")
+        return assignment
     return None
 
 
