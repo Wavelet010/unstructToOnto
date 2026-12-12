@@ -1,5 +1,25 @@
 # 阶段交付记录
 
+## 2026-12-12 PR #1 本地部署完成（新镜像、Ollama 联通与运行态页面验收）
+
+- **镜像与容器**：宿主 PowerShell 成功执行 `deploy/windows-local.ps1`，基于当前工作树完成 `Dockerfile.windows-local` 全部 17 个构建步骤；离线依赖导入检查（FastAPI、FAISS、NumPy、PyParsing、RDFLib 7.6.0、LightRAG 与适配层）通过。生成镜像 `unstruct-to-onto:windows-local`（manifest list `sha256:5a1228dbbda4481811bf567633e3110b9fe381cca9d9f1c8a6203351fa5d8387`），新容器 `deploy-lightrag-1` / `7e186d6a89db` 已替换旧容器并保持 `9623:9621` 映射。
+- **模型联通**：首次启动停在 Embedding 初始化，原因是 Ollama 桌面端的 `Expose Ollama to the network` 关闭，容器无法访问 `host.docker.internal:11434`。经用户明确授权后开启该设置；容器随后完成 `qwen3:8b` 与 `bge-m3:latest` 配置初始化、载入现有持久化数据并输出 `Application startup complete`。
+- **运行态验证**：`http://127.0.0.1:9623/health` 返回 `status=healthy`；WebUI 已从旧资源 `index-B4Yswkdn.js` 切换为 PR #1 构建产物 `index-BAR29sU8.js`。浏览器实际加载“文档 / 本体与预设 / 知识图谱 / API”页面且控制台无错误；OpenAPI 注册 55 个 `/ontology/` 路径，包含文档 chunks、rechunk、source-range、strategy、逐块 extraction queue/status/history、review job 与 chunk edit 等 PR #1 工作流接口。
+- **页面验收边界**：已从现有文档列表打开“文档本体抽取工作台”，弹窗正常呈现；当前持久化数据没有活动本体，页面按预期提示先上传 TTL，因此本轮未创建审核任务，也未执行真实模型抽取、证据导出或融合入库。现有文档与数据卷未删除、未重置。
+- **安全说明**：LightRAG 对宿主仍由 Compose 的 `BIND_HOST=127.0.0.1` 限制为本机访问；Ollama 网络暴露开关已开启以供 Docker 访问，若机器处于不可信局域网，应额外用主机防火墙限制 11434，或在停止本部署后关闭该开关。
+
+## 2026-12-08 PR #1 本地续部署（0017 冲突修复，真实启动受沙箱权限阻塞）
+
+- **状态与 PR 核对**：主仓库仍在 `codex/document-chunk-workflow`，基线 HEAD 为 `df941778e8d8e54214b7e04517056d2b89177856`。修复前通过 GitHub PR #1 的 head `17891ed39921771526befdfc4fbd422920483f58` 逐文件核对，25 个变更文件本地 Git blob 全部一致，确认此前 PR 补丁已完整落到主仓库工作树。未重置、覆盖或清理既有修改。
+- **0017/0018 修复与依赖**：确认 0018 已完整应用；0017 普通检查失败源于补丁文件与工作树的空白/换行格式差异，`--ignore-space-change` 检查通过，0016 重放态与当前两个页面内容一致。以最小补丁补入 0017：更新 `OntologyReviewDialog.tsx`、`OntologyExtractionPanel.tsx`，新增 `OntologyDocumentLayoutPanel.tsx`。从固定子模块提交顺序重放 0001–0018 后，29 个补丁目标文件与当前子模块 Git blob 全部一致；0017、0018 反向检查均通过。
+- **前端真实构建**：`npx tsc --noEmit` 通过；`npm run build` 通过，Vite 8.3.5 转换 5377 个模块，生成 `index-BAR29sU8.js` 并写入原 LightRAG `lightrag/api/webui`。仅有 Vite 对未来 native config loader 的兼容警告，无 TypeScript 或构建错误。
+- **本地回归**：短临时路径、UTF-8 与 Git longpaths 环境下，`tests/test_patch_chain.py` 为 4 passed；`tests/test_offline_packaging.py -k 'not deployment_shell_syntax_and_missing_config'` 为 4 passed、1 deselected。完整 `pytest tests` 未通过收集：系统 Python 缺 FAISS，项目 `.venv` 缺 pytest/Pydantic/FastAPI/RDFLib；vendored RDFLib 7.6.0 可用，但系统 Pydantic 仍为 1.10.26。尝试向 `.venv` 安装依赖被代理/沙箱套接字权限阻断，未将未执行测试记为通过。
+- **宿主与沙箱区分**：Docker Desktop 图形界面显示 Linux Engine 正在运行，`deploy` compose 组在运行，另一个 `lightrag onto windows` 单容器已停止；Docker named pipe 实际存在。但 Codex 终端访问 named pipe、WSL、127.0.0.1 端口均返回 Access denied/WinError 10013。原 Windows 脚本实际执行停在 `docker info`，错误为 `Docker Desktop Linux Engine is not available to this terminal`。这是 Codex 沙箱 ACL，不是宿主 Docker 未启动。
+- **现网与模型状态**：宿主 Chrome 中 `http://127.0.0.1:9623/webui/#/` 可访问且原文档数据仍在；刷新后加载旧资源 `index-B4Yswkdn.js`，与本轮新产物不同，因此不能称本轮镜像已部署。Ollama 宿主应用当前未运行；自动启动需要宿主应用授权且等待超时。未启动停止容器、未修改 `.env`、未删除卷或持久化数据。
+- **可复现性问题**：主仓库 gitlink 为本地快照提交 `cfb52d20c4e703392b4674608bef8fe2bf6a3a51`，而既有构建说明/补丁基线指向上游 `47f67ae9dd9c20542e4fb772cf8779b953c25c3a`；PR 说明及 GitHub 读取均表明 `cfb52d20...` 远端不可获取。当前机器可继续使用本地快照与基础镜像 tar，但全新 clone 不能仅靠 gitlink 复现，需后续将 gitlink 指向可访问的固定上游提交或发布可审查的镜像/源码快照；本轮未擅自改动 gitlink。
+- **下一步入口**：在宿主终端先启动 Ollama 并确认 `qwen3:8b`、`bge-m3:latest`，再执行 `powershell -ExecutionPolicy Bypass -File .\deploy\windows-local.ps1`；成功后核对 9623 页面加载 `index-BAR29sU8.js`，在容器内执行完整 pytest，并进行上传→解析→六策略分块→匹配审核→逐块抽取→证据/导出端到端验收。
+- **复用反思**：本轮只修复既有补丁链和部署，不新增解析、分块、模型队列或 UI 基础设施；前端继续复用原 LightRAG 组件与输出目录，后端继续复用既有适配测试和 vendored RDFLib。
+
 ## 2026-12-06 本地容器实测与契约验收（P0/P1/P2）
 
 - **容器内 Pydantic 2 + FAISS + FastAPI 契约验收发现并修复 1 处真实缺陷**：`profile_registry.py::migrate_draft` 调用 `OntologyRegistry._view` 时多传了 `db` 参数导致 `TypeError`；已修正为 `self.ontologies._view(self.ontologies._record(db, oid, row["version"]))` 并重新构建镜像。
