@@ -79,6 +79,19 @@ async def rechunk_recipes(rag,row,doc,fp,request):
     result=[]
     last=-1
     covered=0
+
+    def restore_gap(start, end):
+        # S may omit headings or text between native sections. Preserve those
+        # exact source ranges instead of rejecting the whole document.
+        while start < end:
+            stop = min(end, start + MAX_TEXT)
+            while len(rag.tokenizer.encode(text[start:stop])) > size and stop > start + 1:
+                stop = start + (stop-start)//2
+            if text[start:stop].strip():
+                result.append(range_recipe(row,fp,start,stop,rag,
+                    {"chunking_strategy":strategy}))
+            start=stop
+
     for chunk in chunks:
         content=chunk["content"]
         span=chunk.get("_source_span") or {}
@@ -89,12 +102,18 @@ async def rechunk_recipes(rag,row,doc,fp,request):
                 raise InvalidProfile("Native chunk has no unambiguous exact source span; use another strategy or manual range")
             b=a+len(content)
         if a>covered and text[covered:a].strip():
-            raise InvalidProfile("Native strategy omitted source text; use another strategy or manual range")
+            if strategy != "S":
+                raise InvalidProfile("Native strategy omitted source text; use another strategy or manual range")
+            restore_gap(covered,a)
         last=a
         covered=max(covered,b)
         meta={k:chunk[k] for k in ("heading","heading_breadcrumb","section_id","parent_section_id","event_part","event_parts") if k in chunk}
         meta["chunking_strategy"]=strategy
         result.append(range_recipe(row,fp,a,b,rag,meta))
     if text[covered:].strip():
-        raise InvalidProfile("Native strategy omitted trailing source text")
+        if strategy != "S":
+            raise InvalidProfile("Native strategy omitted trailing source text")
+        restore_gap(covered,len(text))
+    if len(result)>5000:
+        raise InvalidProfile("Rechunk must produce at most 5000 chunks")
     return result
