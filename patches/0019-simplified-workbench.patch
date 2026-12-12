@@ -415,7 +415,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 +                <div className="flex gap-2 items-center justify-between"><h3 className="font-medium">{mode==='subset'?'本体子集':'匹配的预设'}</h3>
 +                  {mode==='subset'?<Button size="sm" disabled={!canEdit} onClick={editSelection}>编辑</Button>:
 +                    <Select disabled={!canEdit} value="" onValueChange={v=>void run(async()=>{
-+                      if(v==='__subset'){if(current.review.candidates?.ontology.candidates.some(c=>c.above_threshold)){await act('ontology')}else{editSelection()}}
++                      if(v==='__subset'){try{await act('ontology')}catch(e){if(errorMessage(e).includes('No usable ontology candidates')){setDraft([])}else{throw e}}}
 +                      else if(v==='__full')await act('default')
 +                      else {const p=activeProfiles.find(p=>p.profile_id===v);if(p)await act('profile',{profile:ref(p)})}
 +                    })}><SelectTrigger className="w-48"><SelectValue placeholder="切换"/></SelectTrigger><SelectContent>{activeProfiles.map(p=><SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name}</SelectItem>)}<SelectItem value="__subset">匹配本体子集</SelectItem><SelectItem value="__full">全本体匹配</SelectItem></SelectContent></Select>}
