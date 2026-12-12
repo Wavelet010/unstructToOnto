@@ -180,3 +180,16 @@ def test_subset_mode_allows_manual_scope_not_profile(two_chunks):
         action(client,s,"c1",1,"profile",status=422,profile=profile_ref(p))
         changed=action(client,s,"c1",1,"custom",selections=p["config"]["ontologies"])
         assert changed["assignment"]["origin"]=="manual_custom"
+
+
+def test_subset_default_prompt_and_explicit_rematch(two_chunks):
+    pytest.importorskip("faiss")
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        upload(client)
+        s=start(client,mode="subset",default_prompt="仅抽取原文事实")
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0))}))[0]
+        assert r["assignment"]["extraction_instruction"]=="仅抽取原文事实"
+        action(client,s,"c1",1,"confirm")
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",2)),"replace_existing":True}))[0]
+        assert r["state"]=="draft" and r["revision"]==3
