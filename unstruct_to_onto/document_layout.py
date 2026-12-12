@@ -1,4 +1,5 @@
 """Document-first layout overlay using native parsed source and chunkers."""
+import re
 from .chunks import prepared_snapshot, DocumentNotReady
 from .profile_validation import InvalidProfile
 from .manual_chunks import BASIS, MAX_TEXT
@@ -98,14 +99,27 @@ async def rechunk_recipes(rag,row,doc,fp,request):
         a,b=span.get("start"),span.get("end")
         if not (type(a) is int and type(b) is int and 0<=a<b<=len(text) and text[a:b]==content and a>last):
             a=text.find(content,last+1)
-            if not content or a<0 or text.find(content,a+1)>=0:
+            if strategy=="S" and content and a<0:
+                # S fallback rejoins paragraphs/sentences with normalized
+                # whitespace. Match the actual source, never the rebuilt text.
+                pattern=r"\s+".join(re.escape(part) for part in content.split())
+                found=re.compile(pattern).search(text,last+1) if pattern else None
+                if found:
+                    a,b=found.span()
+            elif a>=0:
+                b=a+len(content)
+            if not content or a<0 or (strategy!="S" and text.find(content,a+1)>=0):
                 raise InvalidProfile("Native chunk has no unambiguous exact source span; use another strategy or manual range")
-            b=a+len(content)
+        last=a
         if a>covered and text[covered:a].strip():
             if strategy != "S":
                 raise InvalidProfile("Native strategy omitted source text; use another strategy or manual range")
-            restore_gap(covered,a)
-        last=a
+            # Prefer putting a heading back with its following body. If the
+            # source gap is too large, emit bounded source-only ranges.
+            if b-covered<=MAX_TEXT and len(rag.tokenizer.encode(text[covered:b]))<=size:
+                a=covered
+            else:
+                restore_gap(covered,a)
         covered=max(covered,b)
         meta={k:chunk[k] for k in ("heading","heading_breadcrumb","section_id","parent_section_id","event_part","event_parts") if k in chunk}
         meta["chunking_strategy"]=strategy
