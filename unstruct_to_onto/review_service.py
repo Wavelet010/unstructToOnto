@@ -318,6 +318,15 @@ class ReviewService:
             record["state"] = "draft"
         elif action == "ontology":
             candidates = record["candidates"]
+            if mode == "profile_default" and (not candidates or
+                    candidates["ontology"].get("selection_status") == "not_requested"):
+                config = session["config"]
+                ontology = await self.ontology_index.match(schemas,
+                    match_query_text(rows[0], config.get("use_heading_context", False)),
+                    config["ontology_top_k"], config["ontology_threshold"])
+                candidates = {**(candidates or {"profiles": {"candidates": []}, "eligible_profiles": []}),
+                              "ontology": ontology}
+                record["candidates"] = candidates
             if not candidates:
                 raise ReviewConflict("Match the chunk before adopting ontology candidates")
             selections = auto_selections(candidates["ontology"], mapped)
