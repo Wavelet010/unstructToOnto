@@ -248,8 +248,8 @@ class ReviewService:
         session, rows, records = await self.load(review_id, ids)
         for item, record in zip(request.chunks, records):
             self.check_revision(record, item.expected_revision)
-            if record["state"] in ("confirmed", "skipped") or (
-                    record["assignment"] and record["assignment"]["origin"].startswith("manual")):
+            if not request.replace_existing and (record["state"] in ("confirmed", "skipped") or (
+                    record["assignment"] and record["assignment"]["origin"].startswith("manual"))):
                 raise ReviewConflict("Reset the manual or confirmed decision before rematching")
         config = session["config"]
         mode=config["mode"]
@@ -318,6 +318,15 @@ class ReviewService:
             record["state"] = "draft"
         elif action == "ontology":
             candidates = record["candidates"]
+            if mode == "profile_default" and (not candidates or
+                    candidates["ontology"].get("selection_status") == "not_requested"):
+                config = session["config"]
+                ontology = await self.ontology_index.match(schemas,
+                    match_query_text(rows[0], config.get("use_heading_context", False)),
+                    config["ontology_top_k"], config["ontology_threshold"])
+                candidates = {**(candidates or {"profiles": {"candidates": []}, "eligible_profiles": []}),
+                              "ontology": ontology}
+                record["candidates"] = candidates
             if not candidates:
                 raise ReviewConflict("Match the chunk before adopting ontology candidates")
             selections = auto_selections(candidates["ontology"], mapped)
@@ -357,6 +366,8 @@ class ReviewService:
             if not record["locked"]:
                 raise ReviewConflict("Chunk is not locked")
             record["locked"] = False
+        if action in ("custom", "ontology") and mode in ("subset", "profile_default"):
+            record["assignment"]["extraction_instruction"] = session["config"].get("default_prompt", "")
         record["source_fingerprint"] = chunk_fingerprint(rows[0])
         await self.assert_source(session, rows)
         saved = await self.call("save", review_id, [(request.expected_revision, record, action == "unlock")],

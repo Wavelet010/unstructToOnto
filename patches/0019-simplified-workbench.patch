@@ -1,0 +1,479 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useState } from 'react'
++import { useEffect, useRef, useState } from 'react'
+ import Button from '@/components/ui/Button'
+ import Checkbox from '@/components/ui/Checkbox'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -9,9 +9,7 @@
+ import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ import OntologyExtractionPanel, { type ExtractionStatus, type Span } from './OntologyExtractionPanel'
+ import OntologyFusionPanel from './OntologyFusionPanel'
+-import OntologyScopeEditor, { type Scope, type Selection, type Definition } from './OntologyScopeEditor'
+-import OntologyJobPanel from './OntologyJobPanel'
+-import OntologyChunkEditPanel from './OntologyChunkEditPanel'
++import { validAttributes, validRelation, label as schemaLabel, type Scope, type Selection, type Definition } from './OntologyScopeEditor'
+ import OntologyDocumentLayoutPanel from './OntologyDocumentLayoutPanel'
+ import Textarea from '@/components/ui/Textarea'
+ 
+@@ -22,17 +20,17 @@
+ type Session = { review_id: string; scope: Scope[]; strategy_revision?: number; chunk_strategy?: { strategy: string; chunk_token_size: number; overlap: number }; config: { mode: string; default_prompt?: string; ontology_threshold?: number; profile_threshold?: number; use_heading_context?: boolean }; created_at: string; clone_summary?: { layout_cloned: boolean; skipped_cloned: number; draft_cloned: number; reset_to_pending: number } }
+ type Candidate = { rank: number; uri: string; ontology_id: string; element_type: string; score: number; above_threshold: boolean; embedding_text: string }
+ type ProfileCandidate = Ref & { name: string; rank: number; score: number; above_threshold: boolean; components: Record<string, number | null> }
+-type Assignment = { origin: string; profile: Ref | null; selections: Selection[]; extraction_instruction: string; excluded_examples: { id: string; reason: string }[] }
++type Assignment = { origin: string; profile: Ref | null; selections: Selection[]; extraction_instruction: string; exclusion_instruction?:string; excluded_examples: { id: string; reason: string }[] }
+ type Review = { chunk_id: string; revision: number; state: 'pending' | 'draft' | 'confirmed' | 'skipped'; locked: boolean; assignment: Assignment | null; candidates: { ontology: { candidates: Candidate[] }; profiles: { candidates: ProfileCandidate[] } } | null }
+ type Row = { chunk: { chunk_id: string; content: string; chunk_order_index?: number; heading_breadcrumb?: string; sidecar?: unknown; parsed_source_span?: { start: number; end: number } }; review: Review }
+ type Page = { total: number; layout_revision?: number; chunks: Row[] }
+ type Mode = 'full' | 'subset' | 'profile_default'
+ type Step = 'prepare' | 'review' | 'extract' | 'export'
+-const modes: { value: Mode; label: string }[] = [{ value: 'full', label: '1. 全本体直接抽取' }, { value: 'subset', label: '2. 分块匹配本体子集' }, { value: 'profile_default', label: '3. 分块匹配预设（未命中使用默认预设）' }]
++const modes: { value: Mode; label: string }[] = [{ value: 'full', label: '1. 全本体直接抽取' }, { value: 'subset', label: '2. 分块匹配本体子集' }, { value: 'profile_default', label: '3. 分块匹配预设' }]
+ type Progress = Record<string,{state:string;phase:string|null;error:string|null}>
+ const labels:Record<string,string>={succeeded:'已完成',failed:'失败',stale:'已失效',abandoned:'已放弃',skipped:'已跳过'}
+ const progressLabel=(p:Progress[string]|undefined)=>!p?'未提交':p.state==='running'?(p.phase==='queued'?'排队中':'模型队列 / 抽取中'):(labels[p.state]??p.state)
+-const statuses = { pending: '待匹配/待选择', draft: '待确认', confirmed: '已确认', skipped: '已跳过' }
++const DEFAULT_PROMPT = '依据所选本体定义，仅抽取原文明确支持的实体、属性及关系，保留原文证据；不要推测未出现的事实。'
+ const enc = encodeURIComponent
+ 
+ const local = (uri: string) => uri.split(/[#/]/).pop() || uri
+@@ -83,7 +81,8 @@
+   const setOpenState = (v: boolean) => { setInternalOpen(v); onExternalOpenChange?.(v) }
+   const [step, setStep] = useState<Step>('review')
+   const [busy, setBusy] = useState(false)
+-  const [jobActive, setJobActive] = useState(false)
++  const running = useRef(false)
++  const [jobActive,setJobActive]=useState(false)
+   const [error, setError] = useState('')
+   const [notice, setNotice] = useState('')
+   const [catalog, setCatalog] = useState<SchemaSummary[]>([])
+@@ -92,7 +91,7 @@
+   const [session, setSession] = useState<Session | null>(null)
+   const [scopeIds, setScopeIds] = useState<string[]>([])
+   const [mode, setMode] = useState<Mode>('full')
+-  const [defaultPrompt,setDefaultPrompt]=useState('')
++  const [defaultPrompt,setDefaultPrompt]=useState(DEFAULT_PROMPT)
+   const [progress,setProgress]=useState<Progress>({})
+   const [ontologyThreshold, setOntologyThreshold] = useState(0.3)
+   const [profileThreshold, setProfileThreshold] = useState(0.3)
+@@ -102,27 +101,25 @@
+   const [page, setPage] = useState<Page>({ total: 0, chunks: [] })
+   const [pageNo, setPageNo] = useState(1)
+   const [pageSize, setPageSize] = useState(10)
+-  const [stateFilter, setStateFilter] = useState<'all' | 'pending' | 'draft' | 'confirmed' | 'skipped'>('all')
+   const [focused, setFocused] = useState('')
+   const [checked, setChecked] = useState<string[]>([])
+-  const [preset, setPreset] = useState('')
+   const [draft, setDraft] = useState<Selection[] | null>(null)
+-  const [keepProfile, setKeepProfile] = useState(false)
++  const [viewPreset, setViewPreset] = useState(false)
+   const [highlightSpans, setHighlightSpans] = useState<Span[]>([])
+   const [highlightLabel, setHighlightLabel] = useState('')
+   const [extStatus, setExtStatus] = useState<ExtractionStatus | null>(null)
+   const docPath = '/ontology/documents/' + enc(docId) + '/reviews'
+   const path = (s: Session) => '/ontology/reviews/' + enc(s.review_id)
+-  const visibleRows = stateFilter === 'all' ? page.chunks : page.chunks.filter(r => r.review.state === stateFilter)
++  const visibleRows = page.chunks
+   const current = page.chunks.find(r => r.chunk.chunk_id === focused)
+   const activeProfiles = profiles.filter(p => eligible(p, session?.scope ?? catalog.filter(s => scopeIds.includes(s.ontology_id))))
+-  const chosen = activeProfiles.find(p => p.profile_id === preset)
+   const toggle = (xs: string[], value: string, yes: boolean) => yes ? Array.from(new Set([...xs, value])) : xs.filter(x => x !== value)
+ 
+   async function run(fn: () => Promise<unknown>) {
+-    if (busy) return
++    if (running.current) return
++    running.current=true
+     setBusy(true); setError(''); setNotice('')
+-    try { await fn() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
++    try { await fn() } catch (e) { setError(errorMessage(e)) } finally { running.current=false; setBusy(false) }
+   }
+   async function loadCatalog() {
+     const [c, p, s] = await Promise.all([
+@@ -135,7 +132,7 @@
+   }
+   async function loadPage(s: Session, n: number, size: number, preserve = '') {
+     const result = await request<Page>('GET', path(s) + '/chunks?offset=' + ((n - 1) * size) + '&limit=' + size)
+-    setPage(result); setPageNo(n); setPageSize(size); setChecked([]); setDraft(null); setHighlightSpans([]); setHighlightLabel('')
++    setPage(result); setPageNo(n); setPageSize(size); setChecked([]); setDraft(null); setViewPreset(false); setHighlightSpans([]); setHighlightLabel('')
+     setFocused(result.chunks.some(r => r.chunk.chunk_id === preserve) ? preserve : result.chunks[0]?.chunk.chunk_id ?? '')
+     return result
+   }
+@@ -147,13 +144,13 @@
+     } catch { return null }
+   }
+   async function selectSession(s: Session) {
+-    setSession(null); setSchemas([]); setPage({ total: 0, chunks: [] }); setStateFilter('all'); setExtStatus(null)
++    setSession(null); setSchemas([]); setPage({ total: 0, chunks: [] }); setExtStatus(null)
+     const [defs, st] = await Promise.all([
+       Promise.all(s.scope.map(o => request<Schema>('GET', '/ontology/schemas/' + enc(o.ontology_id) + '?version=' + enc(o.version)))),
+       refreshExtStatus(s)
+     ])
+     await loadPage(s, 1, pageSize)
+-    setSchemas(defs); setSession(s); setPreset(''); setDefaultPrompt(s.config.default_prompt??'')
++    setSchemas(defs); setSession(s); setViewPreset(false); setDefaultPrompt(s.config.default_prompt||DEFAULT_PROMPT)
+     setMode(modes.some(m=>m.value===s.config.mode)?s.config.mode as Mode:'full')
+     setOntologyThreshold(s.config.ontology_threshold??0.3);setProfileThreshold(s.config.profile_threshold??0.3);setUseHeadingContext(s.config.use_heading_context??true)
+     // Smart default step based on actual progress
+@@ -181,7 +178,7 @@
+     const s = await request<Session>('POST', docPath, {
+       ontology_ids: scopeIds,
+       mode:'full',
+-      default_prompt:'',
++      default_prompt:DEFAULT_PROMPT,
+       fixed_profile: null,
+       ontology_threshold: ontologyThreshold,
+       profile_threshold: profileThreshold,
+@@ -201,20 +198,21 @@
+   async function reload() {
+     await loadCatalog()
+     if (session) {
+-      await loadPage(session, pageNo, pageSize, focused)
+-      await refreshExtStatus(session)
++      const latest=await request<Session>('GET',path(session));setSession(latest)
++      await loadPage(latest, pageNo, pageSize, focused)
++      await refreshExtStatus(latest)
+     }
+   }
+   useEffect(()=>{
+-    if (!session?.review_id || !open) {setProgress({});return}
++    if (!session?.review_id || !open) {setProgress({});setJobActive(false);return}
+     const rid=session.review_id
+     let active=true,inFlight=false
+     async function poll(){
+       if(inFlight)return
+       inFlight=true
+       try{
+-        const [p,st]=await Promise.all([request<Progress>('GET','/ontology/reviews/'+enc(rid)+'/chunk-progress'),request<ExtractionStatus>('GET','/ontology/reviews/'+enc(rid)+'/extraction-status')])
+-        if(active){setProgress(p);setExtStatus(st)}
++        const [p,st,jobs]=await Promise.all([request<Progress>('GET','/ontology/reviews/'+enc(rid)+'/chunk-progress'),request<ExtractionStatus>('GET','/ontology/reviews/'+enc(rid)+'/extraction-status'),request<{state:string}[]>('GET','/ontology/reviews/'+enc(rid)+'/jobs')])
++        if(active){setProgress(p);setExtStatus(st);setJobActive(jobs.some(j=>['queued','running','cancel_requested'].includes(j.state)))}
+       }catch(e){if(active)setError(errorMessage(e))}
+       finally{inFlight=false}
+     }
+@@ -222,100 +220,129 @@
+     const timer=window.setInterval(()=>void poll(),2500)
+     return ()=>{active=false;window.clearInterval(timer)}
+   },[session?.review_id,open])
++  const strategyBody=()=>({mode,default_prompt:defaultPrompt,ontology_threshold:ontologyThreshold,
++    profile_threshold:profileThreshold,use_heading_context:useHeadingContext,
++    expected_layout_revision:page.layout_revision??0,expected_strategy_revision:session?.strategy_revision??0})
++  const sameStrategy=()=>!!session&&session.config.mode===mode&&
++    (session.config.default_prompt??'')===defaultPrompt&&(session.config.ontology_threshold??0.3)===ontologyThreshold&&
++    (session.config.profile_threshold??0.3)===profileThreshold&&!!session.config.use_heading_context===useHeadingContext
++  async function persistStrategy(){
++    if(!session)throw new Error('未选择文档')
++    if(jobActive)throw new Error('文档后台任务正在运行，请等待完成后再修改策略')
++    const next=await request<Session>('PUT',path(session)+'/strategy',strategyBody())
++    setSession(next)
++    return next
++  }
++  async function allPages(s:Session,fn:(rows:Row[])=>Promise<void>){
++    for(let offset=0;;offset+=100){
++      const p=await request<Page>('GET',path(s)+'/chunks?offset='+offset+'&limit=100')
++      if(p.layout_revision!==page.layout_revision)throw new Error('分块布局已变化，请刷新后重试')
++      await fn(p.chunks)
++      if(offset+p.chunks.length>=p.total)break
++    }
++  }
++  async function matchAll(){
++    const next=await persistStrategy()
++    try{
++      await allPages(next,async rows=>{
++        for(let i=0;i<rows.length;i+=20){
++          const chunks=rows.slice(i,i+20).map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))
++          if(chunks.length)await request('POST',path(next)+'/match',{chunks,replace_existing:true})
++        }
++      })
++    }finally{await loadPage(next,pageNo,pageSize,focused);await refreshExtStatus(next)}
++  }
+   async function applyStrategy(){
+     if(!session)return
+-    if(!window.confirm('更换抽取策略将清除旧匹配和有效结果（分块不变，历史保留）。继续？'))return
+-    const next=await request<Session>('PUT',path(session)+'/strategy',{
+-      mode,default_prompt:defaultPrompt,ontology_threshold:ontologyThreshold,profile_threshold:profileThreshold,
+-      use_heading_context:useHeadingContext,expected_layout_revision:page.layout_revision??0,
+-      expected_strategy_revision:session.strategy_revision??0
+-    })
+-    setSession(next);await loadPage(next,pageNo,pageSize,focused);await loadCatalog();await refreshExtStatus(next)
++    if(jobActive)throw new Error('文档后台任务正在运行')
++    if(mode!=='full'&&!sameStrategy())throw new Error('请先匹配，再应用抽取策略')
++    const next=mode==='full'?await persistStrategy():session
++    try{
++      await allPages(next,async rows=>{
++        if(mode==='full'){
++          const missing=rows.filter(r=>r.review.assignment?.origin!=='automatic_full'||r.review.state==='skipped')
++          for(let i=0;i<missing.length;i+=20){
++            await request('POST',path(next)+'/match',{replace_existing:true,chunks:missing.slice(i,i+20).map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))})
++          }
++        }else if(rows.some(r=>!r.review.assignment||r.review.state==='skipped')){
++          throw new Error('仍有未匹配的文本块，请选择抽取范围后再应用')
++        }
++      })
++      // Apply is the only user approval. Freeze all chosen assignments now
++      // and reload the resulting revisions before entering extraction.
++      await allPages(next,async rows=>{
++        const chunks=rows.filter(r=>r.review.state==='draft').map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))
++        if(chunks.length)await request('POST',path(next)+'/batch-action',{action:'confirm',chunks})
++      })
++    }finally{await loadPage(next,pageNo,pageSize,focused);await refreshExtStatus(next)}
++    setStep('extract')
+   }
+   const canQueue=(r:Row)=>progress[r.chunk.chunk_id]?.state!=='running' && (r.review.state==='draft'||r.review.state==='confirmed'||(r.review.state==='pending'&&session?.config.mode==='full'))
+   async function enqueueRows(rows:Row[],force=false){
+     if(!session||!rows.length)return
++    if(jobActive)throw new Error('文档后台任务正在运行')
+     if(!rows.every(canQueue))throw new Error('选中块中有正在运行、未匹配或已跳过的块')
+-    for(let i=0;i<rows.length;i+=8){
+-      const chunks=rows.slice(i,i+8).map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))
+-      await request('POST',path(session)+'/extract-queue',{chunks,force,allow_partial:true})
+-    }
+-    await loadPage(session,pageNo,pageSize,focused)
+-    setProgress(await request<Progress>('GET',path(session)+'/chunk-progress'))
+-    await refreshExtStatus(session)
+-  }
+-  async function act(action: string, extra: object = {}, advanceNext = false) {
+-    if (!session || !current) return
+-    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+-    await request<Review>('PUT', path(session) + '/chunks/' + enc(current.chunk.chunk_id), { action, expected_revision: current.review.revision, ...extra })
+-    const refreshed = await loadPage(session, pageNo, pageSize, current.chunk.chunk_id)
+-    await refreshExtStatus(session)
+-    if (advanceNext) {
+-      const idx = refreshed.chunks.findIndex(r => r.chunk.chunk_id === current.chunk.chunk_id)
+-      const nextUnreviewed = refreshed.chunks.slice(idx + 1).find(r => r.review.state === 'draft' || r.review.state === 'pending')
+-        ?? refreshed.chunks.find(r => r.review.state === 'draft' || r.review.state === 'pending')
+-      if (nextUnreviewed) setFocused(nextUnreviewed.chunk.chunk_id)
++    try{
++      for(let i=0;i<rows.length;i+=8){
++        const chunks=rows.slice(i,i+8).map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))
++        await request('POST',path(session)+'/extract-queue',{chunks,force,allow_partial:true})
++      }
++    }finally{
++      // Queue preparation may persist a match or confirmation before a later
++      // reservation fails. Always reload revisions, even on partial failure.
++      await loadPage(session,pageNo,pageSize,focused)
++      setProgress(await request<Progress>('GET',path(session)+'/chunk-progress'))
++      await refreshExtStatus(session)
+     }
+   }
+-  async function batch(kind: 'match' | 'apply-profile', ids: string[]) {
+-    if (!session) return
+-    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+-    const selected = page.chunks.filter(r => ids.includes(r.chunk.chunk_id)).map(r => ({ chunk_id: r.chunk.chunk_id, expected_revision: r.review.revision }))
+-    if (kind === 'match' && selected.length > 20) throw new Error('每次最多匹配20块，请分批选择。')
+-    if (kind === 'apply-profile' && !chosen) return
+-    await request('POST', path(session) + '/' + kind, { chunks: selected, ...(kind === 'apply-profile' && chosen ? { profile: ref(chosen) } : {}) })
+-    await loadPage(session, pageNo, pageSize, focused)
+-    await refreshExtStatus(session)
++  async function act(action:string,extra:object={}){
++    if(!session||!current)return
++    if(jobActive)throw new Error('文档后台任务正在运行')
++    try{
++      await request<Review>('PUT',path(session)+'/chunks/'+enc(current.chunk.chunk_id),{action,expected_revision:current.review.revision,...extra})
++    }finally{await loadPage(session,pageNo,pageSize,current.chunk.chunk_id);await refreshExtStatus(session)}
+   }
+-  async function batchDecision(action: 'confirm' | 'skip', rows: Row[]) {
+-    if (!session || !rows.length) return
+-    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+-    const chunks = rows.map(r => ({ chunk_id: r.chunk.chunk_id, expected_revision: r.review.revision }))
+-    await request('POST', path(session) + '/batch-action', { chunks, action })
+-    setNotice(action === 'confirm' ? `已批量确认 ${chunks.length} 块` : `已批量跳过 ${chunks.length} 块`)
+-    await loadPage(session, pageNo, pageSize, focused)
+-    await refreshExtStatus(session)
++  function editSelection(){
++    setDraft(structuredClone(current?.review.assignment?.selections??[]))
+   }
+-  async function confirmAutoAll() {
+-    if (!session) return
+-    if (jobActive) throw new Error('文档任务正在执行，请取消或等待结束后再修改审核。')
+-    if (!window.confirm('一键确认整篇文档中所有「未修改的有效自动匹配建议」？手工草稿、空块与无候选块不会受影响。')) return
+-    const res = await request<{ confirmed: number; total: number }>('POST', path(session) + '/confirm-auto')
+-    setNotice(`已一键确认 ${res.confirmed} 个自动建议块（共 ${res.total} 块）`)
+-    await loadPage(session, pageNo, pageSize, focused)
+-    await refreshExtStatus(session)
++  function changeClass(schema:Schema,uri:string,yes:boolean){
++    if(!draft)return
++    const existing=draft.find(x=>x.ontology_id===schema.ontology_id)
++    const ids=toggle(existing?.classes.map(c=>c.uri)??[],uri,yes)
++    const classes=Object.values(schema.classes).filter(c=>ids.includes(c.uri)).map(c=>({uri:c.uri,attributes:validAttributes(schema,c).map(a=>a.uri)}))
++    const relations=Object.values(schema.object_properties).filter(r=>validRelation(schema,r,ids)).map(r=>r.uri)
++    setDraft([...draft.filter(x=>x.ontology_id!==schema.ontology_id),{ontology_id:schema.ontology_id,version:schema.version,classes,relations}])
+   }
+-  const editSelection = () => {
+-    setDraft(structuredClone(current?.review.assignment?.selections ?? []))
+-    setKeepProfile(!!current?.review.assignment?.profile)
++  async function saveClasses(){
++    if(!draft)return
++    // Also normalize unchanged selections to all applicable attributes and relations.
++    const selections=schemas.flatMap(schema=>{
++      const ids=draft.find(x=>x.ontology_id===schema.ontology_id)?.classes.map(c=>c.uri)??[]
++      if(!ids.length)return []
++      return [{ontology_id:schema.ontology_id,version:schema.version,
++        classes:Object.values(schema.classes).filter(c=>ids.includes(c.uri)).map(c=>({uri:c.uri,attributes:validAttributes(schema,c).map(a=>a.uri)})),
++        relations:Object.values(schema.object_properties).filter(r=>validRelation(schema,r,ids)).map(r=>r.uri)}]
++    })
++    return act('custom',{selections})
+   }
+   const chosenRows = page.chunks.filter(r => checked.includes(r.chunk.chunk_id))
+-  const confirmableChosen = chosenRows.filter(r => !r.review.locked && r.review.state === 'draft' && !!r.review.assignment)
+-  const skippableChosen = chosenRows.filter(r => !r.review.locked && r.review.state !== 'skipped')
+-  const matchable = (r: Review) => !jobActive && !r.locked && r.state !== 'confirmed' && r.state !== 'skipped' && !r.assignment?.origin.startsWith('manual')
+-  const canEdit = !!current && !current.review.locked && !busy && !jobActive
++  const canEdit=!!current&&!current.review.locked&&!busy&&!jobActive&&!Object.values(progress).some(p=>p.state==='running')&&sameStrategy()
++  const focusRow=(r:Row)=>{setFocused(r.chunk.chunk_id);setDraft(null);setViewPreset(false);setHighlightSpans([]);setHighlightLabel('')}
+   const allVisibleChecked = visibleRows.length > 0 && visibleRows.every(r => checked.includes(r.chunk.chunk_id))
+ 
+   const stepItems: { key: Step; title: string; badge?: string }[] = [
+     { key: 'prepare', title: '1. 分块', badge: `${page.total} 块` },
+-    { key: 'review', title: '2. 抽取策略', badge: extStatus ? `${extStatus.confirmed + extStatus.skipped}/${extStatus.total}` : undefined },
++    { key: 'review', title: '2. 抽取策略', badge: undefined },
+     { key: 'extract', title: '3. 抽取与证据', badge: extStatus ? `${extStatus.current_complete}/${extStatus.total}` : undefined },
+     { key: 'export', title: '4. 归并与导出', badge: extStatus && extStatus.ready && extStatus.current_missing === 0 ? '就绪' : undefined },
+   ]
+ 
+   const chunkTable = <div className="min-w-0 space-y-2">
+-    <div className="flex flex-wrap gap-1">
+-      {([['all','全部'],['pending','待匹配'],['draft','待确认'],['confirmed','已确认'],['skipped','已跳过']] as const).map(([key,lbl]) => (
+-        <Button key={key} size="sm" variant={stateFilter === key ? 'secondary' : 'outline'} onClick={() => setStateFilter(key)}>
+-          {lbl} ({key === 'all' ? page.chunks.length : page.chunks.filter(r => r.review.state === key).length})
+-        </Button>
+-      ))}
+-    </div>
+-    <Table><TableHeader><TableRow><TableHead><Checkbox disabled={busy || !visibleRows.length} checked={allVisibleChecked} onCheckedChange={v => setChecked(v === true ? Array.from(new Set([...checked, ...visibleRows.map(r => r.chunk.chunk_id)])) : checked.filter(id => !visibleRows.some(r => r.chunk.chunk_id === id)))} /></TableHead><TableHead>文本块</TableHead><TableHead>状态</TableHead></TableRow></TableHeader><TableBody>
+-    {visibleRows.map(r => <TableRow key={r.chunk.chunk_id} className={focused === r.chunk.chunk_id ? 'bg-muted' : ''}>
+-      <TableCell><Checkbox disabled={busy} checked={checked.includes(r.chunk.chunk_id)} onCheckedChange={v => setChecked(toggle(checked, r.chunk.chunk_id, v === true))} /></TableCell>
+-      <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={() => { setFocused(r.chunk.chunk_id); setDraft(null); setHighlightSpans([]); setHighlightLabel('') }}>块 {(pageNo-1)*pageSize+page.chunks.indexOf(r)+1}</Button><div className="text-xs break-all text-muted-foreground">{r.chunk.content.slice(0,70)}</div></TableCell>
+-      <TableCell className="text-xs">{statuses[r.review.state]}{r.review.locked ? ' · 锁' : ''}{r.review.assignment ? <div className="text-muted-foreground">{r.review.assignment.selections.reduce((n,s)=>n+s.classes.length,0)} 类</div> : null}{step==='extract'&&<div className="space-y-1"><p title={progress[r.chunk.chunk_id]?.error??''}>{progressLabel(progress[r.chunk.chunk_id])}</p><Button size="sm" variant="outline" disabled={busy||jobActive||!canQueue(r)} onClick={()=>void run(()=>enqueueRows([r]))}>抽取</Button></div>}</TableCell>
++    <Table><TableHeader><TableRow><TableHead>{step==='extract'&&<Checkbox disabled={busy || !visibleRows.length} checked={allVisibleChecked} onCheckedChange={v => setChecked(v === true ? Array.from(new Set([...checked, ...visibleRows.map(r => r.chunk.chunk_id)])) : checked.filter(id => !visibleRows.some(r => r.chunk.chunk_id === id)))} />}</TableHead><TableHead>文本块</TableHead>{step==='extract'&&<TableHead>抽取状态</TableHead>}</TableRow></TableHeader><TableBody>
++    {visibleRows.map(r => <TableRow key={r.chunk.chunk_id} className={'cursor-pointer '+(focused===r.chunk.chunk_id?'bg-muted':'')} tabIndex={0} onClick={()=>{if(!busy)focusRow(r)}} onKeyDown={e=>{if(!busy&&e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();focusRow(r)}}}>
++      <TableCell onClick={e=>{if(step==='extract')e.stopPropagation()}}>{step==='extract'&&<Checkbox disabled={busy} checked={checked.includes(r.chunk.chunk_id)} onCheckedChange={v=>setChecked(toggle(checked,r.chunk.chunk_id,v===true))}/>}</TableCell>
++      <TableCell><Button variant="ghost" size="sm" className="max-w-full" disabled={busy} onClick={()=>focusRow(r)}>块 {(pageNo-1)*pageSize+page.chunks.indexOf(r)+1}</Button><div className="text-xs break-all text-muted-foreground">{r.chunk.content.slice(0,70)}</div></TableCell>
++      {step==='extract'&&<TableCell className="text-xs" onClick={e=>e.stopPropagation()}><p title={progress[r.chunk.chunk_id]?.error??''}>{progressLabel(progress[r.chunk.chunk_id])}</p><Button size="sm" variant="outline" disabled={busy||jobActive||!canQueue(r)} onClick={()=>void run(()=>enqueueRows([r]))}>抽取</Button></TableCell>}
+     </TableRow>)}</TableBody></Table>
+     <PaginationControls compact currentPage={pageNo} totalPages={Math.max(1, Math.ceil(page.total / pageSize))} pageSize={pageSize} totalCount={page.total} isLoading={busy}
+       onPageChange={n => void run(() => loadPage(session!, n, pageSize))}
+@@ -332,7 +359,7 @@
+         <div className="flex flex-wrap items-center gap-2">
+           <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
+           <div className="w-72"><Select value={session?.review_id ?? ''} disabled={busy} onValueChange={v => void run(async () => { const s = sessions.find(x => x.review_id === v); if (s) await selectSession(s) })}><SelectTrigger><SelectValue placeholder="选择历史审核任务" /></SelectTrigger><SelectContent>{sessions.map(s => <SelectItem key={s.review_id} value={s.review_id}>{s.config.mode} · {s.created_at} · {s.review_id.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+-          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setSession(null); setScopeIds([]); setCloneFromId(sessions[0]?.review_id ?? ''); setDraft(null); setPreset(''); setExtStatus(null) }}>新建独立审核</Button>
++          <Button variant="outline" size="sm" disabled={busy} onClick={() => { setSession(null); setScopeIds([]); setCloneFromId(sessions[0]?.review_id ?? ''); setDraft(null); setViewPreset(false); setExtStatus(null) }}>新建独立审核</Button>
+         </div>
+         {session && <span className="text-xs text-muted-foreground break-all">{session.config.mode} · 阈值 {(session.config.ontology_threshold ?? 0.3).toFixed(2)}/{(session.config.profile_threshold ?? 0.3).toFixed(2)}{session.config.use_heading_context ? ' · 含标题上下文' : ''} · {session.scope.map(s => s.ontology_id + '@' + s.version.slice(0,8)).join('、')}</span>}
+       </div>
+@@ -377,9 +404,6 @@
+         {/* STEP 1: Document Jobs & Chunk Layout */}
+         {step === 'prepare' && <div className="space-y-3">
+           <OntologyDocumentLayoutPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} initialStrategy={session.chunk_strategy} current={current?{chunk:current.chunk,revision:current.review.revision,locked:current.review.locked}:undefined} disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} chunkList={chunkTable} onApplied={async edit=>{const n=Math.min(Math.floor(edit.offset/pageSize)+1,Math.max(1,Math.ceil(edit.total/pageSize)));await loadPage(session,n,pageSize,edit.replacement_chunk_ids[0]??'');setSession(await request<Session>('GET',path(session)));await refreshExtStatus(session)}}/>
+-          <details className="rounded border p-2"><summary>更多分块操作（原有拆合及历史）</summary>
+-            <OntologyChunkEditPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} disabled={busy||jobActive} selected={chosenRows.map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))} current={current&&!current.review.locked?{chunk_id:current.chunk.chunk_id,expected_revision:current.review.revision}:undefined} onApplied={async edit=>{await loadPage(session,Math.floor(edit.offset/pageSize)+1,pageSize,edit.replacement_chunk_ids[0]); await loadCatalog(); await refreshExtStatus(session)}}/>
+-          </details>
+           <Button size="sm" onClick={()=>setStep('review')}>分块完成：选择抽取策略 →</Button>
+         </div>}
+ 
+@@ -387,73 +411,34 @@
+         {step === 'review' && <div className="space-y-3">
+           <section className="rounded border p-3 space-y-2">
+             <h3 className="font-medium">选择抽取策略</h3>
+-            <div className="grid gap-2 md:grid-cols-3">{modes.map(m=><Button key={m.value} variant={mode===m.value?'secondary':'outline'} disabled={busy||jobActive} onClick={()=>setMode(m.value)} className="h-auto whitespace-normal">{m.label}</Button>)}</div>
+-            {(mode==='full'||mode==='profile_default')&&<label className="block text-sm">默认预设提示词（全本体直接抽取）<Textarea rows={4} value={defaultPrompt} disabled={busy||jobActive} onChange={e=>setDefaultPrompt(e.target.value)}/></label>}
++            <div className="grid gap-2 md:grid-cols-3">{modes.map(m=><Button key={m.value} variant={mode===m.value?'secondary':'outline'} disabled={busy} onClick={()=>{setMode(m.value);setDraft(null);setViewPreset(false)}} className="h-auto whitespace-normal">{m.label}</Button>)}</div>
++            {(mode==='full'||mode==='subset')&&<label className="block text-sm">{mode==='full'?'默认预设提示词（全本体直接抽取）':'默认抽取提示词'}<Textarea rows={4} value={defaultPrompt} disabled={busy} onChange={e=>setDefaultPrompt(e.target.value)}/></label>}
+             {mode!=='full'&&<div className="grid gap-2 sm:grid-cols-2 text-sm"><label>本体阈值 {ontologyThreshold.toFixed(2)}<input type="range" min={-1} max={1} step={0.05} value={ontologyThreshold} onChange={e=>setOntologyThreshold(Number(e.target.value))} className="w-full"/></label>{mode==='profile_default'&&<label>预设阈值 {profileThreshold.toFixed(2)}<input type="range" min={-1} max={1} step={0.05} value={profileThreshold} onChange={e=>setProfileThreshold(Number(e.target.value))} className="w-full"/></label>}<label className="flex gap-2"><Checkbox checked={useHeadingContext} onCheckedChange={v=>setUseHeadingContext(v===true)}/>使用标题辅助匹配</label></div>}
+-            <p className="text-xs text-muted-foreground">当前已应用：{modes.find(m=>m.value===session.config.mode)?.label??session.config.mode}。全本体指当前授权的全部 TTL；预设无命中时自动回退完整范围及默认提示词。</p>
+-            <Button disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} onClick={()=>void run(applyStrategy)}>应用抽取策略</Button>
++            <p className="text-xs text-muted-foreground">当前已应用：{modes.find(m=>m.value===session.config.mode)?.label??session.config.mode}。</p>
++            <div className="flex gap-2">{mode!=='full'&&<Button disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} onClick={()=>void run(matchAll)}>{mode==='subset'?'匹配本体子集':'预设匹配'}</Button>}<Button disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} onClick={()=>void run(applyStrategy)}>应用抽取策略</Button></div>
+           </section>
+-          {session.config.mode!=='full'&&<OntologyJobPanel key={session.review_id+":"+(page.layout_revision??0)} reviewId={session.review_id} reviewBusy={busy} onActiveChange={setJobActive} onCompleted={()=>void run(reload)}/>}
+-          {session.config.mode==='full'&&<p className="text-sm">全本体模式无需匹配，可直接进入下一步按块抽取。</p>}
+-          <div className="flex flex-wrap items-center justify-between gap-2 rounded border p-2.5 bg-muted/20">
+-            <div className="flex flex-wrap items-center gap-2">
+-              <div className="w-64"><Select value={preset} disabled={busy} onValueChange={setPreset}><SelectTrigger><SelectValue placeholder="手动选择授权预设" /></SelectTrigger><SelectContent>{activeProfiles.map(p => <SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name} · {p.version.slice(0,8)}</SelectItem>)}</SelectContent></Select></div>
+-              <Button size="sm" variant="outline" disabled={!canEdit || !chosen} onClick={() => void run(() => act('profile', { profile: ref(chosen!) }))}>应用当前块</Button>
+-               <Button size="sm" variant="outline" disabled={!canEdit} onClick={()=>void run(()=>act('default'))}>使用默认预设</Button>
+-              <Button size="sm" variant="outline" disabled={busy || !chosenRows.length || chosenRows.some(r => !matchable(r.review)) || chosenRows.length > 20} onClick={() => void run(() => batch('match', checked))}>匹配选中 ({checked.length})</Button>
+-              <Button size="sm" variant="outline" disabled={busy || jobActive || !chosen || !checked.length || chosenRows.some(r => r.review.locked)} onClick={() => void run(() => batch('apply-profile', checked))}>批量应用预设</Button>
+-              <Button size="sm" disabled={busy || jobActive || !confirmableChosen.length} onClick={() => void run(() => batchDecision('confirm', confirmableChosen))}>批量确认 ({confirmableChosen.length})</Button>
+-              <Button size="sm" variant="outline" disabled={busy || jobActive || !skippableChosen.length} onClick={() => void run(() => batchDecision('skip', skippableChosen))}>批量跳过 ({skippableChosen.length})</Button>
+-              <Button size="sm" variant="secondary" disabled={busy || jobActive} onClick={() => void run(confirmAutoAll)}>一键确认全部自动建议</Button>
+-            </div>
+-            <Button size="sm" variant="outline" onClick={() => setStep('extract')}>前往抽取与证据 →</Button>
+-          </div>
+-          <div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_minmax(0,2fr)]">
++          {mode!=='full'&&<div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_minmax(0,2fr)]">
+             {chunkTable}
+-            {current && <section className="min-w-0 space-y-3">
+-              <div className="rounded border p-3">
+-                <div className="flex items-center justify-between gap-2 mb-1">
+-                  <h3 className="font-medium text-sm">当前文本块</h3>
+-                  <span className="text-xs text-muted-foreground">{current.chunk.chunk_id.startsWith('manual-')?'人工修订':'原生块'} · rev {current.review.revision}</span>
++            {current&&<section className="space-y-3 min-w-0">
++              <div className="rounded border p-3"><h3 className="font-medium">当前块内容</h3><pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-auto">{current.chunk.content}</pre></div>
++              <div className="rounded border p-3 space-y-2">
++                <div className="flex gap-2 items-center justify-between"><h3 className="font-medium">{mode==='subset'?'本体子集':'匹配的预设'}</h3>
++                  {mode==='subset'?<Button size="sm" disabled={!canEdit} onClick={editSelection}>编辑</Button>:
++                    <Select disabled={!canEdit} value="" onValueChange={v=>void run(async()=>{
++                      if(v==='__subset'){try{await act('ontology')}catch(e){if(errorMessage(e).includes('No usable ontology candidates')){setDraft([])}else{throw e}}}
++                      else if(v==='__full')await act('default')
++                      else {const p=activeProfiles.find(p=>p.profile_id===v);if(p)await act('profile',{profile:ref(p)})}
++                    })}><SelectTrigger className="w-48"><SelectValue placeholder="切换"/></SelectTrigger><SelectContent>{activeProfiles.map(p=><SelectItem key={p.profile_id} value={p.profile_id}>{p.config.name}</SelectItem>)}<SelectItem value="__subset">匹配本体子集</SelectItem><SelectItem value="__full">全本体匹配</SelectItem></SelectContent></Select>}
+                 </div>
+-                {current.chunk.heading_breadcrumb && <p className="text-xs text-muted-foreground mb-1">{current.chunk.heading_breadcrumb}</p>}
+-                <pre className="whitespace-pre-wrap break-words text-sm max-h-56 overflow-y-auto rounded bg-muted/20 p-2">{current.chunk.content}</pre>
+-              </div>
+-              <div className="flex flex-wrap gap-2">
+-                <Button size="sm" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm', {}, true))}>确认并下一块</Button>
+-                <Button size="sm" variant="outline" disabled={!canEdit || current.review.state !== 'draft'} onClick={() => void run(() => act('confirm'))}>仅确认</Button>
+-                <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('skip', {}, true))}>跳过并下一块</Button>
+-                <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑抽取范围</Button>
+-                <Button size="sm" variant="outline" disabled={busy || !matchable(current.review)} onClick={() => void run(() => batch('match',[current.chunk.chunk_id]))}>匹配当前块</Button>
+-                <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('ontology'))}>采用本体匹配</Button>
+-                <Button size="sm" variant="outline" disabled={!canEdit || !current.review.candidates} onClick={() => void run(() => act('recommended_profile'))}>采用推荐预设</Button>
+-                <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => void run(() => act('auto'))}>恢复自动建议</Button>
+-                <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => { if (window.confirm('重置此块将清除候选、审核决定和当前有效抽取结果，历史记录仍保留。继续？')) void run(() => act('reset')) }}>重置并重新匹配</Button>
+-                <Button size="sm" variant="outline" disabled={busy || jobActive || (!current.review.locked && !['confirmed','skipped'].includes(current.review.state))} onClick={() => void run(() => act(current.review.locked ? 'unlock' : 'lock'))}>{current.review.locked ? '解锁' : '锁定'}</Button>
+-              </div>
+-              <div className="rounded border p-3 space-y-2"><h3 className="font-medium text-sm">最终抽取范围（{statuses[current.review.state]}）</h3>
+-                {current.review.assignment ? <>{current.review.assignment.selections.map(s => <div key={s.ontology_id}><strong>{s.ontology_id}</strong><ul className="list-disc pl-5 text-sm">{s.classes.map(c => <li key={c.uri}>{local(c.uri)}：{c.attributes.map(local).join('、') || '无属性'}</li>)}</ul><p className="text-sm">关系：{s.relations.map(local).join('、') || '无'}</p></div>)}<p className="whitespace-pre-wrap text-sm">{current.review.assignment.extraction_instruction}</p>{current.review.assignment.excluded_examples.map(e => <p key={e.id} className="text-sm text-muted-foreground">排除示例 {e.id}：{e.reason}</p>)}</> : <p className="text-sm text-muted-foreground">尚无抽取配置；点击「匹配当前块」或在「1. 任务与分块」执行全量匹配。</p>}
++                {current.review.assignment&&sameStrategy()?<>
++                  {mode==='profile_default'&&<div className="flex gap-2 items-center"><span>{current.review.assignment.profile?(activeProfiles.find(p=>p.profile_id===current.review.assignment?.profile?.profile_id)?.config.name??current.review.assignment.profile.profile_id):current.review.assignment.origin.includes('default')?'全本体匹配':'本体子集'}</span><Button size="sm" variant="outline" onClick={()=>setViewPreset(true)}>查看</Button>{!current.review.assignment.profile&&!current.review.assignment.origin.includes('default')&&<Button size="sm" disabled={!canEdit} onClick={editSelection}>编辑</Button>}</div>}
++                  {mode==='subset'&&current.review.assignment.selections.map(sel=><div key={sel.ontology_id}><strong>{sel.ontology_id}</strong><p>类：{sel.classes.map(c=>{const hit=current.review.candidates?.ontology.candidates.find(x=>x.ontology_id===sel.ontology_id&&x.uri===c.uri);return local(c.uri)+(hit?' ('+hit.score.toFixed(2)+')':'')}).join('、')}</p><p>关系：{sel.relations.map(local).join('、')||'无'}</p></div>)}
++                </>:<p className="text-sm text-muted-foreground">尚无匹配结果</p>}
++                {draft&&<div className="space-y-2">{schemas.map(schema=><div key={schema.ontology_id}><strong>{schema.ontology_id}</strong>{Object.values(schema.classes).map(c=><label key={c.uri} className="flex gap-2 items-center"><Checkbox disabled={!canEdit} checked={!!draft.find(x=>x.ontology_id===schema.ontology_id)?.classes.some(x=>x.uri===c.uri)} onCheckedChange={v=>changeClass(schema,c.uri,v===true)}/>{schemaLabel(c)}</label>)}</div>)}<div className="flex gap-2"><Button size="sm" disabled={!canEdit||!draft.some(x=>x.classes.length)} onClick={()=>void run(saveClasses)}>保存</Button><Button size="sm" variant="outline" onClick={()=>setDraft(null)}>取消</Button></div></div>}
+               </div>
+-              {draft && <div className="rounded border p-3 space-y-3">
+-                <h3 className="font-medium text-sm">人工配置：完整授权本体</h3><p className="text-xs text-muted-foreground">后端校验类、属性、关系及方向；修改只影响当前块，不改原预设。保留严格预设时仅允许缩小范围。</p>
+-                {current.review.assignment?.profile && <label className="flex items-center gap-2 text-sm"><Checkbox disabled={busy||jobActive} checked={keepProfile} onCheckedChange={v => setKeepProfile(v === true)} />保留当前预设规则及兼容示例</label>}
+-                <OntologyScopeEditor schemas={schemas} value={draft} onChange={setDraft} disabled={busy||jobActive}/>
+-                <div className="flex gap-2">
+-                  <Button size="sm" disabled={busy || jobActive || !draft.some(s => s.classes.length) || draft.some(s => !s.classes.length && s.relations.length > 0)} onClick={() => void run(() => act(keepProfile && current.review.assignment?.profile ? 'profile' : 'custom', { selections:draft.filter(s => s.classes.length > 0), ...(keepProfile && current.review.assignment?.profile ? { profile:current.review.assignment.profile } : {}) }))}>保存人工配置（待确认）</Button>
+-                  <Button size="sm" variant="outline" disabled={busy||jobActive} onClick={() => setDraft(null)}>取消修改</Button>
+-                </div>
+-              </div>}
+-              <details className="rounded border p-2.5">
+-                <summary className="cursor-pointer font-medium text-sm">查看原始匹配候选分数（本体 / 预设）</summary>
+-                <div className="mt-2 space-y-3">
+-                  <h4 className="font-medium text-xs text-muted-foreground">本体原始候选</h4>
+-                  {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>元素/类型</TableHead><TableHead>余弦分数</TableHead><TableHead>阈值</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.ontology.candidates.map(c => <TableRow key={c.rank}><TableCell className="break-all text-xs" title={c.embedding_text}>{c.ontology_id} · {local(c.uri)} · {c.element_type}</TableCell><TableCell className="text-xs">{c.score.toFixed(4)}</TableCell><TableCell className="text-xs">{c.above_threshold ? '通过' : '未通过'}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-xs text-muted-foreground">尚未计算本体候选。</p>}
+-                  <h4 className="font-medium text-xs text-muted-foreground">预设原始候选</h4>
+-                  {current.review.candidates ? <Table><TableHeader><TableRow><TableHead>模式</TableHead><TableHead>综合分数</TableHead><TableHead>分项</TableHead></TableRow></TableHeader><TableBody>{current.review.candidates.profiles.candidates.map(c => <TableRow key={c.profile_id}><TableCell className="text-xs">{c.name}</TableCell><TableCell className="text-xs">{c.score.toFixed(4)} · {c.above_threshold ? '通过' : '未通过'}</TableCell><TableCell className="text-xs">{Object.entries(c.components).map(([key,v]) => key + ': ' + (v?.toFixed(3) ?? '无')).join(' / ')}</TableCell></TableRow>)}</TableBody></Table> : <p className="text-xs text-muted-foreground">尚未计算预设候选。</p>}
+-                </div>
+-              </details>
++              <Dialog open={viewPreset} onOpenChange={setViewPreset}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>预设信息</DialogTitle><DialogDescription>当前块实际使用的抽取范围</DialogDescription></DialogHeader><div className="max-h-[65vh] overflow-auto space-y-2"><p className="whitespace-pre-wrap">提示词：{current.review.assignment?.extraction_instruction||'默认系统提示词'}</p>{current.review.assignment?.exclusion_instruction&&<p className="whitespace-pre-wrap">排除提示词：{current.review.assignment.exclusion_instruction}</p>}{current.review.assignment?.selections.map(sel=><div key={sel.ontology_id}><strong>{sel.ontology_id}</strong><p>本体类：{sel.classes.map(c=>local(c.uri)).join('、')}</p><p>关系：{sel.relations.map(local).join('、')||'无'}</p></div>)}</div></DialogContent></Dialog>
+             </section>}
+-          </div>
++          </div>}
+         </div>}
+ 
+         {/* STEP 3: Extraction & Side-by-Side Evidence Highlighting */}
+@@ -461,7 +446,7 @@
+           <div className="flex flex-wrap items-center justify-between gap-2">
+             <p className="text-xs text-muted-foreground">在右侧点击任意抽取出的实体、属性或关系卡片，左侧原文将自动高亮其精确证据区间。可独立提交多个文本块，原生模型队列负责并发控制。</p>
+             <div className="flex gap-2">
+-              <Button size="sm" disabled={busy||jobActive||!chosenRows.length||chosenRows.some(r=>!canQueue(r))} onClick={()=>void run(()=>enqueueRows(chosenRows))}>抽取选中块 ({chosenRows.length})</Button>
++              <Button size="sm" disabled={busy||!chosenRows.length||chosenRows.some(r=>!canQueue(r))} onClick={()=>void run(()=>enqueueRows(chosenRows))}>抽取选中块 ({chosenRows.length})</Button>
+               <Button size="sm" onClick={() => setStep('export')}>下一步：归并与导出 →</Button>
+             </div>
+           </div>

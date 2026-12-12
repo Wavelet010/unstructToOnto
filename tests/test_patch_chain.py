@@ -117,3 +117,18 @@ def test_real_review_ui_patch_chain(tmp_path):
 
     assert "OntologyDocumentLayoutPanel" in parent and "extract-queue" in parent and "chunk-progress" in parent
     assert "source-range" in (directory/"OntologyDocumentLayoutPanel.tsx").read_text(encoding="utf-8")
+
+
+    # The legacy chain remains reproducible; apply the new workbench as a
+    # suffix so existing deployments never need to rewrite historical patches.
+    patch=root/"patches"/"0019-simplified-workbench.patch"
+    git(repo,"apply","--check",str(patch))
+    git(repo,"apply",str(patch))
+    parent=(directory/"OntologyReviewDialog.tsx").read_text(encoding="utf-8")
+    assert "匹配本体子集" in parent and "预设匹配" in parent
+    assert "更多分块操作" not in parent and "OntologyChunkEditPanel" not in parent
+    assert "一键确认全部自动建议" not in parent and "批量跳过" not in parent
+    assert "validAttributes" in parent and "validRelation" in parent
+    assert "replace_existing:true" in parent
+    assert "onClick={()=>{if(!busy)focusRow(r)}}" in parent
+    assert "finally" in parent and "extract-queue" in parent

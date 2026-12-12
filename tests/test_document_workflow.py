@@ -125,7 +125,12 @@ def test_native_rechunk_dispatch_and_source_offsets(two_chunks,monkeypatch):
                 {"content":text[3:],"_source_span":{"start":3,"end":6}}]
     async def semantic(*args,**kwargs):
         return split(*args,**kwargs)
-    chunker.chunking_by_fixed_token=chunker.chunking_by_recursive_character=chunker.chunking_by_paragraph_semantic=chunker.chunking_by_structure=split
+    def structure(tok,text,size,**kwargs):
+        calls.append(kwargs)
+        # Native S omits heading text and may leave trailing source text.
+        return [{"content":"乙。","heading":"甲"},{"content":"丙"}]
+    chunker.chunking_by_fixed_token=chunker.chunking_by_recursive_character=chunker.chunking_by_paragraph_semantic=split
+    chunker.chunking_by_structure=structure
     chunker.chunking_by_semantic_vector=semantic
     monkeypatch.setitem(sys.modules,"lightrag.chunker",chunker)
     utils=ModuleType("lightrag.utils")
@@ -139,10 +144,11 @@ def test_native_rechunk_dispatch_and_source_offsets(two_chunks,monkeypatch):
         for layout,strategy in enumerate(("F","R","V","P","S","H")):
             edit=ok(client.post(url(s,"/rechunk"),json={"source_hash":src["source_hash"],
                 "expected_layout_revision":layout,"strategy":strategy,"chunk_token_size":32,"overlap":0}))
-            assert edit["total"]==2
             page=ok(client.get(url(s,"/chunks")))
-            assert [r["chunk"]["content"] for r in page["chunks"]]==["甲乙。","丙丁。"]
-            assert [r["chunk"]["parsed_source_span"]["start"] for r in page["chunks"]]==[0,3]
+            expected=["甲乙。","丙","丁。"] if strategy=="S" else ["甲乙。","丙丁。"]
+            assert edit["total"]==len(expected)
+            assert [r["chunk"]["content"] for r in page["chunks"]]==expected
+            assert [r["chunk"]["parsed_source_span"]["start"] for r in page["chunks"]]==([0,3,4] if strategy=="S" else [0,3])
             assert ok(client.get(url(s)))["chunk_strategy"]["strategy"]==strategy
         assert len(calls)==6
 
@@ -180,3 +186,29 @@ def test_subset_mode_allows_manual_scope_not_profile(two_chunks):
         action(client,s,"c1",1,"profile",status=422,profile=profile_ref(p))
         changed=action(client,s,"c1",1,"custom",selections=p["config"]["ontologies"])
         assert changed["assignment"]["origin"]=="manual_custom"
+
+
+def test_subset_default_prompt_and_explicit_rematch(two_chunks):
+    pytest.importorskip("faiss")
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        upload(client)
+        s=start(client,mode="subset",default_prompt="仅抽取原文事实")
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0))}))[0]
+        assert r["assignment"]["extraction_instruction"]=="仅抽取原文事实"
+        action(client,s,"c1",1,"confirm")
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",2)),"replace_existing":True}))[0]
+        assert r["state"]=="draft" and r["revision"]==3
+
+
+def test_manual_subset_switch_without_presets(two_chunks):
+    pytest.importorskip("faiss")
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        upload(client)
+        s=start(client,mode="profile_default",ontology_threshold=-1)
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0))}))[0]
+        assert r["assignment"]["origin"]=="automatic_default"
+        r=action(client,s,"c1",1,"ontology")
+        assert r["assignment"]["origin"]=="manual_ontology"
+        assert r["assignment"]["selections"]
