@@ -199,3 +199,16 @@ def test_subset_default_prompt_and_explicit_rematch(two_chunks):
         action(client,s,"c1",1,"confirm")
         r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",2)),"replace_existing":True}))[0]
         assert r["state"]=="draft" and r["revision"]==3
+
+
+def test_manual_subset_switch_without_presets(two_chunks):
+    pytest.importorskip("faiss")
+    rag,_=two_chunks
+    with client_for(rag) as client:
+        upload(client)
+        s=start(client,mode="profile_default",ontology_threshold=-1)
+        r=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0))}))[0]
+        assert r["assignment"]["origin"]=="automatic_default"
+        r=action(client,s,"c1",1,"ontology")
+        assert r["assignment"]["origin"]=="manual_ontology"
+        assert r["assignment"]["selections"]
