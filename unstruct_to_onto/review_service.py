@@ -248,8 +248,8 @@ class ReviewService:
         session, rows, records = await self.load(review_id, ids)
         for item, record in zip(request.chunks, records):
             self.check_revision(record, item.expected_revision)
-            if record["state"] in ("confirmed", "skipped") or (
-                    record["assignment"] and record["assignment"]["origin"].startswith("manual")):
+            if not request.replace_existing and (record["state"] in ("confirmed", "skipped") or (
+                    record["assignment"] and record["assignment"]["origin"].startswith("manual"))):
                 raise ReviewConflict("Reset the manual or confirmed decision before rematching")
         config = session["config"]
         mode=config["mode"]
@@ -357,6 +357,8 @@ class ReviewService:
             if not record["locked"]:
                 raise ReviewConflict("Chunk is not locked")
             record["locked"] = False
+        if action in ("custom", "ontology") and mode in ("subset", "profile_default"):
+            record["assignment"]["extraction_instruction"] = session["config"].get("default_prompt", "")
         record["source_fingerprint"] = chunk_fingerprint(rows[0])
         await self.assert_source(session, rows)
         saved = await self.call("save", review_id, [(request.expected_revision, record, action == "unlock")],
