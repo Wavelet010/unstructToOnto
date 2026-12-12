@@ -35,6 +35,7 @@ class ChunkRevision(StrictModel):
 
 class MatchBatch(StrictModel):
     chunks: list[ChunkRevision] = Field(min_length=1, max_length=20)
+    replace_existing: bool = False
 
 
 class ReviewAction(StrictModel):
