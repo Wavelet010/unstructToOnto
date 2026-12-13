@@ -444,3 +444,42 @@ def test_compact_schema_collision_and_scoped_round_trip():
     compact = map_fact_ids(facts, assignment, compact=True)
     assert compact[0]["evidence"] == a and compact[0]["entity"] == "Device"
     assert map_fact_ids(compact, assignment) == facts
+
+
+def test_compact_prompt_fits_budget_that_redundant_schema_exceeds(monkeypatch):
+    from unstruct_to_onto.extraction_prompt import compile_prompt
+    from unstruct_to_onto.review_registry import canonical
+    from unstruct_to_onto.trustgraph_core.extraction_core import ExtractionCore
+    from types import SimpleNamespace
+    ns = "https://example.org/archive/catalogue/ontology#"
+    attr = {"uri": ns+"identifier", "labels": [{"value": "编号", "lang": "zh"}],
+            "comment": "馆藏对象的唯一登记编号", "domain_uris": [],
+            "range_uris": ["http://www.w3.org/2001/XMLSchema#string"],
+            "parent_uris": [], "equivalent_uris": [], "inverse_uris": [],
+            "domain": "", "range": "string", "functional": False, "subclass_of": "", "inverse_of": ""}
+    classes = [{"uri": ns+f"Record{i}", "labels": [{"value": f"记录{i}", "lang": "zh"}],
+                "comment": "档案记录", "allowed_attributes": [attr], "parent_uris": [],
+                "equivalent_uris": [], "domain_uris": [], "range_uris": [], "inverse_uris": [],
+                "domain": "", "range": "", "functional": False, "subclass_of": "", "inverse_of": ""}
+               for i in range(30)]
+    scope = {"ontology_id": "archive", "version": "v1", "classes": classes,
+             "relations": [], "ancestor_context": []}
+    assignment = {"selected_schema": [scope], "examples": []}
+    chunk = {"content": "馆藏档案登记。"}
+    # A deterministic character-counting tokenizer tests the budget gate itself,
+    # not the actual Qwen token count. The old full schema alone exceeds the budget.
+    class Tokenizer:
+        def encode(self, text):
+            return list(text)
+    old = ExtractionCore().build_extraction_variables(chunk["content"], SimpleNamespace(
+        classes={c["uri"]: c for c in classes}, object_properties={},
+        datatype_properties={attr["uri"]: attr}))
+    monkeypatch.setenv("MAX_EXTRACT_INPUT_TOKENS", "0")
+    preview = compile_prompt(chunk, assignment, tokenizer=Tokenizer())
+    assert preview["input_tokens"] < len(canonical(old))
+    monkeypatch.setenv("MAX_EXTRACT_INPUT_TOKENS", str(preview["input_tokens"]))
+    assert compile_prompt(chunk, assignment, tokenizer=Tokenizer())["input_tokens"] == preview["input_tokens"]
+    payload = json.loads(preview["user_prompt"].split("\n", 1)[1])
+    assert len(payload["ontology_scope"][0]["classes"]) == 30
+    assert all(c["allowed_attributes"][0]["comment"] == attr["comment"]
+               for c in payload["ontology_scope"][0]["classes"].values())
