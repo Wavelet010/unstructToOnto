@@ -64,10 +64,36 @@ def schema_ids(assignment):
 
 
 def map_fact_ids(rows, assignment, *, compact=False):
-    """Translate only schema references, never source names, literal values or evidence."""
+    """Map schema references using exact IDs or unambiguous labels in the allowed scope."""
     maps = schema_ids(assignment)
-    reverse = {oid: {alias: uri for uri, alias in ids.items()} for oid, ids in maps.items()}
+    scopes = {s["ontology_id"]: s for s in assignment["selected_schema"]}
     converted = []
+
+    def resolve(value, definitions, ids, field, oid, owner=None):
+        # IDs take precedence over labels. Only accept a label if it identifies
+        # exactly one definition in the relevant class/property scope.
+        known = {d["uri"]: d for d in definitions}
+        exact = [uri for uri in known if value == uri or value == ids[uri]]
+        if len(exact) == 1:
+            return exact[0]
+        # Never reinterpret a known ID for a different class/property as a label.
+        if value not in ids and value not in ids.values():
+            labels = [uri for uri, d in known.items()
+                      if any(value.strip() == label["value"].strip()
+                             for label in d.get("labels", []) if label.get("value"))]
+            if len(labels) == 1:
+                return labels[0]
+            if len(labels) > 1:
+                raise ExtractionInputError(
+                    f"Ambiguous schema identifier in {field}: {value[:160]!r}; "
+                    f"ontology={oid}, class={owner or '-'}; "
+                    f"matching IDs: {', '.join(ids[u] for u in labels[:12])}")
+        available = ", ".join(ids[u] for u in list(known)[:12]) or "(none)"
+        raise ExtractionInputError(
+            f"Unknown schema identifier in {field}: {value[:160]!r}; "
+            f"ontology={oid}, class={owner or '-'}; allowed IDs: {available}"
+            + (" ..." if len(known) > 12 else ""))
+
     for row in rows:
         item = dict(row)
         if item.get("type") == "end":
@@ -75,20 +101,32 @@ def map_fact_ids(rows, assignment, *, compact=False):
             continue
         oid = item.get("ontology_id")
         if oid not in maps:
-            raise ExtractionInputError("Unknown ontology_id in extraction fact")
-        for field in ("entity_type", "subject_type", "object_type", "attribute", "relation"):
-            if field not in item:
-                continue
-            value = item[field]
-            if compact and value in maps[oid]:
-                item[field] = maps[oid][value]
-            elif not compact and value in reverse[oid]:
-                item[field] = reverse[oid][value]
-            elif not compact and value in maps[oid]:
-                # Accept exact full URIs from earlier clients/models as well.
-                pass
-            else:
-                raise ExtractionInputError("Unknown schema identifier in " + field)
+            raise ExtractionInputError(f"Unknown ontology_id in extraction fact: {str(oid)[:160]!r}")
+        ids = maps[oid]
+        scope = scopes[oid]
+        classes = scope["classes"]
+        # Examples already contain validated full URIs. Preserve that conversion
+        # path without allowing any label inference for stored examples.
+        if compact:
+            for field in ("entity_type", "subject_type", "object_type", "attribute", "relation"):
+                if field in item:
+                    value = item[field]
+                    if value not in ids:
+                        raise ExtractionInputError("Unknown schema identifier in " + field)
+                    item[field] = ids[value]
+            converted.append(item)
+            continue
+        for field in ("entity_type", "subject_type", "object_type"):
+            if field in item:
+                item[field] = resolve(item[field], classes, ids, field, oid)
+        if "attribute" in item:
+            cls_uri = item.get("entity_type")
+            attributes = next((c.get("allowed_attributes", []) for c in classes
+                               if c["uri"] == cls_uri), [])
+            item["attribute"] = resolve(item["attribute"], attributes, ids, "attribute", oid,
+                                        ids.get(cls_uri, cls_uri))
+        if "relation" in item:
+            item["relation"] = resolve(item["relation"], scope["relations"], ids, "relation", oid)
         converted.append(item)
     return converted
 

@@ -483,3 +483,54 @@ def test_compact_prompt_fits_budget_that_redundant_schema_exceeds(monkeypatch):
     assert len(payload["ontology_scope"][0]["classes"]) == 30
     assert all(c["allowed_attributes"][0]["comment"] == attr["comment"]
                for c in payload["ontology_scope"][0]["classes"].values())
+
+
+def test_exact_labels_resolve_only_within_selected_class():
+    from unstruct_to_onto.extraction_prompt import map_fact_ids, ExtractionInputError
+    ns = "https://example.org/archive#"
+    def term(name, label):
+        return {"uri": ns + name, "labels": [{"value": label, "lang": "zh"}]}
+    a = term("Record", "档案")
+    a["allowed_attributes"] = [term("archiveDate", "日期"), term("identifier", "编号")]
+    b = term("Object", "对象")
+    b["allowed_attributes"] = [term("objectDate", "日期")]
+    relation = term("references", "引用")
+    scope = {"ontology_id": "archive", "classes": [a, b], "relations": [relation],
+             "ancestor_context": []}
+    assignment = {"selected_schema": [scope]}
+    fact = {"type": "attribute", "ontology_id": "archive", "entity_type": "档案",
+            "attribute": "日期", "value": "2026-01-28", "evidence": "日期"}
+    result = map_fact_ids([fact], assignment)[0]
+    assert result["entity_type"] == ns + "Record"
+    assert result["attribute"] == ns + "archiveDate"
+    assert result["evidence"] == "日期"
+    result = map_fact_ids([dict(fact, entity_type="对象")], assignment)[0]
+    assert result["attribute"] == ns + "objectDate"
+    rel = {"type": "relationship", "ontology_id": "archive",
+           "subject_type": "档案", "object_type": "对象", "relation": "引用"}
+    assert map_fact_ids([rel], assignment)[0]["relation"] == ns + "references"
+    with pytest.raises(ExtractionInputError, match="objectDate.*class=Record"):
+        map_fact_ids([dict(fact, attribute="objectDate")], assignment)
+    with pytest.raises(ExtractionInputError, match="madeUp.*class=Record"):
+        map_fact_ids([dict(fact, attribute="madeUp")], assignment)
+    a["allowed_attributes"].append(term("anotherDate", "日期"))
+    with pytest.raises(ExtractionInputError, match="Ambiguous schema identifier in attribute"):
+        map_fact_ids([fact], assignment)
+    assert map_fact_ids([dict(fact, attribute="archiveDate")], assignment)[0]["attribute"] == ns+"archiveDate"
+
+
+def test_model_display_labels_round_trip(two_chunks):
+    rag, data = two_chunks
+    # Existing fixture labels are 'device' and 'zone'; exact display labels
+    # are accepted even when different from the case-sensitive semantic ID.
+    output = rows()
+    for row in output:
+        for key in ("entity_type", "subject_type", "object_type"):
+            if key in row:
+                row[key] = row[key].removeprefix(URI).lower()
+    mock_model(rag, encode(output))
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        result = extract(client, s, ("c1", 2))[0]
+        assert result["state"] == "succeeded", result
+        assert result["result"]["entities"][0]["class_uri"] == URI + "Device"
