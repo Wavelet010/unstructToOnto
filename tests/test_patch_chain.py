@@ -132,3 +132,29 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "replace_existing:true" in parent
     assert "onClick={()=>{if(!busy)focusRow(r)}}" in parent
     assert "finally" in parent and "extract-queue" in parent
+
+
+    # Apply the two latest UI-only suffixes; the native DocumentManager hunks
+    # are checked by the full upstream build.
+    note_patch=root/"patches"/"0020-remove-evidence-offset-note.patch"
+    git(repo,"apply","--check",str(note_patch))
+    git(repo,"apply",str(note_patch))
+    assert "证据区间以解析后文本块为基准" not in (directory/"OntologyExtractionPanel.tsx").read_text(encoding="utf-8")
+
+    content=(root/"patches"/"0021-profile-default-selection.patch").read_text(encoding="utf-8")
+    blocks=["diff --git "+s for s in content.split("diff --git ")[1:]]
+    selected=[b for b in blocks if "/components/documents/Ontology" in b.splitlines()[0]]
+    part=tmp_path/"0021-profile-default-selection.patch"
+    part.write_text("".join(selected),encoding="utf-8")
+    git(repo,"apply","--check",str(part))
+    git(repo,"apply",str(part))
+    scope=(directory/"OntologyScopeEditor.tsx").read_text(encoding="utf-8")
+    profile=(directory/"OntologyProfileDialog.tsx").read_text(encoding="utf-8")
+    assert "autoSelectMembers?validAttributes(schema,c).map(a=>a.uri):[]" in scope
+    assert "selected&&!validRelation(schema,r,previousClasses)" in scope
+    assert "s.relations.includes(r.uri)" in scope
+    assert "disabled={busy} autoSelectMembers/>" in profile
+    manager=next(b for b in blocks if "/features/DocumentManager.tsx" in b.splitlines()[0])
+    assert "-import OntologyUploadStatusDialog" in manager
+    assert "-            <OntologyUploadStatusDialog" in manager
+    assert not any(line.startswith("+") and "jumpReviewTarget" in line for line in manager.splitlines())
