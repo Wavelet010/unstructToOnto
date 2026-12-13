@@ -1,9 +1,6 @@
 """Use the native LightRAG extract-role queue with frozen M4 inputs."""
 import asyncio
 import logging
-import inspect
-import os
-import time
 from starlette.concurrency import run_in_threadpool
 from .chunks import DocumentNotReady
 from .review_registry import ReviewConflict, fingerprint
@@ -26,31 +23,10 @@ class ExtractionService:
     async def call(self, method, *args, **kwargs):
         return await run_in_threadpool(lambda: getattr(self.registry,method)(*args,**kwargs))
 
-    def role_config(self):
-        return self.rag.get_llm_role_config("extract") if hasattr(self.rag, "get_llm_role_config") else {}
-
     def model_config(self):
-        cfg = self.role_config()
+        cfg = self.rag.get_llm_role_config("extract") if hasattr(self.rag,"get_llm_role_config") else {}
         # Deliberately omit host and credentials/provider metadata.
-        model = cfg.get("model") or getattr(self.rag, "llm_model_name", None)
-        result = {"role": "extract", "binding": cfg.get("binding"), "model": model}
-        name = (model or "").lower().rsplit("/", 1)[-1]
-        # Original hybrid Qwen3 tags (including qwen3:8b) support nonthinking
-        # extraction. Leave other model families/providers unchanged.
-        if (cfg.get("binding") == "ollama" and name.split(":", 1)[0] == "qwen3"
-                and os.getenv("EXTRACT_DISABLE_THINKING", "true").lower() in ("1", "true", "yes", "on")):
-            result["thinking"] = "off"
-        return result
-
-    @staticmethod
-    def ollama_think_supported():
-        # Offline base images can have older Ollama Python SDKs. Never send an
-        # unsupported keyword; the prompt also carries the Qwen3 soft switch.
-        try:
-            from ollama import AsyncClient
-            return "think" in inspect.signature(AsyncClient.chat).parameters
-        except (ImportError, AttributeError, TypeError, ValueError):
-            return False
+        return {"role":"extract","binding":cfg.get("binding"),"model":cfg.get("model") or getattr(self.rag,"llm_model_name",None)}
 
     def model(self):
         func = getattr(self.rag,"role_llm_funcs",{}).get("extract")
@@ -59,38 +35,17 @@ class ExtractionService:
         return func
 
     def prompt(self, chunk, assignment, candidates=None):
-        return compile_prompt(chunk, assignment, candidates, getattr(self.rag, "tokenizer", None),
-                              disable_thinking=self.model_config().get("thinking") == "off")
+        return compile_prompt(chunk,assignment,candidates,getattr(self.rag,"tokenizer",None))
 
     async def invoke_model(self, func, prompt, chunk, assignment):
-        started = time.monotonic()
-        cfg = self.role_config()
-        model = self.model_config()
-        kwargs = {"system_prompt": prompt["system_prompt"], "stream": False}
-        if model.get("thinking") == "off" and self.ollama_think_supported():
-            kwargs["think"] = False
         try:
-            # Keep the native queue and its concurrency/timeout management.
-            # Non-streaming completion avoids releasing a queue slot before
-            # the model has actually finished generating its JSONL response.
-            raw = await func(prompt["user_prompt"], **kwargs)
+            # Original queue-managed role, not the unwrapped base LLM. No
+            # extra cache for unvalidated model responses.
+            raw = await func(prompt["user_prompt"],system_prompt=prompt["system_prompt"],stream=False)
         except Exception as exc:
-            elapsed = round(time.monotonic() - started, 1)
-            kind = type(exc).__name__
-            logger.warning("Extraction model call failed (%s), model=%s elapsed=%ss timeout=%s",
-                           kind, model.get("model"), elapsed, cfg.get("timeout"))
-            if isinstance(exc, TimeoutError) or kind in ("ReadTimeout", "ConnectTimeout",
-                    "WriteTimeout", "PoolTimeout", "APITimeoutError", "WorkerTimeoutError",
-                    "HealthCheckTimeoutError", "TimeoutException"):
-                timeout = cfg.get("timeout")
-                budget = f"，抽取角色超时配置 {timeout}s" if timeout is not None else ""
-                raise ModelUnavailable(
-                    f"模型请求超时（{kind}，等待约 {elapsed}s{budget}）。"
-                    "请检查模型服务负载及显存/内存；本地 Ollama 建议 EXTRACT_MAX_ASYNC_LLM=1，"
-                    "必要时调整 EXTRACT_LLM_TIMEOUT 后重建容器，再重试当前块。"
-                ) from exc
-            raise ModelUnavailable("Extraction model call failed: " + kind) from exc
-        return parse_result(raw, chunk, assignment)
+            logger.warning("Extraction model call failed (%s)",type(exc).__name__)
+            raise ModelUnavailable("Extraction model call failed: " + type(exc).__name__) from exc
+        return parse_result(raw,chunk,assignment)
 
     async def chunk_prompt(self, review_id, chunk_id):
         session, rows, records = await self.reviews.load(review_id,[chunk_id])

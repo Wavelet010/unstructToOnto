@@ -132,11 +132,3 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "replace_existing:true" in parent
     assert "onClick={()=>{if(!busy)focusRow(r)}}" in parent
     assert "finally" in parent and "extract-queue" in parent
-
-
-    note_patch = root/"patches"/"0020-remove-evidence-offset-note.patch"
-    git(repo, "apply", "--check", str(note_patch))
-    git(repo, "apply", str(note_patch))
-    extraction = (directory/"OntologyExtractionPanel.tsx").read_text(encoding="utf-8")
-    assert "证据区间以解析后文本块为基准" not in extraction
-    assert "onHighlightSpans" in extraction and "handleSelectFact" in extraction

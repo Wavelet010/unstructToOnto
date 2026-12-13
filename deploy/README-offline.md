@@ -17,15 +17,3 @@ docker compose -f compose.yaml exec lightrag python /app/ontology-smoke/scripts/
 如使用账号认证，需通过 exec 的环境变量提供 LIGHTRAG_API_TOKEN；API key 环境变量由 Compose 注入。输出目录须不存在。检查 report.json、实际匹配/提示词/图谱/证据/JSON/TTL，不把网络隔离镜像检查当作真实模型验收。
 
 升级：新版本重新联网构建整包；保留并备份原 data/.env，停旧服务后将新包的镜像及清单/compose 替换至原部署目录，再启动；避免并行写同一个 SQLite 或原存储。无需复制源码或重装依赖。不要直接使用原 rsync 更新脚本覆盖镜像内的前端。
-
-
-## 本地 Ollama 抽取超时
-
-当抽取角色使用本机 Qwen3（如 qwen3:8b），可在 .env 中设置
-`EXTRACT_LLM_TIMEOUT=1800`（秒）、`EXTRACT_MAX_ASYNC_LLM=1` 和
-`EXTRACT_DISABLE_THINKING=true`。只调整抽取角色，不覆盖其他角色的超时和并发。
-修改后使用 Compose 重新创建服务容器，保留 data；单纯 restart 不会重新加载 env_file。
-如果仍出现 ReadTimeout，先在 Ollama 宿主机查看 `ollama ps`（模型运行位置和实际上下文）
-以及模型日志，确认是否 CPU 推理、内存/显存不足、排队或模型服务异常。
-不要反复强制提交同一块，也不要无限提高超时。若确需恢复 Qwen3 的思考模式，
-将 EXTRACT_DISABLE_THINKING 设置为 false 后重新创建容器。
