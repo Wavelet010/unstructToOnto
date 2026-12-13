@@ -5,7 +5,7 @@ from .profile_validation import validate_selection, validate_examples, InvalidPr
 from .trustgraph_core.extraction_core import ExtractionCore
 from .trustgraph_core.simplified_parser import parse_extraction_response
 from .trustgraph_core.entity_normalizer import normalize_entity_name
-from .extraction_prompt import source_text
+from .extraction_prompt import source_text, map_fact_ids, ExtractionInputError
 
 
 class InvalidExtraction(ValueError):
@@ -99,6 +99,10 @@ def locate(text, quote, parsed_span=None, source_segments=None):
 def parse_result(raw, chunk, assignment):
     text = source_text(chunk)
     rows = parse_complete_jsonl(raw)
+    try:
+        rows = map_fact_ids(rows, assignment)
+    except ExtractionInputError as exc:
+        raise InvalidExtraction(str(exc)) from exc
     parsed = parse_extraction_response(rows)
     if parsed is None or len(parsed.entities)+len(parsed.attributes)+len(parsed.relationships) != len(rows):
         raise InvalidExtraction("TrustGraph parser rejected one or more facts")

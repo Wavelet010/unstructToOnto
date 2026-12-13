@@ -291,3 +291,22 @@ def test_registry_metadata_queries_do_not_load_original_ttl(tmp_path):
     assert reg.raw("devices")==TTL
     assert reg.list()[0]["version"]==saved["version"]
     assert reg.versions("devices")[0]["version"]==saved["version"]
+
+
+def test_prompt_annotations_survive_ttl_and_compact_view():
+    from unstruct_to_onto.extraction_prompt import compact_scope, schema_ids
+    _, schema = parse_ttl("devices", TTL + b"""
+ex:Device ex:extractionPrompt "Extract only explicitly named devices." .
+ex:temperature ex:unit "Celsius" ; rdfs:comment "Measured temperature" .
+ex:temperature ex:internalId "not model guidance" .
+""")
+    c = dict(schema["classes"]["Device"],
+             allowed_attributes=[schema["datatype_properties"]["temperature"]])
+    scope = {"ontology_id": "devices", "classes": [c], "relations": [], "ancestor_context": []}
+    view = compact_scope(scope, schema_ids({"selected_schema": [scope]})["devices"])
+    device = view["classes"]["Device"]
+    assert device["prompt_annotations"]["extractionPrompt"] == ["Extract only explicitly named devices."]
+    attr = device["allowed_attributes"][0]
+    assert attr["comment"] == "Measured temperature"
+    assert attr["prompt_annotations"] == {"unit": ["Celsius"]}
+    assert attr["datatypes"] == ["xsd:decimal"]

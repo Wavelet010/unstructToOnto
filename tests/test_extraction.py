@@ -58,7 +58,9 @@ def test_prompt_preview_and_real_adapter_result(two_chunks):
         preview = ok(client.get(url(s,"/chunks/c1/prompt")))
         payload = json.loads(preview["user_prompt"].split("\n",1)[1])
         assert payload["current_source"] == SOURCE
-        assert URI+"Device" in payload["ontology_scope"][0]["classes"]
+        assert "Device" in payload["ontology_scope"][0]["classes"]
+        assert "datatype_properties" not in payload["ontology_scope"][0]
+        assert payload["ontology_scope"][0]["classes"]["Device"]["allowed_attributes"][0]["id"] == "temperature"
         assert payload["extraction_instruction"] == p["config"]["extraction_instruction"]
         assert {e["kind"] for e in payload["examples_not_evidence"]} == {"positive","negative"}
         assert not llm.called
@@ -379,3 +381,66 @@ def test_profile_draft_trial_does_not_publish_version(two_chunks):
         out=ok(client.post("/ontology/profiles/trial-draft",json={"config":cfg,"text":SOURCE,"preview_only":False}))
         assert out["result"]["entities"][0]["name"]=="D-001"
         assert ok(client.get("/ontology/profiles"))==[]
+
+
+def test_semantic_short_ids_end_to_end(two_chunks):
+    rag, data = two_chunks
+    short = rows()
+    for row in short:
+        for field in ("entity_type", "subject_type", "object_type", "attribute", "relation"):
+            if field in row:
+                row[field] = row[field].removeprefix(URI)
+    llm = mock_model(rag, encode(short))
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        preview = ok(client.get(url(s, "/chunks/c1/prompt")))
+        payload = json.loads(preview["user_prompt"].split("\n", 1)[1])
+        scope = payload["ontology_scope"][0]
+        assert "version" not in scope
+        assert scope["classes"]["Device"]["labels"] == ["device"]
+        assert scope["classes"]["Device"]["allowed_attributes"][0]["datatypes"] == ["xsd:decimal"]
+        assert scope["object_properties"]["locatedIn"]["domain"] == ["Device"]
+        assert scope["object_properties"]["locatedIn"]["range"] == ["Zone"]
+        for example in payload["examples_not_evidence"]:
+            for line in example["expected_jsonl"].splitlines():
+                fact = json.loads(line)
+                for field in ("entity_type", "subject_type", "object_type", "attribute", "relation"):
+                    if field in fact:
+                        assert not fact[field].startswith(URI)
+        result = extract(client, s, ("c1", 2))[0]
+        assert result["state"] == "succeeded", result
+        assert result["result"]["entities"][0]["class_uri"] == URI + "Device"
+        assert result["result"]["entities"][0]["attributes"][0]["uri"] == URI + "temperature"
+        assert result["result"]["relations"][0]["uri"] == URI + "locatedIn"
+        assert result["result"]["entities"][0]["attributes"][0]["evidence"]["quote"] == "温度31.5℃"
+        short[2]["attribute"] = "unknown"
+        llm.return_value = encode(short)
+        failed = extract(client, s, ("c1", 2), force=True)[0]
+        assert failed["state"] == "failed"
+        assert "Unknown schema identifier" in failed["error"]
+
+
+def test_compact_schema_collision_and_scoped_round_trip():
+    from unstruct_to_onto.extraction_prompt import schema_ids, map_fact_ids, compact_scope
+    a, b = "https://a.example/#Device", "https://b.example/#Device"
+    reserved = "https://a.example/#Device_2"
+    c = {"uri": a, "labels": [{"value": "设备", "lang": "zh"}], "comment": "设备定义",
+         "parent_uris": [b], "allowed_attributes": []}
+    scope = {"ontology_id": "a", "classes": [c, {"uri": reserved, "allowed_attributes": []}],
+             "ancestor_context": [{"uri": b}], "relations": []}
+    other = {"ontology_id": "b", "classes": [{"uri": b, "allowed_attributes": []}],
+             "ancestor_context": [], "relations": []}
+    assignment = {"selected_schema": [scope, other]}
+    ids = schema_ids(assignment)
+    assert len(set(ids["a"].values())) == 3
+    assert ids["a"][reserved] == "Device_2"
+    assert ids["b"][b] == "Device"
+    assert ids["a"][a] != ids["a"][b]
+    view = compact_scope(scope, ids["a"])
+    assert view["classes"][ids["a"][a]]["parents"] == [ids["a"][b]]
+    assert view["classes"][ids["a"][a]]["comment"] == "设备定义"
+    facts = [{"type": "entity", "ontology_id": "a", "entity_type": a, "entity": "Device",
+              "evidence": a}, {"type": "entity", "ontology_id": "b", "entity_type": b}]
+    compact = map_fact_ids(facts, assignment, compact=True)
+    assert compact[0]["evidence"] == a and compact[0]["entity"] == "Device"
+    assert map_fact_ids(compact, assignment) == facts

@@ -1,7 +1,7 @@
 """TTL ingress and explicit compatibility checks for the upstream parser."""
 from dataclasses import fields
 from urllib.parse import quote
-from rdflib import Graph, RDF, RDFS, OWL, URIRef
+from rdflib import Graph, RDF, RDFS, OWL, URIRef, Literal
 from .trustgraph_core.parser import OntologyParser, OntologyElement, ParsedOntology, to_jsonld
 
 
@@ -116,6 +116,21 @@ def parse_ttl(ontology_id: str, raw: bytes):
                               ("range_uris", RDFS.range), ("inverse_uris", OWL.inverseOf),
                               ("equivalent_uris", OWL.equivalentClass))
         }
+    # Preserve explicit extraction guidance and units alongside the existing TG
+    # definitions. Do not treat arbitrary application metadata as model instructions.
+    annotation_names = {"unit", "units", "unitlabel", "unitofmeasure", "measurementunit",
+                        "extractionprompt", "extractioninstruction", "extractioninstructions",
+                        "extractionhint", "extractionguidance", "prompt"}
+    for node in declared:
+        annotations = {}
+        for predicate, value in graph.predicate_objects(node):
+            local = OntologyParser.local_name(predicate)
+            name = "".join(c for c in local.lower() if c.isalnum())
+            if name in annotation_names and isinstance(value, (Literal, URIRef)) and str(value).strip():
+                annotations.setdefault(local, set()).add(str(value))
+        if annotations:
+            full_refs[str(node)]["prompt_annotations"] = {
+                key: sorted(values) for key, values in sorted(annotations.items())}
     schema = {
         "ontology_id": ontology_id, "namespace": parsed.namespace,
         "classes": {}, "object_properties": {}, "datatype_properties": {},
