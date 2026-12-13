@@ -226,9 +226,11 @@ def choose_examples(assignment, candidates):
     return positive[:2] + negative[:1] if negative else positive[:3]
 
 
-def compile_prompt(chunk, assignment, candidates=None, tokenizer=None):
+def compile_prompt(chunk, assignment, candidates=None, tokenizer=None, *, disable_thinking=False):
     text = source_text(chunk)
     system = SYSTEM_PATH.read_text(encoding="utf-8")
+    if disable_thinking:
+        system = system.rstrip() + "\n/no_think\n"
     ids = schema_ids(assignment)
     groups = []
     for s in assignment["selected_schema"]:

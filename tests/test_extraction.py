@@ -534,3 +534,58 @@ def test_model_display_labels_round_trip(two_chunks):
         result = extract(client, s, ("c1", 2))[0]
         assert result["state"] == "succeeded", result
         assert result["result"]["entities"][0]["class_uri"] == URI + "Device"
+
+
+def test_qwen3_extraction_nonthinking_prompt_and_request(two_chunks, monkeypatch):
+    rag, data = two_chunks
+    from unstruct_to_onto.extraction_service import ExtractionService
+    monkeypatch.setenv("EXTRACT_DISABLE_THINKING", "true")
+    monkeypatch.setattr(ExtractionService, "ollama_think_supported", staticmethod(lambda: True))
+    rag.get_llm_role_config = lambda role: {"binding": "ollama", "model": "qwen3:8b", "timeout": 1800}
+    llm = mock_model(rag)
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        preview = ok(client.get(url(s, "/chunks/c1/prompt")))
+        assert preview["system_prompt"].endswith("/no_think\n")
+        assert preview["model"]["thinking"] == "off"
+        out = extract(client, s, ("c1", 2))[0]
+        assert out["state"] == "succeeded", out
+        assert llm.call_args.kwargs["think"] is False
+        assert llm.call_args.kwargs["system_prompt"] == preview["system_prompt"]
+        assert out["prompt_hash"] == preview["prompt_hash"]
+        monkeypatch.setenv("EXTRACT_DISABLE_THINKING", "false")
+        preview = ok(client.get(url(s, "/chunks/c1/prompt")))
+        assert "/no_think" not in preview["system_prompt"]
+        assert "thinking" not in preview["model"]
+
+
+def test_qwen3_older_ollama_sdk_uses_prompt_switch(two_chunks, monkeypatch):
+    rag, data = two_chunks
+    from unstruct_to_onto.extraction_service import ExtractionService
+    monkeypatch.setenv("EXTRACT_DISABLE_THINKING", "true")
+    monkeypatch.setattr(ExtractionService, "ollama_think_supported", staticmethod(lambda: False))
+    rag.get_llm_role_config = lambda role: {"binding": "ollama", "model": "qwen3:8b", "timeout": 1800}
+    llm = mock_model(rag)
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        out = extract(client, s, ("c1", 2))[0]
+        assert out["state"] == "succeeded", out
+        assert "/no_think" in llm.call_args.kwargs["system_prompt"]
+        assert "think" not in llm.call_args.kwargs
+
+
+def test_read_timeout_reports_role_budget_and_allows_retry(two_chunks):
+    import httpx
+    rag, data = two_chunks
+    rag.get_llm_role_config = lambda role: {"binding": "ollama", "model": "qwen3:8b", "timeout": 1800}
+    llm = mock_model(rag)
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        llm.side_effect = httpx.ReadTimeout("private endpoint")
+        failed = extract(client, s, ("c1", 2))[0]
+        assert failed["state"] == "failed" and failed["result"] is None
+        assert "ReadTimeout" in failed["error"] and "1800s" in failed["error"]
+        assert "private endpoint" not in failed["error"]
+        assert llm.await_count == 1
+        llm.side_effect = None
+        assert extract(client, s, ("c1", 2))[0]["state"] == "succeeded"
