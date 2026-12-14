@@ -189,6 +189,8 @@ def assemble(session, attempts, manifest, rules, schemas):
     return {"schema_version":"unstruct-fusion-v1","review_id":session["review_id"],
             "document_id":session["document_id"],"source_revision":session["source_revision"],
             "ontology_scope":session["scope"],"complete":not any(m.get("extraction_status") for m in manifest),
+            **({"schema_warnings":{s["ontology_id"]:s["warnings"] for s in schemas if s.get("warnings")}}
+               if any(s.get("warnings") for s in schemas) else {}),
             "snapshot_id":fingerprint([session["review_id"],manifest,rule_data]),
             "identity_rules":rule_data,
             "coverage":{"total_chunks":len(manifest),"extracted_chunks":sum(m["state"]=="confirmed" and m["attempt_id"] is not None for m in manifest),

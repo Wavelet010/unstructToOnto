@@ -172,3 +172,13 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "下载 JSON（LightRAG 2.0）" in fusion and "download('native')" in fusion
 
     assert "a.download=format==='json'?'lightrag-graph.json'" in fusion
+
+    tolerant_patch=root/"patches"/"0023-tolerant-review-reextract.patch"
+    git(repo,"apply","--check",str(tolerant_patch))
+    git(repo,"apply",str(tolerant_patch))
+    parent=(directory/"OntologyReviewDialog.tsx").read_text(encoding="utf-8")
+    extraction=(directory/"OntologyExtractionPanel.tsx").read_text(encoding="utf-8")
+    assert "仍有未匹配的文本块，请选择抽取范围后再应用" not in parent
+    assert "rows=rows.filter(canQueue)" in parent
+    assert "补充抽取当前块" in extraction and "覆盖抽取当前块" in extraction
+    assert "evidenceSpans" in extraction and "evidence.fragments" in extraction

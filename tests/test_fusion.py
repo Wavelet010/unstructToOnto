@@ -427,3 +427,17 @@ def test_partial_export_explicit_and_provenance(two_chunks):
         llm.return_value = encode(records("摄像机 D-001", 31.5))
         retry = extract(client, s, ("c1", 2))[0]
         assert retry["attempt_id"] != attempt["attempt_id"] and retry["result"].get("complete", True)
+
+
+def test_partial_review_available_in_graph_catalog(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data)
+        llm.return_value=encode(records("摄像机 D-001",31.5)[:-1])
+        extract(client,s,("c1",2))
+        reviews=ok(client.get("/ontology/completed-reviews"))
+        assert reviews[0]["review_id"]==s["review_id"] and not reviews[0]["complete"]
+        assert reviews[0]["current_partial"]==1
+        graph=ok(client.post(url(s,"/graph-latest")))
+        assert not graph["complete"] and graph["nodes"]

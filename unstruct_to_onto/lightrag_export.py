@@ -37,6 +37,7 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
     """
     chunk_map = {c["chunkId"]: c for c in chunks}
     source_map = {s["attempt_id"]: s for s in result["sources"]}
+    schema_warnings = result.get("schema_warnings", {})
 
     def refs(evidence):
         ids = unique(e["chunk_id"] for e in evidence)
@@ -64,7 +65,8 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
                 "ontologyClass": cls, "ontologyClassUri": entity["class_uri"],
                 "description": ev["quote"], "properties": properties,
                 "evidenceQuote": ev["quote"], "confidence": None,
-                **refs([ev]), "schemaConforms": True, "rawAttributes": raw,
+                **refs([ev]), "schemaConforms": None if schema_warnings.get(entity["ontology_id"]) else True,
+                "rawAttributes": {**raw, "schemaWarnings": schema_warnings.get(entity["ontology_id"], [])},
             }
             assertions.append(claim)
 
@@ -107,13 +109,13 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
                 "keywords": [local(relation["uri"])], "description": ev["quote"],
                 "properties": {}, "evidenceQuote": ev["quote"], "confidence": None,
                 **refs([ev]), "directionStatus": "SCHEMA_ALIGNED",
-                "schemaConforms": True, "schemaViolations": [],
+                "schemaConforms": None if schema_warnings.get(relation["ontology_id"]) else True, "schemaViolations": [],
                 "assertionKind": "ONTOLOGY_RELATION_CANDIDATE",
                 "rawAttributes": {"producer": "unstructToOnto", "relationId": relation["id"],
                                   "ontologyId": relation["ontology_id"],
                                   "ontologyVersion": relation["ontology_version"],
                                   "functional": relation["functional"],
-                                  "conflicted": relation["conflicted"], **provenance(ev)},
+                                  "conflicted": relation["conflicted"], "schemaWarnings": schema_warnings.get(relation["ontology_id"], []), **provenance(ev)},
             })
     # Deterministic snapshot time: the most recent included attempt, or review
     # creation for empty/skip-only snapshots. Wall-clock export time would make
@@ -134,6 +136,7 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
                           "conflicts": result["conflicts"],
                           "disambiguationCandidates": result["disambiguation_candidates"],
                           "extractionDiagnostics": result.get("extraction_diagnostics", []),
+                          "schemaWarnings": schema_warnings,
                           "contributions": result["contributions"]},
     }
     export["source"]["snapshotId"] = fingerprint(export)
