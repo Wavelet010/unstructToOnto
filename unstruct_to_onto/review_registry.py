@@ -61,6 +61,11 @@ class ReviewRegistry:
                     FOREIGN KEY(review_id) REFERENCES review_sessions(review_id)
                 );
             """)
+            # Remove historical UI-only locks without changing revision or
+            # decision generation. Actual running-attempt fences still apply.
+            db.execute("""UPDATE review_chunks
+                SET record_json=json_set(record_json,'$.locked',json('false'))
+                WHERE json_extract(record_json,'$.locked')=1""")
 
     def _session(self, db, review_id):
         row = db.execute("SELECT * FROM review_sessions WHERE review_id=?", (review_id,)).fetchone()
@@ -209,7 +214,11 @@ class ReviewRegistry:
 
     def _active_profile(self, db, session, ref):
         row = db.execute("SELECT version FROM profile_active WHERE profile_id=?", (ref["profile_id"],)).fetchone()
-        if row is None or row["version"] != ref["version"]:
+        historical = any(
+            (current := db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
+                                  (s["ontology_id"],)).fetchone()) is None or
+            current["version"] != s["version"] for s in session["scope"])
+        if (row is None or row["version"] != ref["version"]) and not historical:
             raise ReviewConflict("Profile revision is no longer active")
         profile = self.profiles._view(db, self.profiles._record(db, ref["profile_id"], ref["version"]))
         allowed = {s["ontology_id"]: s["version"] for s in session["scope"]}

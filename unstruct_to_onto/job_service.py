@@ -58,7 +58,7 @@ class JobService:
                     if not await update("matching"):
                         return
                     _,rows,records = await self.reviews.load(review_id,ids[offset:offset+20])
-                    pending = [r for row,r in zip(rows,records) if usable(row) and
+                    pending = [r for row,r in zip(rows,records) if (usable(row) or not row["content"].strip()) and
                         r["state"]=="pending" and not r["locked"] and r["candidates"] is None and r["assignment"] is None]
                     if pending:
                         changed = await self.reviews.match(review_id,MatchBatch(chunks=items(pending)))

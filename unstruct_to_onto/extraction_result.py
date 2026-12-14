@@ -386,6 +386,8 @@ def parse_result(raw, chunk, assignment):
                     item["attribute"] = resolve_id(item["attribute"], definition["allowed_attributes"], names, "attribute")
                     prop = next(a for a in definition["allowed_attributes"] if a["uri"] == item["attribute"])
                     item["entity"] = entity.name
+                    if row.get("unit") is not None and not isinstance(row["unit"], str):
+                        raise InvalidExtraction("Attribute unit must be text")
                     item["value"], item["unit"] = split_numeric_unit(item["value"], row.get("unit"), prop)
                     item["value"] = normalize_literal(item["value"], prop)
                     parsed = parse_extraction_response([item])

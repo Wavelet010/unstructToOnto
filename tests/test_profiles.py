@@ -278,3 +278,21 @@ def test_migrate_draft_reports_diff_and_keeps_valid_uris(rag):
         assert body["report"]["upgraded"][0]["old_version"]==v1
         assert body["report"]["upgraded"][0]["new_version"]==v2
         assert client.get("/ontology/profiles").json()==[]
+
+
+def test_more_than_128_eligible_presets_are_ranked(rag):
+    pytest.importorskip("faiss")
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        cfg=config(v)
+        cfg["examples"]=[]
+        for i in range(129):
+            save(client,cfg,profile_id=f"preset-{i:03d}")
+        from test_reviews import start, url, items, ok
+        # The default rag fixture has one prepared chunk.
+        status=rag.doc_status.get_by_id.return_value
+        cid=status["chunks_list"][0]
+        s=start(client,mode="profile_default",profile_top_k=3)
+        result=ok(client.post(url(s,"/match"),json={"chunks":items((cid,0))}))[0]
+        assert result["candidates"]["profiles"]["eligible_count"]==129
+        assert len(result["candidates"]["profiles"]["candidates"])==3

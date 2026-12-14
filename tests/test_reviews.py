@@ -377,3 +377,17 @@ def test_blank_chunk_does_not_block_match(two_chunks):
         data["c2"]["content"]="  "
         out=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0),("c2",0))}))
         assert [x["state"] for x in out]==["draft","skipped"]
+
+
+def test_frozen_draft_can_confirm_after_ontology_and_profile_update(two_chunks):
+    rag,data=two_chunks
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        p=save(client,config(v))
+        s=start(client)
+        action(client,s,"c1",0,"profile",profile=profile_ref(p))
+        new=ok(client.post("/ontology/schemas",data={"ontology_id":"devices","expected_version":v},
+                           files={"file":("new.ttl",TTL+b"ex:Device rdfs:comment \"updated\" .","text/turtle")}))
+        save(client,config(new["version"]),expected=p["version"])
+        confirmed=action(client,s,"c1",1,"confirm")
+        assert confirmed["assignment"]["profile"]==profile_ref(p)
