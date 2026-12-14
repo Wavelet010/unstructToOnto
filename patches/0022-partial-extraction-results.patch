@@ -85,7 +85,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
      try{sessionStorage.setItem('unstruct_last_graph_review_id',reviewId)}catch{/* ignore */}
      useGraphStore.getState().setOntologySource(projection)
      onOpenGraph()
-@@ -84,7 +84,7 @@
+@@ -84,11 +84,11 @@
    }
 -  async function download(format:'json'|'ttl') {
 +  async function download(format:'json'|'native'|'ttl') {
@@ -96,6 +96,11 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 -    const blob=new Blob([text],{type:format==='json'?'application/json':'text/turtle'})
 +    const blob=new Blob([text],{type:format==='ttl'?'text/turtle':'application/json'})
      const objectUrl=URL.createObjectURL(blob)
+     const a=document.createElement('a')
+-    a.href=objectUrl;a.download='ontology-instances.'+format
++    a.href=objectUrl;a.download=format==='json'?'lightrag-graph.json':format==='native'?'ontology-instances.json':'ontology-instances.ttl'
+     document.body.appendChild(a);a.click();a.remove()
+     setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)
 @@ -109,7 +109,9 @@
        </details>)}
      </div>

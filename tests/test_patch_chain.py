@@ -170,3 +170,5 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "p.phase==='partial'?'部分成功'" in (directory/"OntologyReviewDialog.tsx").read_text(encoding="utf-8")
 
     assert "下载 JSON（LightRAG 2.0）" in fusion and "download('native')" in fusion
+
+    assert "a.download=format==='json'?'lightrag-graph.json'" in fusion

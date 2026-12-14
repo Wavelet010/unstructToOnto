@@ -104,6 +104,12 @@ def test_cross_chunk_merge_export_and_provenance(two_chunks):
         response=client.post(url(s,"/export"),json=body)
         assert response.status_code==200,response.text
         exported = response.json()
+        from lightrag_import_contract import ImportPayload
+        validated = ImportPayload.model_validate(exported)
+        assert len(validated.entities) == 2
+        assert len(validated.relations) == 3
+        assert len(validated.evidence) == 2
+        assert "lightrag-graph.json" in response.headers["content-disposition"]
         assert exported["schemaVersion"] == "2.0"
         assert exported["source"]["system"] == "lightrag-edp"
         assert exported["source"]["format"] == "LIGHTRAG_ONTOLOGY_CANDIDATES_JSON"
@@ -406,6 +412,8 @@ def test_partial_export_explicit_and_provenance(two_chunks):
         assert result["extraction_diagnostics"]
         body = {"identity_rules": rules, "allow_partial": True, "expected_snapshot_id": result["snapshot_id"]}
         exchange = ok(client.post(url(s, "/export"), json=body))
+        from lightrag_import_contract import ImportPayload
+        ImportPayload.model_validate(exchange)
         assert exchange["schemaVersion"] == "2.0"
         assert exchange["rawAttributes"]["complete"] is False
         assert exchange["rawAttributes"]["coverage"]["missing_chunks"] == 1
