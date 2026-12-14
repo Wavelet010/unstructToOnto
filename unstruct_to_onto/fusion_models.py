@@ -13,6 +13,7 @@ class IdentityRule(StrictModel):
 class FusionRequest(StrictModel):
     identity_rules: list[IdentityRule] = Field(default_factory=list,max_length=128)
     expected_snapshot_id: Version | None = None
+    allow_partial: bool = False
 
 
 class ScopeVersion(StrictModel):

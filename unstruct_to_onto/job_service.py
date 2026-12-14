@@ -102,14 +102,17 @@ class JobService:
                     return
                 _,_,records = await self.reviews.load(review_id,ids[offset:offset+8])
                 current = await self.extraction.call("current",review_id,records)
-                pending = [r for r,a in zip(records,current) if a is None and r["state"] in ("confirmed","skipped")]
-                progress["reused"] += sum(a is not None and a["state"]=="succeeded" for a in current)
+                pending = [r for r,a in zip(records,current) if (a is None or
+                    (a.get("result") or {}).get("complete", True) is False) and r["state"] in ("confirmed","skipped")]
+                progress["reused"] += sum(a is not None and a["state"]=="succeeded" and
+                    (a.get("result") or {}).get("complete", True) for a in current)
                 progress["skipped"] += sum(a is not None and a["state"]=="skipped" for a in current)
                 if pending:
                     results = await self.extraction.run(review_id,self.extract_batch(chunks=items(pending)))
-                    progress["extracted"] += sum(a["state"]=="succeeded" for a in results)
+                    progress["extracted"] += sum(a["state"]=="succeeded" and (a.get("result") or {}).get("complete", True) for a in results)
                     progress["skipped"] += sum(a["state"]=="skipped" for a in results)
-                    failed = [a for a in results if a["state"] not in ("succeeded","skipped")]
+                    failed = [a for a in results if a["state"] not in ("succeeded","skipped") or
+                              (a.get("result") or {}).get("complete", True) is False]
                     progress["failed"] += len(failed)
                     if failed:
                         progress["failed_chunks"].extend(a["chunk_id"] for a in failed)

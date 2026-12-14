@@ -28,5 +28,5 @@ def project_graph(result):
            for r in result["relations"]]
     return {"snapshot_id":result["snapshot_id"],"review_id":result["review_id"],
             "document_id":result["document_id"],"directed":True,"multi":True,"read_only":True,
-            "nodes":nodes,"edges":edges,"is_truncated":False,"coverage":result["coverage"],
+            "nodes":nodes,"edges":edges,"is_truncated":False,"coverage":result["coverage"],"complete":result.get("complete", True),
             "self_loop_count":sum(loops.values())}

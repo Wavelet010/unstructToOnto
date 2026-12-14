@@ -26,7 +26,7 @@ class FusionService:
             # vectors/proposals/full schema and example snapshots for every chunk.
             records.extend({**{k:r[k] for k in ("chunk_id","revision","state","source_fingerprint")},
                             "decision_key":decision_key(r)} for r in page)
-        attempts,manifest = await self.extraction.call("export_snapshot",review_id,records)
+        attempts,manifest = await self.extraction.call("export_snapshot",review_id,records,allow_partial=request.allow_partial)
         result = await run_in_threadpool(assemble,session,attempts,manifest,request.identity_rules,schemas)
         if request.expected_snapshot_id is not None and request.expected_snapshot_id != result["snapshot_id"]:
             raise ReviewConflict("Fusion preview changed; refresh before downloading")
@@ -44,7 +44,7 @@ class FusionService:
             if any(chunk_fingerprint(row)!=record["source_fingerprint"]
                    for row,record in zip(rows,records[offset:offset+100])):
                 raise DocumentNotReady("Source changed during export; retry")
-        _,latest = await self.extraction.call("export_snapshot",review_id,records,manifest_only=True)
+        _,latest = await self.extraction.call("export_snapshot",review_id,records,manifest_only=True,allow_partial=request.allow_partial)
         if latest!=manifest:
             raise ReviewConflict("Extraction results changed during export; retry")
         return output

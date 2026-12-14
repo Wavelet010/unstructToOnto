@@ -105,6 +105,9 @@ def to_turtle(result,schemas):
     g.add((snapshot,U.reviewId,Literal(result["review_id"])))
     g.add((snapshot,U.identityRules,Literal(canonical(result["identity_rules"]))))
     g.add((snapshot,U.coverage,Literal(canonical(result["coverage"]))))
+    g.add((snapshot,U.complete,Literal(result["complete"])))
+    if result.get("extraction_diagnostics"):
+        g.add((snapshot,U.extractionDiagnostics,Literal(canonical(result["extraction_diagnostics"]))))
     g.add((snapshot,U.conflicts,Literal(canonical(result["conflicts"]))))
     g.add((snapshot,U.disambiguationCandidates,Literal(canonical(result["disambiguation_candidates"]))))
     for ref in result["ontology_scope"]:

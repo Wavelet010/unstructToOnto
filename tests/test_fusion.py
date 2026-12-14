@@ -361,3 +361,28 @@ def test_persisted_identity_rules_and_graph_latest(two_chunks):
         graph=ok(client.post(url(s,"/graph-latest")))
         assert graph["directed"] and graph["multi"] and graph["read_only"]
         assert graph["review_id"]==s["review_id"]
+
+
+def test_partial_export_explicit_and_provenance(two_chunks):
+    rag, data = two_chunks
+    llm = mock_model(rag)
+    with client_for(rag) as client:
+        s, _, rules = prepare(client, rag, data)
+        llm.return_value = encode(records("摄像机 D-001", 31.5)[:-1])
+        attempt = extract(client, s, ("c1", 2))[0]
+        assert attempt["state"] == "succeeded" and not attempt["result"]["complete"]
+        preview(client, s, rules, 409)
+        result = preview(client, s, rules, allow_partial=True)
+        assert not result["complete"]
+        assert result["coverage"]["partial_chunks"] == 1
+        assert result["coverage"]["missing_chunks"] == 1
+        assert len(result["entities"]) == 2
+        assert result["extraction_diagnostics"]
+        body = {"identity_rules": rules, "allow_partial": True, "expected_snapshot_id": result["snapshot_id"]}
+        assert ok(client.post(url(s, "/export"), json=body)) == result
+        ttl = client.post(url(s, "/export?format=ttl"), json=body)
+        assert ttl.status_code == 200
+        assert list(Graph().parse(data=ttl.text, format="turtle").objects(None, URIRef("urn:unstruct:vocab:complete"))) == [Literal(False)]
+        llm.return_value = encode(records("摄像机 D-001", 31.5))
+        retry = extract(client, s, ("c1", 2))[0]
+        assert retry["attempt_id"] != attempt["attempt_id"] and retry["result"].get("complete", True)

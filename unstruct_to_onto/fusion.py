@@ -1,5 +1,6 @@
 """Deterministic projection of current M5 facts; no new extraction or graph storage."""
 import re
+import unicodedata
 from collections import defaultdict
 from copy import deepcopy
 from .review_registry import canonical, fingerprint
@@ -35,7 +36,9 @@ def literal_key(attribute):
 
 
 def key_in_quote(value, quote):
-    text = str(value)
+    # Do not case-fold or remove identifier punctuation.
+    text = unicodedata.normalize("NFKC", str(value)).strip()
+    quote = unicodedata.normalize("NFKC", quote)
     # An ASCII identifier must not be merely a prefix/suffix of another
     # identifier, e.g. D-001 inside D-001-A or 1 inside 100.
     left = r"(?<![A-Za-z0-9_.-])" if re.match(r"[A-Za-z0-9_.-]",text) else ""
@@ -49,7 +52,11 @@ def identity(entity, rules):
         return None,"no_identity_rule"
     values = []
     for uri in keys:
-        candidates = {literal_key(a):a for a in entity["attributes"] if a["uri"]==uri}
+        def normalized_identity(a):
+            value = a["value"]
+            return unicodedata.normalize("NFKC", value).strip() if isinstance(value, str) else value
+        candidates = {canonical([type(a["value"]).__name__,normalized_identity(a),a.get("unit")]):a
+                      for a in entity["attributes"] if a["uri"]==uri}
         if len(candidates)!=1:
             return None,"missing_or_conflicting_identity"
         attribute = next(iter(candidates.values()))
@@ -59,7 +66,7 @@ def identity(entity, rules):
             return None,"unsupported_identity_value"
         if not key_in_quote(value,attribute["evidence"]["quote"]):
             return None,"identity_value_not_verbatim"
-        values.append([uri,value,attribute.get("unit")])
+        values.append([uri,normalized_identity(attribute),attribute.get("unit")])
     return values,None
 
 
@@ -129,8 +136,14 @@ def assemble(session, attempts, manifest, rules, schemas):
             add_evidence(edge["evidence"],evidence_ref(attempt,r["evidence"]))
     for (oid,cls,hint), ids in sorted(names.items()):
         if hint and len(ids)>1:
+            members = [entities[eid] for eid in sorted(ids)]
+            common = set.intersection(*(set(e["attributes"]) for e in members))
+            shared = [uri for uri in sorted(common) if len(set.intersection(
+                *(set(e["attributes"][uri]["values"]) for e in members))) > 0]
             unresolved.append({"ontology_id":oid,"class_uri":cls,"name_hint":hint,
-                               "candidate_ids":sorted(ids),"reason":"similar_name_not_identity"})
+                               "candidate_ids":sorted(ids),"reason":"similar_name_not_identity",
+                               "shared_attribute_uris":shared,
+                               "confidence_hint":"shared_attributes" if shared else "name_only"})
     conflicts = []
     for e in entities.values():
         e["evidence"] = list(e["evidence"].values())
@@ -162,11 +175,18 @@ def assemble(session, attempts, manifest, rules, schemas):
         rule["key_attributes"] = sorted(rule["key_attributes"])
     return {"schema_version":"unstruct-fusion-v1","review_id":session["review_id"],
             "document_id":session["document_id"],"source_revision":session["source_revision"],
-            "ontology_scope":session["scope"],"complete":True,
+            "ontology_scope":session["scope"],"complete":not any(m.get("extraction_status") for m in manifest),
             "snapshot_id":fingerprint([session["review_id"],manifest,rule_data]),
             "identity_rules":rule_data,
-            "coverage":{"total_chunks":len(manifest),"extracted_chunks":sum(m["state"]=="confirmed" for m in manifest),
-                        "skipped_chunks":sum(m["state"]=="skipped" for m in manifest)},
+            "coverage":{"total_chunks":len(manifest),"extracted_chunks":sum(m["state"]=="confirmed" and m["attempt_id"] is not None for m in manifest),
+                        "skipped_chunks":sum(m["state"]=="skipped" for m in manifest),
+                        **({"partial_chunks":sum(m.get("extraction_status")=="partial" for m in manifest),
+                            "missing_chunks":sum(m.get("extraction_status")=="missing" for m in manifest)}
+                           if any(m.get("extraction_status") for m in manifest) else {})},
             "entities":list(entities.values()),"relations":list(edges.values()),
             "conflicts":conflicts,"disambiguation_candidates":unresolved,"sources":list(sources.values()),
-            "contributions":manifest}
+            "contributions":manifest,
+            **({"extraction_diagnostics":[{"chunk_id":a["chunk_id"],"attempt_id":a["attempt_id"],
+                                         **a["result"]["diagnostics"]} for a in attempts
+                                        if a and a.get("result") and a["result"].get("diagnostics")]}
+               if any(a and a.get("result") and a["result"].get("diagnostics") for a in attempts) else {})}
