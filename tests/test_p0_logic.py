@@ -82,7 +82,7 @@ def test_allow_partial_extract_and_document_summaries_sqlite(tmp_path):
     # Upgrading ontology marks existing review summary as scope_stale instead of crashing.
     ont.put("devices", TTL_V2, expected_version=schema["version"])
     s1_stale = ext.document_summaries(["doc-1"])["doc-1"]
-    assert s1_stale["scope_stale"] is True
+    assert s1_stale["scope_stale"] is False and s1_stale["historical_scope"] is True
 
 
 def test_persisted_identity_rules_and_completed_reviews_sqlite(tmp_path):
@@ -129,9 +129,9 @@ def test_persisted_identity_rules_and_completed_reviews_sqlite(tmp_path):
     done = ext.completed_reviews()
     assert len(done) == 1 and done[0]["review_id"] == rid and done[0]["document_id"] == "doc-complete"
 
-    # Upgrading ontology hides stale review from completed_reviews.
+    # Historical frozen review remains usable after activation of a new version.
     ont.put("devices", TTL_V2, expected_version=ver)
-    assert ext.completed_reviews() == []
+    assert ext.completed_reviews()[0]["review_id"] == rid
 
 
 def test_p2_project_selections_and_review_clone_sqlite(tmp_path):

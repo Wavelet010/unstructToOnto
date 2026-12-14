@@ -220,7 +220,7 @@ def test_ontology_change_before_publish(two_chunks):
             return encode(rows())
         llm.side_effect=mutate
         out=extract(client,s,("c1",2))[0]
-        assert out["state"]=="stale" and out["result"] is None
+        assert out["state"]=="succeeded" and out["result"] is not None
 
 
 def test_token_budget_and_generated_source_rejected(two_chunks,monkeypatch):
@@ -621,3 +621,22 @@ def test_literal_formats_and_explicit_unit():
     assert normalize_literal("2026/01/28 10:30",dt)=="2026-01-28T10:30:00"
     assert normalize_literal("2026年1月28日 10:30",dt)=="2026-01-28T10:30:00"
     assert split_numeric_unit("31.5℃",None,decimal)==("31.5","℃")
+
+
+def test_supplement_and_replace_modes(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,_,_=setup(client,rag,data)
+        first=extract(client,s,("c1",2))[0]
+        llm.return_value=encode([rows()[0],rows()[-1]])
+        def retry(mode):
+            return ok(client.post(url(s,"/extract"),json={"chunks":items(("c1",2)),"reextract_mode":mode}))[0]
+        second=retry("supplement")
+        assert second["state"]=="succeeded"
+        assert second["supplemented_from"]==[first["attempt_id"]]
+        assert len(second["result"]["entities"])==2 and len(second["result"]["relations"])==1
+        assert second["result"]["entities"][0]["attributes"]
+        assert second["result"]["entities"][0]["evidence"]["origin_attempt_id"]==first["attempt_id"]
+        third=retry("replace")
+        assert len(third["result"]["entities"])==1 and third["result"]["relations"]==[]

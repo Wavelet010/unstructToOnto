@@ -135,6 +135,10 @@ class ExtractionRegistry:
                     self.reviews._current_scope(db, session)
                 except ReviewConflict:
                     scope_stale = True
+                historical_scope = any(
+                    (current := db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
+                                           (s["ontology_id"],)).fetchone()) is None or
+                    current["version"] != s["version"] for s in session["scope"])
                 summary = self._ready(db, session)
                 records = db.execute(
                     """SELECT chunk_id,json_extract(record_json,'$.state') AS state,
@@ -179,7 +183,7 @@ class ExtractionRegistry:
                 result[doc_id] = {
                     "review_id": review_id,
                     "mode": session["config"].get("mode"),
-                    "scope_stale": scope_stale,
+                    "scope_stale": scope_stale, "historical_scope": historical_scope,
                     "active_job": active_job,
                     "current_complete": len(successful),
                     "current_partial": len(partial),
@@ -224,7 +228,7 @@ class ExtractionRegistry:
             return rules
 
     def completed_reviews(self, limit=50):
-        """List recent active-scope reviews whose extraction coverage is complete (ready for graph/export)."""
+        """List reviews with usable results; distinguish partial from complete."""
         with self.ontologies._connect() as db:
             db.execute("BEGIN")
             rows = db.execute(
@@ -241,7 +245,7 @@ class ExtractionRegistry:
                 except ReviewConflict:
                     continue
                 summary = self._ready(db, session)
-                if not summary["ready"] or summary["total"] == 0:
+                if summary["total"] == 0:
                     continue
                 review_id = session["review_id"]
                 records = db.execute(
@@ -258,9 +262,8 @@ class ExtractionRegistry:
                         rec = dict(r)
                         rec["assignment"] = json.loads(rec["assignment"]) if rec["assignment"] is not None else None
                         keys[rec["chunk_id"]] = decision_key(rec)
-                if len(keys) != summary["total"]:
-                    continue
-                successful = set()
+                skipped = {r["chunk_id"] for r in records if r["state"] == "skipped"}
+                successful = {}
                 has_running = False
                 for r in db.execute(
                     "SELECT chunk_id,decision_key,state, json_extract(details_json,'$.result.complete') AS result_complete FROM extraction_attempts WHERE review_id=? ORDER BY rowid",
@@ -268,18 +271,21 @@ class ExtractionRegistry:
                 ):
                     if r["state"] == "running":
                         has_running = True
-                        break
-                    if keys.get(r["chunk_id"]) == r["decision_key"] and r["state"] in ("succeeded", "skipped"):
-                        successful.add(r["chunk_id"])
-                if has_running or len(successful) != summary["total"]:
+                    if keys.get(r["chunk_id"]) == r["decision_key"] and r["state"] == "succeeded":
+                        successful[r["chunk_id"]] = r["result_complete"] != 0
+                if not successful:
                     continue
+                complete_count = sum(successful.values()) + len(skipped)
+                partial_count = len(successful) - sum(successful.values())
                 completed.append({
                     "review_id": review_id,
                     "document_id": session["document_id"],
                     "created_at": session["created_at"],
                     "mode": session["config"].get("mode"),
                     "total": summary["total"],
-                    "scope": session["scope"],
+                    "complete": complete_count == summary["total"] and not has_running,
+                    "current_complete": complete_count, "current_partial": partial_count,
+                    "running": has_running, "scope": session["scope"],
                 })
             return completed
 
@@ -374,6 +380,16 @@ class ExtractionRegistry:
                         raise ReviewConflict("Review changed during extraction")
                 except ReviewConflict as exc:
                     state,result,error = "stale",None,str(exc)
+            if state == "succeeded" and details.get("reextract_mode") == "supplement":
+                prior = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=?
+                    AND decision_key=? AND state='succeeded' AND attempt_id<>?
+                    ORDER BY rowid DESC LIMIT 1""",
+                    (review_id,row["chunk_id"],row["decision_key"],attempt_id)).fetchone()
+                if prior:
+                    from .extraction_merge import merge_results
+                    previous = self._view(prior)
+                    result = merge_results(previous["result"],result,previous["attempt_id"])
+                    details["supplemented_from"] = previous.get("supplemented_from", []) + [previous["attempt_id"]]
             details.update(result=result if state=="succeeded" else None, error=error,
                            phase="partial" if state=="succeeded" and result and not result.get("complete", True) else state)
             if diagnostics:

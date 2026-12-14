@@ -1,6 +1,7 @@
 """Actual prompt preview, isolated preset trial, and formal extraction attempts."""
 from fastapi import APIRouter, HTTPException, Query, BackgroundTasks
 from pydantic import Field
+from typing import Literal
 from .profile_models import StrictModel, Identifier, Version, ProfileConfig
 from .profile_validation import InvalidProfile
 from .review_models import ChunkRevision
@@ -18,6 +19,7 @@ class ExtractBatch(StrictModel):
     chunks: list[ChunkRevision] = Field(min_length=1,max_length=8)
     force: bool = False
     allow_partial: bool = False
+    reextract_mode: Literal["supplement", "replace"] | None = None
 
 
 class DocumentSummaryRequest(StrictModel):

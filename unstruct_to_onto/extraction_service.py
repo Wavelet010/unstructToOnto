@@ -138,6 +138,7 @@ class ExtractionService:
                        "prompt_hash":prompt["prompt_hash"] if prompt else None,
                        "example_ids":prompt["example_ids"] if prompt else [],
                        "result":None,"error":preparation_error,
+                       "reextract_mode":getattr(request,"reextract_mode",None),
                        "phase":"failed" if preparation_error else ("queued" if prompt else "skipped")}
             for key in ("parsed_source_span","section_id","parent_section_id","chunking_strategy","event_part","event_parts","source_segments"):
                 if key in chunk:
@@ -146,7 +147,7 @@ class ExtractionService:
                                                      "contract":"m5-evidence-jsonl-v1"})
             prepared.append((record,details))
         await self.reviews.assert_source(session,rows)
-        reserved = await self.call("begin",review_id,prepared,request.force,request.allow_partial,independent)
+        reserved = await self.call("begin",review_id,prepared,request.force or getattr(request,"reextract_mode",None) is not None,request.allow_partial,independent)
         return session,rows,records,model,func,prompts,reserved
 
     async def prepare_queue(self,review_id,request):
