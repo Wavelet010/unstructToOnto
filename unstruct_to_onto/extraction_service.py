@@ -119,11 +119,15 @@ class ExtractionService:
             if record["state"] not in ("confirmed","skipped"):
                 raise ReviewConflict("Chunk not confirmed or skipped")
             prompt = None
+            preparation_error = None
             if record["state"] == "confirmed":
-                if func is None:
-                    func = self.model()
-                prompt = self.prompt(chunk,record["assignment"],record["candidates"])
-                prompts[item.chunk_id] = prompt
+                try:
+                    if func is None:
+                        func = self.model()
+                    prompt = self.prompt(chunk,record["assignment"],record["candidates"])
+                    prompts[item.chunk_id] = prompt
+                except (ExtractionInputError, ModelUnavailable) as exc:
+                    preparation_error = str(exc)[:4000]
             details = {"document_id":session["document_id"],"source_revision":session["source_revision"],
                        "source_fingerprint":record["source_fingerprint"],
                        "source":{"file_path":chunk.get("file_path"),"chunk_order_index":chunk.get("chunk_order_index"),
@@ -133,7 +137,8 @@ class ExtractionService:
                        "ontology_scope":session["scope"],"model":model if prompt else None,
                        "prompt_hash":prompt["prompt_hash"] if prompt else None,
                        "example_ids":prompt["example_ids"] if prompt else [],
-                       "result":None,"error":None,"phase":"queued" if prompt else "skipped"}
+                       "result":None,"error":preparation_error,
+                       "phase":"failed" if preparation_error else ("queued" if prompt else "skipped")}
             for key in ("parsed_source_span","section_id","parent_section_id","chunking_strategy","event_part","event_parts","source_segments"):
                 if key in chunk:
                     details["source"][key]=chunk[key]

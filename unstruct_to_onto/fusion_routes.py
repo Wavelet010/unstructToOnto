@@ -77,7 +77,7 @@ def create_fusion_routes(get_extraction_service):
         try:
             session = await svc.reviews.call("get", review_id)
             saved = await svc.call("get_identity_rules", [(s["ontology_id"], s["version"]) for s in session["scope"]])
-            req = FusionRequest(identity_rules=[IdentityRule.model_validate(r) for r in saved])
+            req = FusionRequest(identity_rules=[IdentityRule.model_validate(r) for r in saved], allow_partial=True)
             result = await FusionService(svc).build(review_id, req, "preview")
             return await run_in_threadpool(project_graph, result)
         except (ReviewNotFound,DocumentNotFound,OntologyNotFound) as exc:

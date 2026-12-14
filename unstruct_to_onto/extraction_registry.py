@@ -307,7 +307,7 @@ class ExtractionRegistry:
                     raise ReviewConflict("Chunk extraction already running; inspect or abandon the attempt")
                 # Latest successful result for the same exact decision and prompt/model
                 # may be reused. Failure of a forced retry does not remove history.
-                if not force:
+                if not force and not details.get("error"):
                     prior = db.execute("""SELECT * FROM extraction_attempts WHERE review_id=? AND chunk_id=?
                         AND decision_key=? AND state IN ('succeeded','skipped')
                         ORDER BY rowid DESC LIMIT 1""",
@@ -317,9 +317,9 @@ class ExtractionRegistry:
                         results.append((self._view(prior),False))
                         continue
                 attempt_id = uuid.uuid4().hex
-                state = "skipped" if record["state"] == "skipped" else "running"
+                state = "failed" if details.get("error") else ("skipped" if record["state"] == "skipped" else "running")
                 db.execute("""INSERT INTO extraction_attempts(attempt_id,review_id,chunk_id,review_revision,decision_key,state,details_json,finished_at)
-                    VALUES (?,?,?,?,?,?,?,CASE WHEN ?='skipped' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END)""",
+                    VALUES (?,?,?,?,?,?,?,CASE WHEN ? IN ('skipped','failed') THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') END)""",
                     (attempt_id,review_id,cid,record["revision"],key,state,canonical(details),state))
                 results.append((self._view(self._attempt(db,review_id,attempt_id)),state=="running"))
             return results

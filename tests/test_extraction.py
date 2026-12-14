@@ -232,9 +232,10 @@ def test_token_budget_and_generated_source_rejected(two_chunks,monkeypatch):
     monkeypatch.setenv("MAX_EXTRACT_INPUT_TOKENS","10")
     with client_for(rag) as client:
         s,_,_=setup(client,rag,data)
-        extract(client,s,("c1",2),status=422)
+        failed=extract(client,s,("c1",2))[0]
+        assert failed["state"]=="failed" and "budget" in failed["error"]
         assert not llm.called
-        assert not ok(client.get(url(s,"/chunks/c1/extraction-history")))
+        assert ok(client.get(url(s,"/chunks/c1/extraction-history")))[0]["attempt_id"]==failed["attempt_id"]
         # A separate review of a generated multimodal chunk cannot be used as raw evidence.
         data["c1"]["sidecar"]={"type":"image","id":"image1"}
         fresh=start(client)
@@ -242,7 +243,7 @@ def test_token_budget_and_generated_source_rejected(two_chunks,monkeypatch):
         action(client,fresh,"c1",0,"profile",profile=profile_ref(p))
         action(client,fresh,"c1",1,"confirm")
         action(client,fresh,"c2",0,"skip")
-        extract(client,fresh,("c1",2),status=422)
+        assert extract(client,fresh,("c1",2))[0]["state"]=="failed"
         assert not llm.called
 
 
@@ -550,3 +551,24 @@ def test_repeated_evidence_does_not_fail():
     evidence = locate("甲" * 300, "甲")
     assert evidence["ambiguous"] and evidence["total_matches"] == 300
     assert len(evidence["spans"]) == 256
+
+
+def test_prepare_error_isolated_within_batch(two_chunks, monkeypatch):
+    from unstruct_to_onto.extraction_service import ExtractionService
+    from unstruct_to_onto.extraction_prompt import ExtractionInputError
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    original=ExtractionService.prompt
+    def prompt(self,chunk,*args,**kwargs):
+        if chunk.get("chunk_id")=="c2":
+            raise ExtractionInputError("test budget")
+        return original(self,chunk,*args,**kwargs)
+    with client_for(rag) as client:
+        s,_,_=setup(client,rag,data)
+        p=ok(client.get("/ontology/profiles/inspection"))
+        action(client,s,"c2",1,"profile",profile=profile_ref(p))
+        action(client,s,"c2",2,"confirm")
+        monkeypatch.setattr(ExtractionService,"prompt",prompt)
+        out=extract(client,s,("c1",2),("c2",3))
+        assert [x["state"] for x in out]==["succeeded","failed"]
+        assert "test budget" in out[1]["error"] and llm.await_count==1
