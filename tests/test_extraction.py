@@ -278,7 +278,7 @@ def test_progress_and_failed_forced_retry_retains_current(two_chunks):
     with client_for(rag) as client:
         s,_,_=setup(client,rag,data)
         initial=ok(client.get(url(s,"/extraction-status")))
-        assert initial["ready"] and initial["current_complete"]==0
+        assert initial["ready"] and initial["current_complete"]==1
         first=extract(client,s,("c1",2),("c2",1))
         progress=ok(client.get(url(s,"/extraction-status")))
         assert progress["current_complete"]==2 and progress["current_missing"]==0

@@ -105,6 +105,7 @@ class ExtractionRegistry:
                     else:
                         successful.add(cid)
                         partial.discard(cid)
+            successful.update(r["chunk_id"] for r in records if r["state"]=="skipped")
             summary.update(current_complete=len(successful), current_missing=summary["total"]-len(successful),
                 current_partial=len(partial),
                 running_attempts=running,
@@ -172,6 +173,7 @@ class ExtractionRegistry:
                         else:
                             successful.add(cid)
                             partial.discard(cid)
+                successful.update(r["chunk_id"] for r in records if r["state"]=="skipped")
                 active_job = None
                 if has_jobs:
                     jrow = db.execute(
@@ -283,7 +285,7 @@ class ExtractionRegistry:
                     "created_at": session["created_at"],
                     "mode": session["config"].get("mode"),
                     "total": summary["total"],
-                    "complete": complete_count == summary["total"] and not has_running,
+                    "complete": complete_count == summary["total"],
                     "current_complete": complete_count, "current_partial": partial_count,
                     "running": has_running, "scope": session["scope"],
                 })
