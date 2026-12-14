@@ -35,9 +35,6 @@ def range_recipe(row,fp,start,end,rag,meta=None):
     text=row["content"][start:end]
     if not text.strip() or len(text)>MAX_TEXT:
         raise InvalidProfile("Select 1–32000 nonblank source characters")
-    limit=getattr(rag,"embedding_token_limit",None)
-    if limit and len(rag.tokenizer.encode(text))>limit:
-        raise InvalidProfile("Selected range exceeds native embedding token limit")
     return [{"native_chunk_id":row["chunk_id"],"start":start,"end":end,
              "source_fingerprint":fp,"separator":"","source_kind":"parsed_document",
              **({"chunk_meta":meta} if meta else {})}]

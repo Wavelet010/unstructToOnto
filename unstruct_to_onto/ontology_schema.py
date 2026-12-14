@@ -9,7 +9,7 @@ class InvalidOntology(ValueError):
     pass
 
 
-SCHEMA_SEMANTICS = "ontology-platform-v1"
+SCHEMA_SEMANTICS = "ontology-platform-v2"
 
 
 def parse_ttl(ontology_id: str, raw: bytes):
@@ -33,6 +33,7 @@ def parse_ttl(ontology_id: str, raw: bytes):
     declared = set()
     names = {}
     issues = set()
+    warnings = set()
     for kind, elements in categories:
         for node in graph.subjects(RDF.type, kind):
             if not isinstance(node, URIRef):
@@ -61,14 +62,15 @@ def parse_ttl(ontology_id: str, raw: bytes):
             # Its runtime treats those lists as alternatives/full inheritance,
             # so preserve every URI instead of forcing TG's scalar fields here.
             if any(not isinstance(v, URIRef) for v in values):
-                issues.add(f"Unsupported anonymous {OntologyParser.local_name(predicate)} on {node}")
+                target = warnings if node in classes and predicate in (RDFS.subClassOf, OWL.equivalentClass) else issues
+                target.add(f"Unsupported anonymous {OntologyParser.local_name(predicate)} on {node}")
             if predicate == OWL.inverseOf and len(values) > 1:
                 issues.add(f"Unsupported multiple inverseOf on {node}")
             if predicate in (RDFS.subClassOf, RDFS.domain) or (predicate == RDFS.range and node in obj_props):
-                for value in values - classes:
+                for value in {v for v in values if isinstance(v, URIRef)} - classes:
                     issues.add(f"Unresolved class reference {value} on {node}")
             if predicate == OWL.equivalentClass:
-                for value in values - classes:
+                for value in {v for v in values if isinstance(v, URIRef)} - classes:
                     issues.add(f"Unresolved class reference {value} on {node}")
             if predicate == OWL.inverseOf:
                 for value in values - obj_props:
@@ -78,16 +80,16 @@ def parse_ttl(ontology_id: str, raw: bytes):
                  OWL.equivalentProperty, OWL.propertyChainAxiom, OWL.oneOf,
                  OWL.hasKey, OWL.propertyDisjointWith, OWL.onDatatype, OWL.withRestrictions):
         if any(graph.triples((None, pred, None))):
-            issues.add("Unsupported axiom: " + OntologyParser.local_name(pred))
+            warnings.add("Unsupported axiom: " + OntologyParser.local_name(pred))
     if any(graph.subjects(RDF.type, OWL.Restriction)):
-        issues.add("OWL restrictions require a separate constraint implementation")
+        warnings.add("OWL restrictions require a separate constraint implementation")
     # Upstream exposes functional object properties but not other property characteristics.
     for kind in (OWL.TransitiveProperty, OWL.SymmetricProperty, OWL.InverseFunctionalProperty,
                  OWL.AsymmetricProperty, OWL.ReflexiveProperty, OWL.IrreflexiveProperty):
         if any(graph.subjects(RDF.type, kind)):
-            issues.add("Unsupported property characteristic: " + OntologyParser.local_name(kind))
+            warnings.add("Unsupported property characteristic: " + OntologyParser.local_name(kind))
     if any(n not in obj_props for n in graph.subjects(RDF.type, OWL.FunctionalProperty)):
-        issues.add("Functional datatype/undeclared property is not preserved by upstream")
+        warnings.add("Functional datatype/undeclared property is not preserved by upstream")
     parent_graph = {node: {p for p in graph.objects(node, RDFS.subClassOf)
                            if isinstance(p, URIRef) and p in classes}
                     for node in classes}
@@ -111,7 +113,7 @@ def parse_ttl(ontology_id: str, raw: bytes):
     full_refs = {}
     for node in declared:
         full_refs[str(node)] = {
-            key: [str(v) for v in sorted(graph.objects(node, pred), key=str)]
+            key: [str(v) for v in sorted(graph.objects(node, pred), key=str) if isinstance(v, URIRef)]
             for key, pred in (("parent_uris", RDFS.subClassOf), ("domain_uris", RDFS.domain),
                               ("range_uris", RDFS.range), ("inverse_uris", OWL.inverseOf),
                               ("equivalent_uris", OWL.equivalentClass))
@@ -134,7 +136,7 @@ def parse_ttl(ontology_id: str, raw: bytes):
     schema = {
         "ontology_id": ontology_id, "namespace": parsed.namespace,
         "classes": {}, "object_properties": {}, "datatype_properties": {},
-        "issues": sorted(issues), "matchable": not issues,
+        "issues": sorted(issues | warnings), "warnings": sorted(warnings), "matchable": not issues,
         "schema_semantics": SCHEMA_SEMANTICS,
     }
     for name in ("classes", "object_properties", "datatype_properties"):

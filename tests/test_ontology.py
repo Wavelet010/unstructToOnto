@@ -45,7 +45,7 @@ def test_parse_real_tg_parser():
 ])
 def test_unsupported_axioms_are_visible_and_block_matching(extra, problem):
     _, schema = parse_ttl("devices", TTL + extra)
-    assert not schema["matchable"]
+    assert schema["matchable"] == (problem == "OWL restrictions")
     assert any(problem in issue for issue in schema["issues"])
 
 
@@ -53,7 +53,7 @@ def test_ontology_platform_shared_domains_multiple_parents_and_equivalence():
     from unstruct_to_onto.profile_validation import SchemaConstraints
     _, schema = parse_ttl("platform", PLATFORM_TTL)
     assert schema["matchable"], schema["issues"]
-    assert schema["schema_semantics"] == "ontology-platform-v1"
+    assert schema["schema_semantics"] == "ontology-platform-v2"
     assert schema["datatype_properties"]["temperature"]["domain_uris"] == [
         "https://example.org/device#Device", "https://example.org/device#Zone"]
     assert schema["classes"]["Camera"]["parent_uris"] == [
@@ -114,7 +114,7 @@ def test_registry_reparses_old_derived_schema(tmp_path):
                    (__import__("json").dumps(stale), "platform", saved["version"]))
     reopened = OntologyRegistry(path)
     refreshed = reopened.get("platform")
-    assert refreshed["schema_semantics"] == "ontology-platform-v1"
+    assert refreshed["schema_semantics"] == "ontology-platform-v2"
     assert refreshed["matchable"] and refreshed["issues"] == []
 
 
@@ -310,3 +310,9 @@ ex:temperature ex:internalId "not model guidance" .
     assert attr["comment"] == "Measured temperature"
     assert attr["prompt_annotations"] == {"unit": ["Celsius"]}
     assert attr["datatypes"] == ["xsd:decimal"]
+
+
+def test_unsupported_characteristics_warn_without_blocking_named_schema():
+    _, schema = parse_ttl("devices", TTL + b"ex:locatedIn a owl:SymmetricProperty . ex:Device owl:disjointWith ex:Zone .")
+    assert schema["matchable"] and schema["warnings"]
+    assert schema["object_properties"]["locatedIn"]["domain_uris"]

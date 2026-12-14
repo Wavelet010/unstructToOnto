@@ -70,10 +70,10 @@ def test_joint_match_review_lock_and_restart(two_chunks):
         frozen = deepcopy(first["assignment"])
         first = action(client, s, "c1", 2, "lock")
         ok(client.post(url(s, "/match"), json={"chunks": items(("c1", 3))}), 409)
-        action(client, s, "c1", 3, "skip", 409)
-        # Failed batch must leave the other chunk unchanged.
+        # A stale revision must still fail; the historical lock no longer does.
+        action(client, s, "c1", 2, "skip", 409)
         ok(client.post(url(s, "/apply-profile"), json={
-            "chunks": items(("c2", 1), ("c1", 3)), "profile": profile_ref(p)}), 409)
+            "chunks": items(("c2", 1), ("c1", 2)), "profile": profile_ref(p)}), 409)
         page = ok(client.get(url(s, "/chunks")))
         assert page["chunks"][1]["review"]["revision"] == 1
         assert page["chunks"][0]["chunk"]["sidecar"] == {"block_ids": ["b1"]}

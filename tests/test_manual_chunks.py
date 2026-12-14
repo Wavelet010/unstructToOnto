@@ -247,10 +247,9 @@ def test_limits_and_generated_text(two_chunks):
         upload(client);s=start(client)
         preview(client,s,[("c2",0)],status=422)
         prev=preview(client,s,[("c1",0)])
-        apply(client,s,[("c1",0)],prev,[1],status=422)
-        edited=apply(client,s,[("c1",0)],prev,[6])
+        edited=apply(client,s,[("c1",0)],prev,[1])
         rows=page(client,s)["chunks"]
-        assert [r["chunk"]["tokens"] for r in rows[:2]]==[6,6]
+        assert [r["chunk"]["tokens"] for r in rows[:2]]==[1,11]
         assert edited["total"]==3
 
 

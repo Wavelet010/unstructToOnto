@@ -53,8 +53,6 @@ class ProfileIndex:
     async def match(self, schemas, profiles, text, top_k=10, threshold=0.3, *, query=None, ontology_store=None):
         if not text.strip():
             raise IncompatibleScope("Matching text is empty")
-        if len(profiles) > 128:
-            raise IncompatibleScope("More than 128 eligible profiles; narrow the ontology scope")
         result = {"scope": [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in schemas],
                   "top_k": top_k, "threshold": threshold, "eligible_count": len(profiles),
                   "ranking_method": "weighted_cosine_v1", "candidates": [],
