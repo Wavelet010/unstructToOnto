@@ -444,3 +444,46 @@ def test_compact_schema_collision_and_scoped_round_trip():
     compact = map_fact_ids(facts, assignment, compact=True)
     assert compact[0]["evidence"] == a and compact[0]["entity"] == "Device"
     assert map_fact_ids(compact, assignment) == facts
+
+
+@pytest.mark.parametrize("name,evidence", [
+    ("设备D-001", "设备 D-001"),
+    ("设备 D-001", "D-001 位于 Z-001"),
+    ("D-001号设备", "设备 D-001"),
+])
+def test_entity_name_can_be_integrated_without_verbatim_evidence(two_chunks, name, evidence):
+    rag, data = two_chunks
+    response = rows()
+    response[0]["entity"] = name
+    response[0]["evidence"] = evidence
+    response[2]["entity"] = name
+    response[3]["subject"] = name
+    assert name not in evidence
+    mock_model(rag, encode(response))
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        out = extract(client, s, ("c1", 2))[0]
+        assert out["state"] == "succeeded", out
+        entity = out["result"]["entities"][0]
+        assert entity["name"] == name
+        assert entity["evidence"]["quote"] == evidence
+        assert entity["attributes"][0]["value"] == 31.5
+        assert out["result"]["relations"][0]["source"] == entity["id"]
+        for span in entity["evidence"]["spans"]:
+            assert SOURCE[span["start"]:span["end"]] == evidence
+
+
+def test_normalized_name_does_not_allow_fabricated_evidence(two_chunks):
+    rag, data = two_chunks
+    response = rows()
+    response[0]["entity"] = "设备D-001"
+    response[0]["evidence"] = "设备于今日发生告警"
+    response[2]["entity"] = response[0]["entity"]
+    response[3]["subject"] = response[0]["entity"]
+    mock_model(rag, encode(response))
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        out = extract(client, s, ("c1", 2))[0]
+        assert out["state"] == "failed"
+        assert out["result"] is None
+        assert "evidence" in out["error"].lower()

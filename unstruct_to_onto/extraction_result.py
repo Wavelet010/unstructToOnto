@@ -116,8 +116,9 @@ def parse_result(raw, chunk, assignment):
         eid = row["id"]
         if eid in entities:
             raise InvalidExtraction("Duplicate entity ID")
-        if e.entity not in row["evidence"]:
-            raise InvalidExtraction("Entity name must occur in its own evidence")
+        # Entity names may be normalized or composed from context in this
+        # chunk. Evidence remains a real source quote, validated below; it
+        # need not contain the exact spelling of the extracted name.
         entities[eid] = {"id":eid, "ontology_id":row["ontology_id"], "class_uri":e.type,
                          "name":e.entity, "evidence":row["evidence"], "attributes":[]}
     def endpoint(eid, oid, name, cls):
