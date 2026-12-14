@@ -182,16 +182,6 @@ class ReviewService:
         if len(rows)==1 and not request.cuts:
             raise InvalidProfile("Split one chunk or select multiple adjacent chunks to merge")
         recipes=manual_chunks.partition(preview["text"],preview["source_segments"],request.cuts)
-        # Native tokenization is reused, and no artificial free-text is accepted.
-        tokenizer=getattr(self.rag,"tokenizer",None)
-        limit=getattr(self.rag,"embedding_token_limit",None)
-        if tokenizer is not None and limit and limit>0:
-            bounds=[0,*request.cuts,len(preview["text"])]
-            def actual_piece(a,b):
-                parts=[m for m in preview["source_segments"] if m["chunk_end"]>a and m["chunk_start"]<b]
-                return preview["text"][max(a,parts[0]["chunk_start"]):min(b,parts[-1]["chunk_end"])]
-            if any(len(tokenizer.encode(actual_piece(a,b)))>limit for a,b in zip(bounds,bounds[1:])):
-                raise InvalidProfile("New chunk exceeds native embedding token limit; add a split")
         # Keep unchanged selected chunks (including confirmed facts). Never
         # resurrect IDs retired by an earlier edit.
         remaining=[(row["chunk_id"],manual_chunks.recipe_for(row,chunk_fingerprint)) for row in rows]
@@ -206,18 +196,7 @@ class ReviewService:
         return await self.call("replace_layout",review_id,request.expected_layout_revision,records,replacements,request.preview_hash)
 
     async def scope(self, session, include_profiles=False):
-        ids = [s["ontology_id"] for s in session["scope"]]
-        try:
-            if include_profiles:
-                schemas, profiles = await self.active(ids)
-            else:
-                schemas = await run_in_threadpool(self.registry.ontologies.active_snapshot, ids)
-                profiles = []
-        except OntologyNotFound as exc:
-            raise ReviewConflict("Ontology scope changed; create a new review") from exc
-        if [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in schemas] != session["scope"]:
-            raise ReviewConflict("Ontology scope changed; create a new review")
-        return schemas, profiles
+        return await self.call("frozen_scope", session, include_profiles)
 
     async def assert_source(self, session, rows):
         ids = [row["chunk_id"] for row in rows]
@@ -229,8 +208,6 @@ class ReviewService:
     def check_revision(record, expected, *, unlocking=False):
         if record["revision"] != expected:
             raise ReviewConflict("Chunk revision changed; reload")
-        if record["locked"] and not unlocking:
-            raise ReviewConflict("Chunk is locked; unlock first")
 
     async def page(self, review_id, offset, limit):
         session = await self.call("get", review_id)
@@ -256,16 +233,24 @@ class ReviewService:
         schemas, profiles = await self.scope(session, include_profiles=mode not in ("full","subset"))
         mapped = {s["ontology_id"]: s for s in schemas}
         config = session["config"]
-        if any(not row["content"].strip() for row in rows):
-            raise IncompatibleScope("Cannot match a blank chunk; skip or select manually")
         direct=mode=="full" or (mode=="profile_default" and not profiles)
         indexed = None if direct else await self.ontology_index._index(schemas)
         use_heading = bool(config.get("use_heading_context"))
         query_texts = [match_query_text(row, use_heading) for row in rows]
         # One batched query call, one vector per native chunk, reused across both paths.
-        queries = [None]*len(rows) if direct else await self.ontology_index.embedding.vectors(query_texts, "query")
+        nonblank = [i for i, row in enumerate(rows) if row["content"].strip()]
+        queries = [None]*len(rows)
+        if not direct and nonblank:
+            vectors = await self.ontology_index.embedding.vectors([query_texts[i] for i in nonblank], "query")
+            for i, vector in zip(nonblank, vectors):
+                queries[i] = vector
         updates = []
         for row, qtext, record, query in zip(rows, query_texts, records, queries):
+            if not row["content"].strip():
+                record.update(state="skipped", source_fingerprint=chunk_fingerprint(row),
+                              candidates=None, proposal=None, assignment=None)
+                updates.append((record["revision"], record, False))
+                continue
             ontology = {"candidates":[],"subsets":[],"selection_status":"not_requested"} if direct else await self.ontology_index.match(schemas, qtext,
                 config["ontology_top_k"], config["ontology_threshold"], query=query, indexed=indexed)
             preset = {"candidates":[],"selection_status":"not_requested"} if direct or mode=="subset" else await self.profile_index.match(schemas, profiles, qtext,
@@ -363,8 +348,6 @@ class ReviewService:
                 raise ReviewConflict("Confirm or skip before locking")
             record["locked"] = True
         elif action == "unlock":
-            if not record["locked"]:
-                raise ReviewConflict("Chunk is not locked")
             record["locked"] = False
         if action in ("custom", "ontology") and mode in ("subset", "profile_default"):
             record["assignment"]["extraction_instruction"] = session["config"].get("default_prompt", "")

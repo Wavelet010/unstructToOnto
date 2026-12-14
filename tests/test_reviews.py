@@ -79,7 +79,7 @@ def test_joint_match_review_lock_and_restart(two_chunks):
         assert page["chunks"][0]["chunk"]["sidecar"] == {"block_ids": ["b1"]}
     with client_for(rag) as client:
         final = ok(client.get(url(s, "/chunks/c1/final")))
-        assert final["review"]["assignment"] == frozen and final["review"]["locked"]
+        assert final["review"]["assignment"] == frozen and not final["review"]["locked"]
         action(client, s, "c1", 3, "unlock")
         updated = action(client, s, "c1", 4, "skip")
         assert updated["state"] == "skipped"
@@ -155,7 +155,7 @@ def test_scope_version_and_document_content_invalidates(two_chunks):
         rag.doc_status.get_by_id.return_value["updated_at"] = "v1"
         ok(client.post("/ontology/schemas", data={"ontology_id":"devices","expected_version":version},
                        files={"file":("new.ttl",SECOND,"text/turtle")}))
-        ok(client.get(url(s, "/chunks/c1/final")), 409)
+        assert ok(client.get(url(s, "/chunks/c1/final")))["review"]["state"] == "confirmed"
 
 
 def test_profile_version_change_does_not_rewrite_confirmed_snapshot(two_chunks):
@@ -291,12 +291,10 @@ def test_strict_manual_scope_and_reset(two_chunks):
         assert a["assignment"]["selections"]==narrow["ontologies"]
         action(client,s,"c1",1,"confirm")
         action(client,s,"c1",2,"lock")
-        action(client,s,"c1",3,"reset",409)
-        action(client,s,"c1",3,"unlock")
-        reset=action(client,s,"c1",4,"reset")
+        reset=action(client,s,"c1",3,"reset")
         assert reset["state"]=="pending" and reset["assignment"] is None
         assert reset["proposal"] is None and reset["candidates"] is None
-        assert reset["revision"]==5
+        assert reset["revision"]==4
 
 
 def test_strict_relation_and_other_ontology_bounds(two_chunks):
@@ -369,3 +367,13 @@ def test_clone_review_and_heading_context_match(two_chunks):
         assert s2["scope"][0]["version"]==v2
         assert s2["clone_summary"]["skipped_cloned"]==1
         assert s2["clone_summary"]["draft_cloned"]==1
+
+
+def test_blank_chunk_does_not_block_match(two_chunks):
+    rag,data=two_chunks
+    with client_for(rag) as client:
+        upload(client)
+        s=start(client,mode="full")
+        data["c2"]["content"]="  "
+        out=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0),("c2",0))}))
+        assert [x["state"] for x in out]==["draft","skipped"]

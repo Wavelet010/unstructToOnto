@@ -251,7 +251,8 @@ def test_source_changes_and_active_ontology_changes_block(two_chunks):
         response=client.post("/ontology/schemas",data={"ontology_id":"devices","expected_version":v},
             files={"file":("new.ttl",SECOND,"text/turtle")})
         assert response.status_code==200
-        preview(client,s,rules,409)
+        assert preview(client,s,rules)["complete"]
+        assert client.post(url(s,"/export"),json={"identity_rules":rules}).status_code==200
 
 
 def test_change_during_export_detected(two_chunks,monkeypatch):

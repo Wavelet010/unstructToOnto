@@ -136,7 +136,7 @@ def test_reject_stale_locked_nonadjacent_and_bad_cuts(two_chunks):
         action(client,s,"c1",0,"skip")
         apply(client,s,[("c1",0)],prev,[3],status=409)
         action(client,s,"c1",1,"lock")
-        preview(client,s,[("c1",2)],status=409)
+        preview(client,s,[("c1",2)])
         preview(client,s,[("c2",0),("c1",2)],status=422)
         assert page(client,s)["total"]==2 and not ok(client.get(url(s,"/chunk-edits")))
 

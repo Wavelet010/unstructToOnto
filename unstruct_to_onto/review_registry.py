@@ -111,8 +111,8 @@ class ReviewRegistry:
                 raise ReviewConflict("Keep at least one chunk; add a new chunk first")
             for record in expected_records:
                 old=self._record(db,session,record["chunk_id"])
-                if old["revision"]!=record["revision"] or old["locked"]:
-                    raise ReviewConflict("Selected decision changed or is locked")
+                if old["revision"]!=record["revision"]:
+                    raise ReviewConflict("Selected decision changed")
             session.setdefault("native_chunk_ids",list(session["chunk_ids"]))
             new_ids=[]
             replacement_ids=[]
@@ -169,8 +169,6 @@ class ReviewRegistry:
                 return session
             for cid in session["chunk_ids"]:
                 old=self._record(db,session,cid)
-                if old["locked"]:
-                    raise ReviewConflict("Unlock chunks before changing strategy")
                 rec=blank(cid)
                 rec.update(revision=old["revision"]+1,decision_generation=old.get("decision_generation",0)+1,
                            source_fingerprint=old["source_fingerprint"])
@@ -185,10 +183,29 @@ class ReviewRegistry:
 
     def _current_scope(self, db, session):
         for s in session["scope"]:
-            current = db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
-                                 (s["ontology_id"],)).fetchone()
-            if current is None or current["version"] != s["version"]:
-                raise ReviewConflict("Ontology scope changed; create a new review")
+            stored = db.execute("SELECT 1 FROM ontology_versions WHERE ontology_id=? AND version=?",
+                                (s["ontology_id"], s["version"])).fetchone()
+            if stored is None:
+                raise ReviewConflict("Frozen ontology version is missing")
+
+    def frozen_scope(self, session, include_profiles=False):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            self._current_scope(db, session)
+            schemas = [self.ontologies._view(self.ontologies._record(db, s["ontology_id"], s["version"]))
+                       for s in session["scope"]]
+            return schemas, self._scope_profiles(db, session) if include_profiles else []
+
+    def _scope_profiles(self, db, session):
+        allowed = {s["ontology_id"]: s["version"] for s in session["scope"]}
+        rows = db.execute("""SELECT v.* FROM profile_versions v JOIN profile_active a
+                             USING(profile_id,version) ORDER BY profile_id""").fetchall()
+        profiles = []
+        for row in rows:
+            profile = self.profiles._view(db, row)
+            if all(allowed.get(s["ontology_id"]) == s["version"] for s in profile["config"]["ontologies"]):
+                profiles.append({**profile, "eligible": True})
+        return profiles
 
     def _active_profile(self, db, session, ref):
         row = db.execute("SELECT version FROM profile_active WHERE profile_id=?", (ref["profile_id"],)).fetchone()
@@ -196,7 +213,7 @@ class ReviewRegistry:
             raise ReviewConflict("Profile revision is no longer active")
         profile = self.profiles._view(db, self.profiles._record(db, ref["profile_id"], ref["version"]))
         allowed = {s["ontology_id"]: s["version"] for s in session["scope"]}
-        if not profile["eligible"] or any(allowed.get(s["ontology_id"]) != s["version"]
+        if any(allowed.get(s["ontology_id"]) != s["version"]
                                            for s in profile["config"]["ontologies"]):
             raise ReviewConflict("Profile is outside review scope")
         return profile
@@ -300,7 +317,10 @@ class ReviewRegistry:
             raise ReviewNotFound(chunk_id)
         row = db.execute("SELECT record_json FROM review_chunks WHERE review_id=? AND chunk_id=?",
                          (session["review_id"], chunk_id)).fetchone()
-        return json.loads(row["record_json"]) if row else blank(chunk_id)
+        record = json.loads(row["record_json"]) if row else blank(chunk_id)
+        # Retired persistent user locks never block historical records.
+        record["locked"] = False
+        return record
 
     def records(self, review_id, chunk_ids, *, expected_layout=None):
         with self.ontologies._connect() as db:
@@ -357,7 +377,7 @@ class ReviewRegistry:
             if expected_profiles is not None:
                 # Reuse M3 eligibility in the same transaction: detect additions,
                 # updates and deactivations between vector search and commit.
-                _, active = self.profiles._eligible_snapshot(db, [s["ontology_id"] for s in session["scope"]])
+                active = self._scope_profiles(db, session)
                 if refs(active) != expected_profiles:
                     raise ReviewConflict("Eligible profiles changed during matching; retry")
             for ref in require_profiles:
@@ -373,9 +393,8 @@ class ReviewRegistry:
                 old = self._record(db, session, cid)
                 if old["revision"] != expected:
                     raise ReviewConflict(f"Chunk {cid} changed; reload")
-                if old["locked"] and not unlock:
-                    raise ReviewConflict(f"Chunk {cid} is locked")
                 record = deepcopy(record)
+                record["locked"] = False
                 if not unlock:
                     self._validate_record_profile(db,record,profile_cache)
                 # Lock/unlock alone does not change facts. Once a decision or
