@@ -1,0 +1,123 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+@@ -8,6 +8,7 @@
+ export type Span = { start: number; end: number }
+ type Evidence = { quote: string; spans: Span[]; ambiguous: boolean; offset_basis: string }
+ type FactResult = {
++  complete?: boolean; diagnostics?: { rejected_or_incomplete: number; records: { line?: number | null; reason: string; record: string }[] }
+   entities: { id: string; ontology_id: string; class_uri: string; name: string; evidence: Evidence; attributes: { uri: string; value: string | number | boolean; unit?: string | null; evidence: Evidence }[] }[]
+   relations: { ontology_id: string; uri: string; source: string; target: string; evidence: Evidence }[]
+ }
+@@ -15,7 +16,7 @@
+   attempt_id: string; chunk_id: string; state: string; created_at: string; review_revision: number
+   result: FactResult | null; error: string | null; prompt_hash: string | null
+ }
+-export type ExtractionStatus = { total: number; confirmed: number; skipped: number; ready: boolean; remaining: number; current_complete: number; current_missing: number; running_attempts: number; latest_failed: number }
++export type ExtractionStatus = { total: number; confirmed: number; skipped: number; ready: boolean; remaining: number; current_complete: number; current_missing: number; current_partial?: number; running_attempts: number; latest_failed: number }
+ type CurrentPage = { chunks: { chunk_id: string; current: Attempt | null }[] }
+ type Prompt = { system_prompt: string; user_prompt: string; input_tokens: number | null; max_input_tokens: number; example_ids: string[]; prompt_hash: string }
+ type Props = {
+@@ -38,6 +39,7 @@
+ function Facts({ result, activeKey, onSelect }: { result: FactResult; activeKey: string; onSelect?: (key: string, spans: Span[], label: string) => void }) {
+   const names = new Map(result.entities.map(e => [e.id, e.name]))
+   return <div className="space-y-2.5">
++    {result.complete===false&&<details className="rounded border p-2 text-sm"><summary className="cursor-pointer text-amber-700 dark:text-amber-300">部分成功 · 已保留合法事实 · {result.diagnostics?.rejected_or_incomplete??0} 项异常</summary>{result.diagnostics?.records.map((d,i)=><div key={i} className="mt-2 break-words"><div>{d.line!=null?`第 ${d.line} 行 · `:""}{d.reason}</div>{d.record&&<pre className="whitespace-pre-wrap text-xs">{d.record}</pre>}</div>)}</details>}
+     <p className="text-xs text-muted-foreground">
+       实体 {result.entities.length} · 关系 {result.relations.length} · 属性 {result.entities.reduce((n,e) => n+e.attributes.length,0)}
+       {onSelect ? '（点击任意事实可在左侧原文高亮定位证据）' : ''}
+@@ -143,7 +145,7 @@
+   const completed=(state==='confirmed'||state==='draft'||(direct&&state==='pending'))&&currentProgress!=='running'
+   return <section className="rounded border p-3 space-y-3">
+     <h3 className="font-medium">正式抽取与证据</h3>
+-    {status&&<p className="text-sm">审核 {status.confirmed+status.skipped}/{status.total} · 当前完成 {status.current_complete}/{status.total}（含跳过） · 运行 {status.running_attempts} · 最新失败 {status.latest_failed}</p>}
++    {status&&<p className="text-sm">审核 {status.confirmed+status.skipped}/{status.total} · 当前完成 {status.current_complete}/{status.total}（含跳过） · 部分成功 {status.current_partial??0} · 运行 {status.running_attempts} · 最新失败 {status.latest_failed}</p>}
+     {!ready&&<p className="text-sm text-muted-foreground">点击抽取即确认当前所选配置并提交；其他块不必先完成。完整归并仍要求当前布局全部完成或明确跳过。</p>}
+     <div className="flex flex-wrap gap-2">
+       <Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(read)}>刷新状态</Button>
+@@ -161,11 +163,11 @@
+       <h4 className="text-sm font-medium mt-2">User</h4><pre className="whitespace-pre-wrap break-all text-xs max-h-64 overflow-auto">{prompt.user_prompt}</pre>
+     </details>}
+     <h4 className="font-medium text-sm">当前有效结果</h4>
+-    {current?<><p className="text-xs text-muted-foreground">{labels[current.state]??current.state} · {current.created_at}</p>{current.result&&<Facts result={current.result} activeKey={activeKey} onSelect={onHighlightSpans ? handleSelectFact : undefined}/>}</>:<p className="text-sm text-muted-foreground">当前配置尚无成功结果。</p>}
++    {current?<><p className="text-xs text-muted-foreground">{current.result?.complete===false?'部分成功':labels[current.state]??current.state} · {current.created_at}</p>{current.result&&<Facts result={current.result} activeKey={activeKey} onSelect={onHighlightSpans ? handleSelectFact : undefined}/>}</>:<p className="text-sm text-muted-foreground">当前配置尚无成功结果。</p>}
+     <details className="rounded border p-2">
+       <summary className="font-medium text-sm cursor-pointer">历史尝试（最近 {history.length} 条）</summary>
+       <Table className="mt-2"><TableHeader><TableRow><TableHead>时间</TableHead><TableHead>状态</TableHead><TableHead>操作</TableHead></TableRow></TableHeader><TableBody>{history.map(a=><TableRow key={a.attempt_id}>
+-        <TableCell className="text-xs">{a.created_at}</TableCell><TableCell className="text-xs">{labels[a.state]??a.state}{a.attempt_id===current?.attempt_id?' · 当前':''}</TableCell>
++        <TableCell className="text-xs">{a.created_at}</TableCell><TableCell className="text-xs">{a.result?.complete===false?'部分成功':labels[a.state]??a.state}{a.attempt_id===current?.attempt_id?' · 当前':''}</TableCell>
+         <TableCell><Button size="sm" variant="ghost" disabled={disabled} onClick={()=>setView(a)}>详情</Button>{a.state==='running'&&<Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(async()=>{if(!window.confirm('放弃这次尝试？不会强制取消模型请求，但迟到结果不能发布。'))return;await request('POST',root+'/attempts/'+encodeURIComponent(a.attempt_id)+'/abandon');await read()})}>放弃</Button>}</TableCell>
+       </TableRow>)}</TableBody></Table>
+       {view&&<div className="border rounded p-2 mt-2 space-y-2"><p className="text-xs break-all">历史尝试 {view.attempt_id} · {labels[view.state]??view.state} · 审核 revision {view.review_revision}</p>{view.error&&<p className="text-sm text-destructive break-all">{view.error}</p>}{view.result&&<Facts result={view.result} activeKey="" />}<Button size="sm" variant="outline" onClick={()=>setView(null)}>关闭历史详情</Button></div>}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -13,12 +13,12 @@
+ type Schema = { ontology_id:string;version:string;classes:Record<string,Definition>;datatype_properties:Record<string,Definition> }
+ type Rule = {ontology_id:string;version:string;class_uri:string;key_attributes:string[]}
+ type Evidence={quote:string;chunk_id:string;attempt_id:string;spans:{start:number;end:number}[]}
+-type Result={snapshot_id:string;coverage:{total_chunks:number;extracted_chunks:number;skipped_chunks:number};
++type Result={snapshot_id:string;complete:boolean;coverage:{total_chunks:number;extracted_chunks:number;skipped_chunks:number;partial_chunks?:number;missing_chunks?:number};
+   entities:{id:string;name:string;ontology_id:string;class_uri:string;identity_status:string;mentions:unknown[];evidence:Evidence[];
+     attributes:{uri:string;multiple_values:boolean;values:{value:string|number|boolean;unit?:string|null;evidence:Evidence[]}[]}[]}[];
+   relations:{id:string;uri:string;source:string;target:string;evidence:Evidence[]}[];
+   conflicts:{kind:string;entity_id:string;uri:string}[];
+-  disambiguation_candidates:{ontology_id:string;class_uri:string;name_hint:string;candidate_ids:string[]}[]}
++  disambiguation_candidates:{ontology_id:string;class_uri:string;name_hint:string;candidate_ids:string[];confidence_hint?:string;shared_attribute_uris?:string[]}[]}
+ const local=(uri:string)=>uri.split(/[#/]/).pop()||uri
+ const label=(d:Definition)=>d.labels.find(l=>l.lang==='zh')?.value||d.labels[0]?.value||local(d.uri)
+ function EvidenceList({items}:{items:Evidence[]}) {
+@@ -69,14 +69,14 @@
+     }
+     setNotice('已保存为当前本体版本的默认归并主键，后续文档导出将自动预填。')
+   }
+-  async function preview() {
++  async function preview(allowPartial=false) {
+     setResult(null)
+-    setResult(await request<Result>('POST',path+'/fusion',{identity_rules:rules}))
++    setResult(await request<Result>('POST',path+'/fusion',{identity_rules:rules,allow_partial:allowPartial}))
+     setEntityPage(0);setRelationPage(0)
+   }
+   async function openGraph() {
+     if(!result)return
+-    const projection=await request<OntologyGraphProjection>('POST',path+'/graph',{identity_rules:rules,expected_snapshot_id:result.snapshot_id})
++    const projection=await request<OntologyGraphProjection>('POST',path+'/graph',{identity_rules:rules,expected_snapshot_id:result.snapshot_id,allow_partial:!result.complete})
+     try{sessionStorage.setItem('unstruct_last_graph_review_id',reviewId)}catch{/* ignore */}
+     useGraphStore.getState().setOntologySource(projection)
+     onOpenGraph()
+@@ -84,7 +84,7 @@
+   }
+   async function download(format:'json'|'ttl') {
+     if(!result)return
+-    const payload=await request<unknown>('POST',path+'/export?format='+format,{identity_rules:rules,expected_snapshot_id:result.snapshot_id})
++    const payload=await request<unknown>('POST',path+'/export?format='+format,{identity_rules:rules,expected_snapshot_id:result.snapshot_id,allow_partial:!result.complete})
+     const text=typeof payload==='string'?payload:JSON.stringify(payload,null,2)
+     const blob=new Blob([text],{type:format==='json'?'application/json':'text/turtle'})
+     const objectUrl=URL.createObjectURL(blob)
+@@ -109,7 +109,8 @@
+       </details>)}
+     </div>
+     <div className="flex flex-wrap gap-2">
+-      <Button size="sm" disabled={disabled} onClick={()=>void run(preview)}>预览当前完整结果</Button>
++      <Button size="sm" disabled={disabled} onClick={()=>void run(()=>preview(false))}>预览完整结果</Button>
++      <Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(()=>preview(true))}>预览当前可用结果</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!schemas.length} onClick={()=>void run(saveDefaultRules)}>保存为默认主键</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('json'))}>下载 JSON</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('ttl'))}>下载 TTL</Button>
+@@ -119,6 +120,7 @@
+     {error&&<p role="alert" className="text-sm text-destructive whitespace-pre-wrap break-all">{error}</p>}
+     {notice&&<p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
+     {result&&<>
++      {!result.complete&&<p className="text-sm text-amber-700 dark:text-amber-300">部分结果：{result.coverage.partial_chunks??0} 块部分成功，{result.coverage.missing_chunks??0} 块未完成。下载会标记为不完整，不影响后续重抽。</p>}
+       <p className="text-sm font-medium">覆盖 {result.coverage.extracted_chunks}/{result.coverage.total_chunks} 块，明确跳过 {result.coverage.skipped_chunks} · 实例 {result.entities.length} · 关系 {result.relations.length} · 多值/功能关系冲突 {result.conflicts.length} · 消歧候选 {result.disambiguation_candidates.length}</p>
+       <p className="text-xs break-all text-muted-foreground">预览快照 {result.snapshot_id}；下载时服务器复核，发生变化必须重新预览。</p>
+       <Table><TableHeader><TableRow><TableHead>实例</TableHead><TableHead>属性及证据</TableHead></TableRow></TableHeader><TableBody>
+@@ -135,7 +137,7 @@
+       </TableBody></Table>
+       <PaginationControls compact currentPage={relationPage+1} totalPages={Math.max(1,Math.ceil(result.relations.length/relationSize))} pageSize={relationSize} totalCount={result.relations.length} isLoading={disabled} onPageChange={p=>setRelationPage(p-1)} onPageSizeChange={size=>{setRelationSize(size);setRelationPage(0)}}/>
+       <details><summary className="cursor-pointer text-sm">多值及功能关系冲突（前50项，完整结果在JSON）</summary>{result.conflicts.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{names.get(c.entity_id)} · {local(c.uri)} · {c.kind}</p>)}</details>
+-      <details><summary className="cursor-pointer text-sm">同名消歧候选（前50项，暂不自动合并）</summary>{result.disambiguation_candidates.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{c.ontology_id} · {local(c.class_uri)} · {c.name_hint} · {c.candidate_ids.length} 个不同实例</p>)}</details>
++      <details><summary className="cursor-pointer text-sm">同名消歧候选（前50项，暂不自动合并）</summary>{result.disambiguation_candidates.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{c.ontology_id} · {local(c.class_uri)} · {c.name_hint} · {c.candidate_ids.length} 个不同实例 · {c.confidence_hint==='shared_attributes'?'同名且存在共同属性':'同名候选'}</p>)}</details>
+     </>}
+   </>
+   if (defaultExpanded) {
