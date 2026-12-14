@@ -358,7 +358,7 @@ class ExtractionRegistry:
                     result[r["chunk_id"]]={k:r[k] for k in ("attempt_id","state","phase","error")}
             return result
 
-    def finish(self, review_id, attempt_id, state, *, result=None, error=None):
+    def finish(self, review_id, attempt_id, state, *, result=None, error=None, diagnostics=None):
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             row = self._attempt(db,review_id,attempt_id)
@@ -376,6 +376,8 @@ class ExtractionRegistry:
                     state,result,error = "stale",None,str(exc)
             details.update(result=result if state=="succeeded" else None, error=error,
                            phase="partial" if state=="succeeded" and result and not result.get("complete", True) else state)
+            if diagnostics:
+                details["diagnostics"] = diagnostics
             db.execute("""UPDATE extraction_attempts SET state=?,details_json=?,
                        finished_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE attempt_id=?""",
                        (state,canonical(details),attempt_id))

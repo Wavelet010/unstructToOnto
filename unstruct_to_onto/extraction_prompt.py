@@ -23,8 +23,11 @@ def source_text(chunk):
         raise ExtractionInputError("Generated multimodal chunk is not original text; skip it or use a future modality-aware extractor")
     if not chunk["content"].strip():
         raise ExtractionInputError("Blank source chunk")
-    if len(chunk["content"]) > 32000:
-        raise ExtractionInputError("Source exceeds 32000 character contract; use a smaller native chunk")
+    # A character count is not a model context limit. Keep only a configurable
+    # resource ceiling, with actual model input checked after rendering.
+    max_chars = int(os.getenv("MAX_EXTRACT_SOURCE_CHARS", "256000"))
+    if max_chars > 0 and len(chunk["content"]) > max_chars:
+        raise ExtractionInputError(f"Source exceeds configured resource ceiling ({max_chars} characters)")
     return chunk["content"]
 
 
@@ -188,7 +191,7 @@ def choose_examples(assignment, candidates):
     return positive[:2] + negative[:1] if negative else positive[:3]
 
 
-def compile_prompt(chunk, assignment, candidates=None, tokenizer=None):
+def compile_prompt(chunk, assignment, candidates=None, tokenizer=None, *, preview=False, context_budget=None):
     text = source_text(chunk)
     system = SYSTEM_PATH.read_text(encoding="utf-8")
     ids = schema_ids(assignment)
@@ -214,13 +217,22 @@ def compile_prompt(chunk, assignment, candidates=None, tokenizer=None):
             payload["source_join_rule"]="Do not quote across an artificial join; evidence must be a continuous native source slice."
     def render():
         return "Use the following JSON input. CURRENT SOURCE is the current_source field.\n" + canonical(payload)
-    max_tokens = int(os.getenv("MAX_EXTRACT_INPUT_TOKENS", "20480"))
+    configured = os.getenv("MAX_EXTRACT_INPUT_TOKENS")
+    max_tokens = int(configured or "20480")
+    if context_budget is not None and context_budget > 0:
+        max_tokens = min(max_tokens, context_budget) if configured and max_tokens > 0 else context_budget
     def tokens(prompt):
         return len(tokenizer.encode(system)) + len(tokenizer.encode(prompt)) if tokenizer is not None else None
     user = render()
     size = tokens(user)
-    if max_tokens > 0 and size is not None and size > max_tokens:
-        raise ExtractionInputError("Frozen schema and source exceed extraction token budget; narrow scope or re-chunk")
+    over_budget = max_tokens > 0 and size is not None and size > max_tokens
+    if over_budget and not preview:
+        source_tokens = len(tokenizer.encode(text))
+        raise ExtractionInputError(
+            f"Frozen schema and source exceed extraction token budget: input {size}, limit {max_tokens}, "
+            f"source {source_tokens}, schema/instructions/packaging approximately {max(0, size-source_tokens)} tokens; "
+            "narrow scope, re-chunk or adjust model context/input budget")
+
     included, omitted = [], []
     selected = choose_examples(assignment, candidates)
     for example in selected:
@@ -237,4 +249,5 @@ def compile_prompt(chunk, assignment, candidates=None, tokenizer=None):
                    if e["id"] not in included and all(x["id"] != e["id"] for x in omitted))
     return {"system_prompt":system, "user_prompt":user, "example_ids":included,
             "omitted_examples":omitted, "input_tokens":size, "max_input_tokens":max_tokens,
+            "over_budget":over_budget,
             "prompt_hash":fingerprint({"system":system, "user":user})}

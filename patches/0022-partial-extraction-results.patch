@@ -121,3 +121,12 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
      </>}
    </>
    if (defaultExpanded) {
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -32,4 +32,4 @@
+ type Progress = Record<string,{state:string;phase:string|null;error:string|null}>
+ const labels:Record<string,string>={succeeded:'已完成',failed:'失败',stale:'已失效',abandoned:'已放弃',skipped:'已跳过'}
+-const progressLabel=(p:Progress[string]|undefined)=>!p?'未提交':p.state==='running'?(p.phase==='queued'?'排队中':'模型队列 / 抽取中'):(labels[p.state]??p.state)
++const progressLabel=(p:Progress[string]|undefined)=>!p?'未提交':p.phase==='partial'?'部分成功':p.state==='running'?(p.phase==='queued'?'排队中':'模型队列 / 抽取中'):(labels[p.state]??p.state)
+ const DEFAULT_PROMPT = '依据所选本体定义，仅抽取原文明确支持的实体、属性及关系，保留原文证据；不要推测未出现的事实。'

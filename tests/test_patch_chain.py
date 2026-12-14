@@ -158,3 +158,13 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "-import OntologyUploadStatusDialog" in manager
     assert "-            <OntologyUploadStatusDialog" in manager
     assert not any(line.startswith("+") and "jumpReviewTarget" in line for line in manager.splitlines())
+
+
+    partial_patch=root/"patches"/"0022-partial-extraction-results.patch"
+    git(repo,"apply","--check",str(partial_patch))
+    git(repo,"apply",str(partial_patch))
+    extraction=(directory/"OntologyExtractionPanel.tsx").read_text(encoding="utf-8")
+    fusion=(directory/"OntologyFusionPanel.tsx").read_text(encoding="utf-8")
+    assert "部分成功" in extraction and "result.diagnostics" in extraction
+    assert "预览当前可用结果" in fusion and "allow_partial:!result.complete" in fusion
+    assert "p.phase==='partial'?'部分成功'" in (directory/"OntologyReviewDialog.tsx").read_text(encoding="utf-8")

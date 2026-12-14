@@ -34,8 +34,17 @@ class ExtractionService:
             raise ModelUnavailable("Configure LightRAG extract role LLM")
         return func
 
-    def prompt(self, chunk, assignment, candidates=None):
-        return compile_prompt(chunk,assignment,candidates,getattr(self.rag,"tokenizer",None))
+    def prompt(self, chunk, assignment, candidates=None, *, preview=False):
+        cfg = self.rag.get_llm_role_config("extract") if hasattr(self.rag,"get_llm_role_config") else {}
+        options = (cfg.get("metadata") or {}).get("provider_options") or {}
+        context = options.get("num_ctx") if cfg.get("binding") == "ollama" else None
+        output = options.get("num_predict")
+        budget = None
+        if type(context) is int and context > 0:
+            reserve = output if type(output) is int and output > 0 else min(4096, max(256, context // 4))
+            budget = max(1, context - reserve - min(256, context // 16))
+        return compile_prompt(chunk,assignment,candidates,getattr(self.rag,"tokenizer",None),
+                              preview=preview,context_budget=budget)
 
     async def invoke_model(self, func, prompt, chunk, assignment):
         try:
@@ -54,7 +63,7 @@ class ExtractionService:
         if record["state"] not in ("draft","confirmed") or not record["assignment"]:
             raise ReviewConflict("Select a nonempty assignment before preview")
         await self.reviews.call("validate_record_profile",review_id,chunk_id,record["revision"])
-        prompt = self.prompt(rows[0],record["assignment"],record["candidates"])
+        prompt = self.prompt(rows[0],record["assignment"],record["candidates"],preview=True)
         return {"review_id":review_id,"chunk_id":chunk_id,"review_revision":record["revision"],
                 "model":self.model_config(),**prompt}
 
@@ -190,7 +199,9 @@ class ExtractionService:
             except asyncio.CancelledError:
                 await asyncio.shield(self.call("finish",review_id,aid,"failed",error="Request cancelled"))
                 raise
-            except (ModelUnavailable,InvalidExtraction,ExtractionInputError) as exc:
+            except InvalidExtraction as exc:
+                return await self.call("finish",review_id,aid,"failed",error=str(exc)[:4000],diagnostics=exc.diagnostics)
+            except (ModelUnavailable,ExtractionInputError) as exc:
                 return await self.call("finish",review_id,aid,"failed",error=str(exc)[:4000])
             except Exception as exc:
                 logger.exception("Unexpected extraction failure")

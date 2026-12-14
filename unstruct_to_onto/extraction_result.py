@@ -1,5 +1,4 @@
 """Evidence-aware adapter around the original TrustGraph mixed JSONL parser."""
-import json
 import math
 import re
 import unicodedata
@@ -15,7 +14,9 @@ from .extraction_prompt import source_text, schema_ids, ExtractionInputError
 
 
 class InvalidExtraction(ValueError):
-    pass
+    def __init__(self, message, diagnostics=None):
+        super().__init__(message)
+        self.diagnostics = diagnostics
 
 
 CORE = ExtractionCore()
@@ -263,8 +264,11 @@ def parse_result(raw, chunk, assignment):
                     if not parsed or not parsed.entities:
                         raise InvalidExtraction("TrustGraph parser rejected entity")
                     e = parsed.entities[0]
-                    obj = ExampleEntity(id=row["id"], ontology_id=oid, class_uri=e.type,
-                                        name=e.entity, evidence=ev["quote"])
+                    # Runtime facts are already validated for required fields,
+                    # schema membership and source grounding. Do not impose the
+                    # preset editor's name/evidence length or local ID syntax.
+                    obj = ExampleEntity.model_construct(id=row["id"], ontology_id=oid, class_uri=e.type,
+                                        name=e.entity, evidence=ev["quote"], attributes=[])
                     check([obj], [])
                     entities[obj.id] = obj
                     locations[obj.id] = (ev, [])
@@ -278,8 +282,11 @@ def parse_result(raw, chunk, assignment):
                     parsed = parse_extraction_response([item])
                     if not parsed or not parsed.attributes:
                         raise InvalidExtraction("TrustGraph parser rejected attribute")
-                    obj = ExampleAttribute(uri=parsed.attributes[0].attribute, value=item["value"],
-                                           unit=row.get("unit"), evidence=ev["quote"])
+                    unit = row.get("unit")
+                    if unit is not None and not isinstance(unit, str):
+                        raise InvalidExtraction("Attribute unit must be text")
+                    obj = ExampleAttribute.model_construct(uri=parsed.attributes[0].attribute, value=item["value"],
+                                           unit=unit, evidence=ev["quote"])
                     check([entity.model_copy(update={"attributes": [obj]})], [])
                     entity.attributes.append(obj)
                     locations[entity.id][1].append(ev)
@@ -291,7 +298,7 @@ def parse_result(raw, chunk, assignment):
                     parsed = parse_extraction_response([item])
                     if not parsed or not parsed.relationships:
                         raise InvalidExtraction("TrustGraph parser rejected relationship")
-                    obj = ExampleRelation(ontology_id=oid, uri=parsed.relationships[0].relation,
+                    obj = ExampleRelation.model_construct(ontology_id=oid, uri=parsed.relationships[0].relation,
                                           source=subject.id, target=target.id, evidence=ev["quote"])
                     es = [subject] if subject.id == target.id else [subject, target]
                     check([e.model_copy(update={"attributes": []}) for e in es], [obj])
@@ -299,7 +306,8 @@ def parse_result(raw, chunk, assignment):
             except (InvalidExtraction, InvalidProfile, ValidationError, ExtractionInputError, ValueError) as exc:
                 issues.append({"line": number, "reason": str(exc), "record": row})
     if not entities and issues:
-        raise InvalidExtraction("No valid facts recovered: " + "; ".join(x["reason"][:250] for x in issues[:5]))
+        raise InvalidExtraction("No valid facts recovered: " + "; ".join(x["reason"][:250] for x in issues[:5]),
+                                {"rejected_or_incomplete": len(issues), "records": safe_diagnostics(issues)})
     result = {"entities": [], "relations": relations}
     for entity in entities.values():
         item = entity.model_dump(mode="json")

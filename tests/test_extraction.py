@@ -516,3 +516,37 @@ def test_alias_reference_normalized_value_and_evidence(two_chunks):
         assert result["entities"][0]["attributes"][0]["value"] == 31.5
         assert result["entities"][0]["attributes"][0]["evidence"]["quote"] == "温度31.5℃"
         assert len(result["relations"]) == 1
+
+
+def test_input_budget_preview_and_large_source(monkeypatch):
+    from unstruct_to_onto.extraction_prompt import compile_prompt, source_text, ExtractionInputError
+    monkeypatch.delenv("MAX_EXTRACT_SOURCE_CHARS", raising=False)
+    assert len(source_text({"content":"a"*40000})) == 40000
+    class Tokenizer:
+        def encode(self, text):
+            return list(text)
+    chunk = {"content": "example"}
+    assignment = {"selected_schema": [], "examples": []}
+    monkeypatch.setenv("MAX_EXTRACT_INPUT_TOKENS", "10")
+    preview = compile_prompt(chunk, assignment, tokenizer=Tokenizer(), preview=True)
+    assert preview["over_budget"] and preview["input_tokens"] > 10
+    with pytest.raises(ExtractionInputError, match="input .*limit 10"):
+        compile_prompt(chunk, assignment, tokenizer=Tokenizer())
+
+
+@pytest.mark.parametrize("datatype,value,expected", [
+    ("date", "2026年1月28日", "2026-01-28"),
+    ("dateTime", "2026年1月28日10时30分", "2026-01-28T10:30:00"),
+    ("integer", "１２３", 123),
+    ("boolean", "是", True),
+])
+def test_unambiguous_literal_normalization(datatype, value, expected):
+    from unstruct_to_onto.extraction_result import normalize_literal
+    assert normalize_literal(value, {"range_uris":["http://www.w3.org/2001/XMLSchema#"+datatype]}) == expected
+
+
+def test_repeated_evidence_does_not_fail():
+    from unstruct_to_onto.extraction_result import locate
+    evidence = locate("甲" * 300, "甲")
+    assert evidence["ambiguous"] and evidence["total_matches"] == 300
+    assert len(evidence["spans"]) == 256
