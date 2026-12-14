@@ -2,6 +2,7 @@
 from starlette.concurrency import run_in_threadpool
 from .fusion import assemble
 from .fusion_rdf import to_turtle
+from .lightrag_export import evidence_row, to_lightrag_candidates
 from .review_registry import ReviewConflict, canonical
 from .extraction_registry import decision_key
 from .review_service import chunk_fingerprint
@@ -17,11 +18,16 @@ class FusionService:
         session = await self.reviews.call("get",review_id)
         schemas,_ = await self.reviews.scope(session)
         records = []
+        evidence = []
         # Reuse M4 load for source ownership/fingerprint checks; read in bounded
         # pages to avoid loading all native text simultaneously.
         ids = session["chunk_ids"]
         for offset in range(0,len(ids),100):
             _,rows,page = await self.reviews.load(review_id,ids[offset:offset+100])
+            if format == "json":
+                evidence.extend(evidence_row(row, session["document_id"], offset+i)
+                                for i, (row, record) in enumerate(zip(rows, page))
+                                if record["state"] == "confirmed")
             # Keep compact immutable references only; do not retain M4 candidate
             # vectors/proposals/full schema and example snapshots for every chunk.
             records.extend({**{k:r[k] for k in ("chunk_id","revision","state","source_fingerprint")},
@@ -34,8 +40,16 @@ class FusionService:
             output = result
         elif format == "ttl":
             output = await run_in_threadpool(to_turtle,result,schemas)
-        else:
+        elif format == "json":
+            included = {source["chunk_id"] for source in result["sources"]}
+            candidates = await run_in_threadpool(
+                to_lightrag_candidates, result, [row for row in evidence if row["chunkId"] in included],
+                getattr(self.reviews.rag, "workspace", "default"), session["created_at"])
+            output = await run_in_threadpool(canonical, candidates)
+        elif format == "native":
             output = await run_in_threadpool(canonical,result)
+        else:
+            raise ValueError("Unsupported export format")
         # Native storage and registry cannot share a database transaction.
         # Verify all source fingerprints again, then verify complete manifest in
         # a single fresh SQLite transaction, including new successful re-extracts.

@@ -87,14 +87,16 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
      onOpenGraph()
 @@ -84,7 +84,7 @@
    }
-   async function download(format:'json'|'ttl') {
+-  async function download(format:'json'|'ttl') {
++  async function download(format:'json'|'native'|'ttl') {
      if(!result)return
 -    const payload=await request<unknown>('POST',path+'/export?format='+format,{identity_rules:rules,expected_snapshot_id:result.snapshot_id})
 +    const payload=await request<unknown>('POST',path+'/export?format='+format,{identity_rules:rules,expected_snapshot_id:result.snapshot_id,allow_partial:!result.complete})
      const text=typeof payload==='string'?payload:JSON.stringify(payload,null,2)
-     const blob=new Blob([text],{type:format==='json'?'application/json':'text/turtle'})
+-    const blob=new Blob([text],{type:format==='json'?'application/json':'text/turtle'})
++    const blob=new Blob([text],{type:format==='ttl'?'text/turtle':'application/json'})
      const objectUrl=URL.createObjectURL(blob)
-@@ -109,7 +109,8 @@
+@@ -109,7 +109,9 @@
        </details>)}
      </div>
      <div className="flex flex-wrap gap-2">
@@ -102,9 +104,11 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
 +      <Button size="sm" disabled={disabled} onClick={()=>void run(()=>preview(false))}>预览完整结果</Button>
 +      <Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(()=>preview(true))}>预览当前可用结果</Button>
        <Button size="sm" variant="outline" disabled={disabled||!schemas.length} onClick={()=>void run(saveDefaultRules)}>保存为默认主键</Button>
-       <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('json'))}>下载 JSON</Button>
+-      <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('json'))}>下载 JSON</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('json'))}>下载 JSON（LightRAG 2.0）</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('native'))}>下载原生 JSON</Button>
        <Button size="sm" variant="outline" disabled={disabled||!result} onClick={()=>void run(()=>download('ttl'))}>下载 TTL</Button>
-@@ -119,6 +120,7 @@
+@@ -119,6 +121,7 @@
      {error&&<p role="alert" className="text-sm text-destructive whitespace-pre-wrap break-all">{error}</p>}
      {notice&&<p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
      {result&&<>
@@ -112,7 +116,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/Ontology
        <p className="text-sm font-medium">覆盖 {result.coverage.extracted_chunks}/{result.coverage.total_chunks} 块，明确跳过 {result.coverage.skipped_chunks} · 实例 {result.entities.length} · 关系 {result.relations.length} · 多值/功能关系冲突 {result.conflicts.length} · 消歧候选 {result.disambiguation_candidates.length}</p>
        <p className="text-xs break-all text-muted-foreground">预览快照 {result.snapshot_id}；下载时服务器复核，发生变化必须重新预览。</p>
        <Table><TableHeader><TableRow><TableHead>实例</TableHead><TableHead>属性及证据</TableHead></TableRow></TableHeader><TableBody>
-@@ -135,7 +137,7 @@
+@@ -135,7 +138,7 @@
        </TableBody></Table>
        <PaginationControls compact currentPage={relationPage+1} totalPages={Math.max(1,Math.ceil(result.relations.length/relationSize))} pageSize={relationSize} totalCount={result.relations.length} isLoading={disabled} onPageChange={p=>setRelationPage(p-1)} onPageSizeChange={size=>{setRelationSize(size);setRelationPage(0)}}/>
        <details><summary className="cursor-pointer text-sm">多值及功能关系冲突（前50项，完整结果在JSON）</summary>{result.conflicts.slice(0,50).map((c,i)=><p key={i} className="text-sm break-all">{names.get(c.entity_id)} · {local(c.uri)} · {c.kind}</p>)}</details>

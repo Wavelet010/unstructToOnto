@@ -168,3 +168,5 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "部分成功" in extraction and "result.diagnostics" in extraction
     assert "预览当前可用结果" in fusion and "allow_partial:!result.complete" in fusion
     assert "p.phase==='partial'?'部分成功'" in (directory/"OntologyReviewDialog.tsx").read_text(encoding="utf-8")
+
+    assert "下载 JSON（LightRAG 2.0）" in fusion and "download('native')" in fusion

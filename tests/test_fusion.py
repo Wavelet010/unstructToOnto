@@ -103,7 +103,33 @@ def test_cross_chunk_merge_export_and_provenance(two_chunks):
         body={"identity_rules":rules,"expected_snapshot_id":result["snapshot_id"]}
         response=client.post(url(s,"/export"),json=body)
         assert response.status_code==200,response.text
-        assert response.json()==result
+        exported = response.json()
+        assert exported["schemaVersion"] == "2.0"
+        assert exported["source"]["system"] == "lightrag-edp"
+        assert exported["source"]["format"] == "LIGHTRAG_ONTOLOGY_CANDIDATES_JSON"
+        assert exported["ontology"] is None
+        assert exported["rawAttributes"]["complete"]
+        assert exported["rawAttributes"]["nativeSnapshotId"] == result["snapshot_id"]
+        assert {x["sourceEntityId"] for x in exported["entities"]} == {x["id"] for x in result["entities"]}
+        candidate = next(x for x in exported["entities"] if x["sourceEntityId"] == device["id"])
+        assert candidate["sourceType"] == "device"
+        assert candidate["ontologyClassUri"] == URI+"Device"
+        claims = candidate["assertions"]
+        assert {x["properties"]["temperature"] for x in claims if "temperature" in x["properties"]} == {31.5, 32.5}
+        assert len([x for x in claims if "deviceId" in x["properties"]]) == 2
+        assert all(x["confidence"] is None for x in claims)
+        assert {x["chunkId"]: x["content"] for x in exported["evidence"]} == {"c1": A, "c2": B}
+        assert len(exported["relations"]) == 3
+        assert len({x["sourceRelationId"] for x in exported["relations"]}) == 3
+        assert all(x["sourceEntityId"] == device["id"] for x in exported["relations"])
+        ids = {x["sourceEntityId"] for x in exported["entities"]}
+        chunks = {x["chunkId"]: x["content"] for x in exported["evidence"]}
+        for x in [*exported["relations"], *claims]:
+            assert set(x["sourceChunkIds"]) <= set(chunks)
+            assert all(x["evidenceQuote"] in chunks[c] for c in x["sourceChunkIds"])
+        assert all(x["targetEntityId"] in ids for x in exported["relations"])
+        assert client.post(url(s,"/export"),json=body).json() == exported
+        assert client.post(url(s,"/export?format=native"),json=body).json() == result
         assert "attachment" in response.headers["content-disposition"]
         ttl=client.post(url(s,"/export?format=ttl"),json=body)
         assert ttl.status_code==200,ttl.text
@@ -379,7 +405,13 @@ def test_partial_export_explicit_and_provenance(two_chunks):
         assert len(result["entities"]) == 2
         assert result["extraction_diagnostics"]
         body = {"identity_rules": rules, "allow_partial": True, "expected_snapshot_id": result["snapshot_id"]}
-        assert ok(client.post(url(s, "/export"), json=body)) == result
+        exchange = ok(client.post(url(s, "/export"), json=body))
+        assert exchange["schemaVersion"] == "2.0"
+        assert exchange["rawAttributes"]["complete"] is False
+        assert exchange["rawAttributes"]["coverage"]["missing_chunks"] == 1
+        assert exchange["rawAttributes"]["extractionDiagnostics"]
+        assert [e["chunkId"] for e in exchange["evidence"]] == ["c1"]
+        assert ok(client.post(url(s, "/export?format=native"), json=body)) == result
         ttl = client.post(url(s, "/export?format=ttl"), json=body)
         assert ttl.status_code == 200
         assert list(Graph().parse(data=ttl.text, format="turtle").objects(None, URIRef("urn:unstruct:vocab:complete"))) == [Literal(False)]

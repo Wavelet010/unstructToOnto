@@ -9,7 +9,9 @@
 ## API
 所有路径前缀 /ontology，原认证。
 POST /reviews/{review_id}/fusion ：返回 JSON 预览。
-POST /reviews/{review_id}/export?format=json 或 ttl ：附件响应。
+POST /reviews/{review_id}/export ：默认 LightRAG 2.0 候选知识 JSON。
+POST /reviews/{review_id}/export?format=native ：原生 unstruct-fusion-v1 JSON。
+POST /reviews/{review_id}/export?format=ttl ：Turtle。
 请求示例（版本及 URI 替换实际值）：
 
 ```json
@@ -38,3 +40,18 @@ TTL 用原 TripleConverter 生成 type/property/关系，注入 M6 已确定的 
 ## 最终验证
 
 [CI 46805756265](https://github.com/Wavelet010/unstructToOnto/actions/runs/46805756265)（代码 `e57386ae1de5cc050ab258fc9d0f7942834a2a03`）：91 passed, 174 warnings in 12.88s；两个 job 均成功，四份补丁格式与实际新增 UI 补丁链顺序 apply 检查、TrustGraph 原源码检查通过。完整私有前端编译、真实服务/LLM、图谱投影及离线部署未验收。上一轮真实 UI apply 失败的重叠 hunk 已修复。
+
+
+## LightRAG 2.0 兼容交换格式
+
+默认 JSON 导出采用 LIGHTRAG_ONTOLOGY_CANDIDATES_JSON，schemaVersion=2.0；
+source.system 使用接收端要求的 lightrag-edp 兼容标记，rawAttributes.producer
+记录实际生产方 unstructToOnto。ontology=null，不重复上传本体定义。
+实体 ID 复用归并 ID；属性使用原本体局部名称作为 properties 键，每个值及来源证据生成独立 assertion；
+关系每条证据生成独立来源声明，保留有向端点及原关系 ID。完整属性 URI、单位、证据偏移、
+别名、功能关系冲突等在 rawAttributes 中保存。未计算置信度时为 null。
+evidence 为真实的当前审核文本块原文，不重新调用 LLM/Embedding。
+快照 ID 由交换内容确定，exportedAt 使用快照最后贡献时间（无贡献时为审核创建时间），
+保证同一快照重复下载的内容稳定。部分结果通过原有 allow_partial 导出，扩展字段标识覆盖情况。
+接收端当前会忽略顶层 rawAttributes 扩展；需要完整诊断或无损还原时下载原生 JSON。
+ontology-platform 接收端仍有 20 MiB/数量上限，超大文件需要分批处理；本适配层不静默截断。

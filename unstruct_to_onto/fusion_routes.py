@@ -38,10 +38,12 @@ def create_fusion_routes(get_extraction_service):
         return await run_in_threadpool(project_graph,result)
 
     @router.post("/reviews/{review_id}/export")
-    async def export(review_id:str,request:FusionRequest,format:Literal["json","ttl"]=Query("json")):
+    async def export(review_id:str,request:FusionRequest,format:Literal["json","native","ttl"]=Query("json")):
         content = await build(review_id,request,format)
+        filename = {"json": "lightrag-graph.json", "native": "ontology-instances.json",
+                    "ttl": "ontology-instances.ttl"}[format]
         return Response(content,media_type="text/turtle" if format=="ttl" else "application/json",
-                        headers={"Content-Disposition":f'attachment; filename="ontology-instances.{format}"'})
+                        headers={"Content-Disposition":f'attachment; filename="{filename}"'})
 
     @router.post("/fusion/identity-rules/query")
     async def query_identity_rules(request:IdentityRulesQuery):
