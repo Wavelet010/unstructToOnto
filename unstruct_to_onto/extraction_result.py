@@ -1,11 +1,17 @@
 """Evidence-aware adapter around the original TrustGraph mixed JSONL parser."""
+import json
+import math
+import re
+import unicodedata
+from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 from pydantic import ValidationError
-from .profile_models import OntologySelection, ExtractionExample
-from .profile_validation import validate_selection, validate_examples, InvalidProfile
+from .profile_models import OntologySelection, ExampleEntity, ExampleAttribute, ExampleRelation
+from .profile_validation import validate_selection, validate_examples, validate_literal, InvalidProfile
 from .trustgraph_core.extraction_core import ExtractionCore
 from .trustgraph_core.simplified_parser import parse_extraction_response
 from .trustgraph_core.entity_normalizer import normalize_entity_name
-from .extraction_prompt import source_text, map_fact_ids, ExtractionInputError
+from .extraction_prompt import source_text, schema_ids, ExtractionInputError
 
 
 class InvalidExtraction(ValueError):
@@ -20,35 +26,111 @@ FIELDS = {
 }
 
 
-def parse_complete_jsonl(raw):
+def parse_complete_jsonl(raw, issues):
+    """Salvage complete records; never mistake incomplete output for an empty success."""
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 4 * 1024 * 1024:
         raise InvalidExtraction("Model response is empty, not text, or too large")
-    lines = raw.strip().splitlines()
-    if lines[0].strip() in ("```jsonl", "```json", "```"):
-        if len(lines) < 2 or lines[-1].strip() != "```":
-            raise InvalidExtraction("Unclosed model code fence")
-        lines = lines[1:-1]
-    nonempty = [line for line in lines if line.strip()]
-    objects = CORE.parse_jsonl("\n".join(nonempty))
-    # Original parser tolerates bad lines; do not publish a partial response.
-    if len(objects) != len(nonempty) or not objects or objects[-1] != {"type":"end"}:
-        raise InvalidExtraction("Incomplete or malformed JSONL; explicit end marker required")
-    if len(objects) > 4097:
-        raise InvalidExtraction("Too many output records")
-    records = objects[:-1]
-    for item in records:
-        if not isinstance(item, dict) or not isinstance(item.get("type"), str) or item["type"] not in FIELDS:
-            raise InvalidExtraction("Unknown fact type")
-        required = FIELDS[item["type"]]
-        optional = {"unit"} if item["type"] == "attribute" else set()
-        if not required <= item.keys() or set(item) - required - optional:
-            raise InvalidExtraction("Invalid fields for " + item["type"])
-        for key in required - {"value"}:
-            if not isinstance(item[key], str) or not item[key].strip():
-                raise InvalidExtraction("Fact fields must be nonempty strings")
-        if item["type"] == "attribute" and type(item["value"]) not in (str, int, float, bool):
-            raise InvalidExtraction("Attribute must have a JSON scalar value")
+    records = []
+    ended = False
+    for number, line in enumerate(raw.strip().splitlines(), 1):
+        line = line.strip()
+        if not line or line in ("```jsonl", "```json", "```"):
+            continue
+        if ended:
+            issues.append({"line": number, "reason": "Content after end marker", "record": line[:2000]})
+            continue
+        objects = CORE.parse_jsonl(line)
+        if len(objects) != 1 or not isinstance(objects[0], dict):
+            issues.append({"line": number, "reason": "Malformed JSONL record", "record": line[:2000]})
+            continue
+        item = objects[0]
+        if item == {"type": "end"}:
+            ended = True
+            continue
+        kind = item.get("type")
+        if not isinstance(kind, str) or kind not in FIELDS:
+            issues.append({"line": number, "reason": "Unknown fact type", "record": item})
+            continue
+        required = FIELDS[kind]
+        if not required <= item.keys() or any(not isinstance(item[k], str) or not item[k].strip()
+                                                for k in required - {"value"}):
+            issues.append({"line": number, "reason": "Missing or invalid fact fields", "record": item})
+            continue
+        if kind == "attribute" and (type(item["value"]) not in (str, int, float, bool)
+                or (type(item["value"]) is float and not math.isfinite(item["value"]))):
+            issues.append({"line": number, "reason": "Attribute requires a finite scalar", "record": line[:2000]})
+            continue
+        # Ignore extra metadata; only consume the supported fields.
+        records.append((number, {k: v for k, v in item.items()
+                                 if k in required or (kind == "attribute" and k == "unit")}))
+    if not ended:
+        issues.append({"reason": "Missing end marker; response may be truncated"})
     return records
+
+
+def safe_diagnostics(issues):
+    # Bound persisted diagnostics and avoid non-JSON values (e.g. NaN).
+    return [{"line": x.get("line"), "reason": x["reason"][:1000],
+             "record": str(x.get("record", ""))[:2000]} for x in issues[:256]]
+
+
+def normalized_key(value):
+    return re.sub(r"[\s_-]+", "", unicodedata.normalize("NFKC", value)).casefold()
+
+
+def resolve_id(value, definitions, ids, field):
+    known = {d["uri"]: d for d in definitions}
+    for uri in known:
+        if value == uri or value == ids[uri]:
+            return uri
+    # Never reinterpret a known, but disallowed, identifier.
+    if value not in ids and value not in ids.values():
+        key = normalized_key(value)
+        matches = [uri for uri, d in known.items() if key and key in
+                   {normalized_key(v) for v in [ids[uri], *[l["value"] for l in d.get("labels", []) if l.get("value")]]}]
+        if len(matches) == 1:
+            return matches[0]
+        if len(matches) > 1:
+            raise InvalidExtraction(f"Ambiguous schema identifier in {field}: {value!r}")
+    raise InvalidExtraction(f"Unknown schema identifier in {field}: {value!r}")
+
+
+def normalize_literal(value, definition):
+    """Convert only unambiguous lexical variants, then use the existing validator."""
+    ranges = definition.get("range_uris") or []
+    if len(ranges) == 1 and ranges[0].startswith("http://www.w3.org/2001/XMLSchema#"):
+        kind = ranges[0].split("#")[-1]
+        text = unicodedata.normalize("NFKC", str(value)).strip()
+        try:
+            if kind == "string" and type(value) in (int, float):
+                value = str(value)
+            elif kind == "boolean" and isinstance(value, str):
+                value = {"true": True, "false": False, "1": True, "0": False,
+                         "是": True, "否": False}.get(text.casefold(), value)
+            elif kind in ("decimal", "double", "float") and isinstance(value, str):
+                if re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", text):
+                    number = Decimal(text)
+                    candidate = float(number)
+                    if math.isfinite(candidate) and Decimal(str(candidate)) == number:
+                        value = candidate
+            elif kind in ("integer", "int", "long", "short", "byte", "nonNegativeInteger",
+                          "positiveInteger", "nonPositiveInteger", "negativeInteger",
+                          "unsignedInt", "unsignedLong", "unsignedShort", "unsignedByte"):
+                if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", text):
+                    value = int(text)
+            elif kind in ("date", "dateTime") and isinstance(value, str):
+                match = re.fullmatch(r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日(?:\s*(\d{1,2})[时点]\s*(\d{1,2})分(?:\s*(\d{1,2})秒)?)?", text)
+                if match:
+                    from datetime import date, datetime
+                    y, m, d, h, minute, sec = match.groups()
+                    if kind == "date" and h is None:
+                        value = date(int(y), int(m), int(d)).isoformat()
+                    elif kind == "dateTime" and h is not None:
+                        value = datetime(int(y), int(m), int(d), int(h), int(minute), int(sec or 0)).isoformat()
+        except (ValueError, OverflowError, InvalidOperation):
+            pass
+    validate_literal(value, definition)
+    return value
 
 
 def frozen_schemas(assignment):
@@ -64,18 +146,43 @@ def frozen_schemas(assignment):
 
 
 def locate(text, quote, parsed_span=None, source_segments=None):
-    offsets = []
-    cursor = 0
-    while True:
-        start = text.find(quote, cursor)
-        if start < 0:
-            break
-        offsets.append({"start":start, "end":start+len(quote)})
-        cursor = start + 1
-        if len(offsets) > 256:
-            raise InvalidExtraction("Evidence is too ambiguous; use a longer quote")
+    def find_all(haystack, needle):
+        cursor = 0
+        while needle:
+            pos = haystack.find(needle, cursor)
+            if pos < 0:
+                break
+            yield pos
+            cursor = pos + 1
+    offsets = [{"start": p, "end": p + len(quote)} for p in find_all(text, quote)]
     if not offsets:
-        raise InvalidExtraction("Evidence must be an exact source substring")
+        # Only normalize formatting, not content or case. Return actual source
+        # characters and offsets; do not store the model's reconstructed quote.
+        def folded(value):
+            chars, positions = [], []
+            for i, char in enumerate(value):
+                for normalized in unicodedata.normalize("NFKC", char):
+                    if not normalized.isspace():
+                        chars.append(normalized)
+                        positions.append(i)
+            return "".join(chars), positions
+        source, positions = folded(text)
+        needle, _ = folded(quote)
+        candidates = []
+        for p in find_all(source, needle):
+            a, b = positions[p], positions[p + len(needle) - 1] + 1
+            if folded(text[a:b])[0] == needle:
+                candidates.append({"start": a, "end": b})
+        # Different source spellings must not share a false common quote.
+        spellings = {text[x["start"]:x["end"]] for x in candidates}
+        if len(spellings) == 1:
+            quote = next(iter(spellings))
+            offsets = candidates
+    if not offsets:
+        raise InvalidExtraction("Evidence must be locatable in source")
+    # Bound the number of stored offsets without rejecting a grounded fact.
+    total_matches = len(offsets)
+    offsets = offsets[:256] if source_segments is None else offsets
     native=None
     if source_segments is not None:
         from .manual_chunks import evidence_native_spans
@@ -91,6 +198,9 @@ def locate(text, quote, parsed_span=None, source_segments=None):
         base=parsed_span["start"]
         evidence["document_spans"]=[{"start":base+s["start"],"end":base+s["end"]} for s in offsets]
         evidence["document_offset_basis"]=parsed_span["basis"]
+    if total_matches > 256 and source_segments is None:
+        evidence["total_matches"] = total_matches
+        evidence["ambiguous"] = True
     if native is not None:
         evidence["native_source_spans"]=native
     return evidence
@@ -98,59 +208,107 @@ def locate(text, quote, parsed_span=None, source_segments=None):
 
 def parse_result(raw, chunk, assignment):
     text = source_text(chunk)
-    rows = parse_complete_jsonl(raw)
-    try:
-        rows = map_fact_ids(rows, assignment)
-    except ExtractionInputError as exc:
-        raise InvalidExtraction(str(exc)) from exc
-    parsed = parse_extraction_response(rows)
-    if parsed is None or len(parsed.entities)+len(parsed.attributes)+len(parsed.relationships) != len(rows):
-        raise InvalidExtraction("TrustGraph parser rejected one or more facts")
-    # Keep upstream parser outputs (categorized dataclasses) and supplement raw
-    # scalar type, explicit IDs and evidence; upstream Attribute.value is stringified.
+    issues = []
+    rows = parse_complete_jsonl(raw, issues)
+    scopes = validate_selection([OntologySelection.model_validate(s) for s in assignment["selections"]],
+                                frozen_schemas(assignment))
+    groups = {s["ontology_id"]: s for s in assignment["selected_schema"]}
+    ids = schema_ids(assignment)
     entities, relations = {}, []
-    entity_rows = [r for r in rows if r["type"] == "entity"]
-    attr_rows = [r for r in rows if r["type"] == "attribute"]
-    rel_rows = [r for r in rows if r["type"] == "relationship"]
-    for e, row in zip(parsed.entities, entity_rows):
-        eid = row["id"]
-        if eid in entities:
-            raise InvalidExtraction("Duplicate entity ID")
-        # Entity names may be normalized or composed from context in this
-        # chunk. Evidence remains a real source quote, validated below; it
-        # need not contain the exact spelling of the extracted name.
-        entities[eid] = {"id":eid, "ontology_id":row["ontology_id"], "class_uri":e.type,
-                         "name":e.entity, "evidence":row["evidence"], "attributes":[]}
-    def endpoint(eid, oid, name, cls):
-        entity = entities.get(eid)
-        if entity is None or (entity["ontology_id"],entity["name"],entity["class_uri"]) != (oid,name,cls):
+    # Conflicting duplicate local IDs are ambiguous; exact repeated records
+    # are harmless. Do not attach dependents to an arbitrarily chosen entity.
+    signatures = {}
+    for _, row in rows:
+        if row["type"] == "entity":
+            signatures.setdefault(row["id"], set()).add((row["ontology_id"], row["entity_type"], row["entity"]))
+    ambiguous = {eid for eid, variants in signatures.items() if len(variants) > 1}
+
+    def proof(quote):
+        return locate(text, quote, chunk.get("parsed_source_span"), chunk.get("source_segments"))
+
+    def check(es, rs):
+        # Reuse the preset validator for each fact, not the entire response.
+        # Functional relations are checked individually; the existing fusion
+        # conflict mechanism retains competing statements with evidence.
+        validate_examples([SimpleNamespace(text=text, result=SimpleNamespace(entities=es, relations=rs))], scopes)
+
+    def endpoint(eid, oid, cls):
+        e = entities.get(eid)
+        if e is None or (e.ontology_id, e.class_uri) != (oid, cls):
             raise InvalidExtraction("Unknown or inconsistent entity reference")
-        return entity
-    for a, row in zip(parsed.attributes, attr_rows):
-        entity = endpoint(row["entity_id"], row["ontology_id"], a.entity, a.entity_type)
-        entity["attributes"].append({"uri":a.attribute, "value":row["value"],
-                                     "unit":row.get("unit"), "evidence":row["evidence"]})
-    for r, row in zip(parsed.relationships, rel_rows):
-        endpoint(row["subject_id"], row["ontology_id"], r.subject, r.subject_type)
-        endpoint(row["object_id"], row["ontology_id"], r.object, r.object_type)
-        relations.append({"ontology_id":row["ontology_id"], "uri":r.relation,
-                          "source":row["subject_id"], "target":row["object_id"], "evidence":row["evidence"]})
-    try:
-        # Same actual type, allowlist, domain/range, evidence and functional-property
-        # rules used to validate M3 examples. No alternate ontology validator.
-        example = ExtractionExample.model_validate({"id":"runtime","kind":"positive" if entities else "negative",
-                     "text":text,"result":{"entities":list(entities.values()),"relations":relations}})
-        selections = [OntologySelection.model_validate(s) for s in assignment["selections"]]
-        scopes = validate_selection(selections, frozen_schemas(assignment))
-        validate_examples([example], scopes)
-    except (ValidationError, InvalidProfile) as exc:
-        raise InvalidExtraction("Fact validation failed: " + str(exc)) from exc
-    result = example.result.model_dump(mode="json")
-    for entity in result["entities"]:
-        entity["normalized_name_hint"] = normalize_entity_name(entity["name"])
-        entity["evidence"] = locate(text, entity["evidence"], chunk.get("parsed_source_span"), chunk.get("source_segments"))
-        for a in entity["attributes"]:
-            a["evidence"] = locate(text, a["evidence"], chunk.get("parsed_source_span"), chunk.get("source_segments"))
-    for r in result["relations"]:
-        r["evidence"] = locate(text, r["evidence"], chunk.get("parsed_source_span"), chunk.get("source_segments"))
+        return e
+
+    locations = {}
+    for kind in ("entity", "attribute", "relationship"):
+        for number, row in rows:
+            if row["type"] != kind:
+                continue
+            try:
+                oid = row["ontology_id"]
+                if oid not in groups:
+                    raise InvalidExtraction(f"Unknown ontology_id: {oid!r}")
+                group, names = groups[oid], ids[oid]
+                item = dict(row)
+                for field in ("entity_type", "subject_type", "object_type"):
+                    if field in item:
+                        item[field] = resolve_id(item[field], group["classes"], names, field)
+                ev = proof(row["evidence"])
+                item["evidence"] = ev["quote"]
+                if kind == "entity":
+                    if row["id"] in ambiguous:
+                        raise InvalidExtraction("Conflicting duplicate entity ID")
+                    if row["id"] in entities:
+                        continue
+                    parsed = parse_extraction_response([item])
+                    if not parsed or not parsed.entities:
+                        raise InvalidExtraction("TrustGraph parser rejected entity")
+                    e = parsed.entities[0]
+                    obj = ExampleEntity(id=row["id"], ontology_id=oid, class_uri=e.type,
+                                        name=e.entity, evidence=ev["quote"])
+                    check([obj], [])
+                    entities[obj.id] = obj
+                    locations[obj.id] = (ev, [])
+                elif kind == "attribute":
+                    entity = endpoint(row["entity_id"], oid, item["entity_type"])
+                    definition = next(c for c in group["classes"] if c["uri"] == entity.class_uri)
+                    item["attribute"] = resolve_id(item["attribute"], definition["allowed_attributes"], names, "attribute")
+                    prop = next(a for a in definition["allowed_attributes"] if a["uri"] == item["attribute"])
+                    item["entity"] = entity.name
+                    item["value"] = normalize_literal(item["value"], prop)
+                    parsed = parse_extraction_response([item])
+                    if not parsed or not parsed.attributes:
+                        raise InvalidExtraction("TrustGraph parser rejected attribute")
+                    obj = ExampleAttribute(uri=parsed.attributes[0].attribute, value=item["value"],
+                                           unit=row.get("unit"), evidence=ev["quote"])
+                    check([entity.model_copy(update={"attributes": [obj]})], [])
+                    entity.attributes.append(obj)
+                    locations[entity.id][1].append(ev)
+                else:
+                    subject = endpoint(row["subject_id"], oid, item["subject_type"])
+                    target = endpoint(row["object_id"], oid, item["object_type"])
+                    item["relation"] = resolve_id(item["relation"], group["relations"], names, "relation")
+                    item["subject"], item["object"] = subject.name, target.name
+                    parsed = parse_extraction_response([item])
+                    if not parsed or not parsed.relationships:
+                        raise InvalidExtraction("TrustGraph parser rejected relationship")
+                    obj = ExampleRelation(ontology_id=oid, uri=parsed.relationships[0].relation,
+                                          source=subject.id, target=target.id, evidence=ev["quote"])
+                    es = [subject] if subject.id == target.id else [subject, target]
+                    check([e.model_copy(update={"attributes": []}) for e in es], [obj])
+                    relations.append({**obj.model_dump(mode="json"), "evidence": ev})
+            except (InvalidExtraction, InvalidProfile, ValidationError, ExtractionInputError, ValueError) as exc:
+                issues.append({"line": number, "reason": str(exc), "record": row})
+    if not entities and issues:
+        raise InvalidExtraction("No valid facts recovered: " + "; ".join(x["reason"][:250] for x in issues[:5]))
+    result = {"entities": [], "relations": relations}
+    for entity in entities.values():
+        item = entity.model_dump(mode="json")
+        item["normalized_name_hint"] = normalize_entity_name(entity.name)
+        item["evidence"], spans = locations[entity.id]
+        for attribute, ev in zip(item["attributes"], spans):
+            attribute["evidence"] = ev
+        result["entities"].append(item)
+    if issues:
+        result["complete"] = False
+        result["diagnostics"] = {"rejected_or_incomplete": len(issues), "records": safe_diagnostics(issues)}
     return result

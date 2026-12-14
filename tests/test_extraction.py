@@ -116,7 +116,7 @@ def test_formal_gate_and_model_failure_retry(two_chunks):
 
 @pytest.mark.parametrize("fault",["truncated","bad_line","empty","unknown","fabricated","wrong_type",
                                     "bad_value","wrong_relation","unknown_endpoint","example_only","parent_only","extra_field"])
-def test_invalid_response_never_becomes_empty_success(two_chunks,fault):
+def test_invalid_response_preserves_valid_facts(two_chunks,fault):
     rag,data = two_chunks
     response = rows()
     if fault == "truncated":
@@ -143,9 +143,17 @@ def test_invalid_response_never_becomes_empty_success(two_chunks,fault):
     with client_for(rag) as client:
         s,_,_ = setup(client,rag,data)
         out = extract(client,s,("c1",2))[0]
-        assert out["state"]=="failed",out
-        assert out["result"] is None
-        assert ok(client.get(url(s,"/extractions")))["chunks"][0]["current"] is None
+        if fault == "empty":
+            assert out["state"] == "failed" and out["result"] is None
+        else:
+            assert out["state"] == "succeeded", out
+            result = out["result"]
+            assert result["entities"]
+            if fault not in ("bad_value", "extra_field"):
+                assert result["complete"] is False
+                assert result["diagnostics"]["records"]
+            else:
+                assert result.get("complete", True)
 
 
 def test_explicit_empty_and_isolated_profile_trial(two_chunks):
@@ -416,8 +424,9 @@ def test_semantic_short_ids_end_to_end(two_chunks):
         short[2]["attribute"] = "unknown"
         llm.return_value = encode(short)
         failed = extract(client, s, ("c1", 2), force=True)[0]
-        assert failed["state"] == "failed"
-        assert "Unknown schema identifier" in failed["error"]
+        assert failed["state"] == "succeeded"
+        assert not failed["result"]["complete"]
+        assert "Unknown schema identifier" in failed["result"]["diagnostics"]["records"][0]["reason"]
 
 
 def test_compact_schema_collision_and_scoped_round_trip():
@@ -484,6 +493,26 @@ def test_normalized_name_does_not_allow_fabricated_evidence(two_chunks):
     with client_for(rag) as client:
         s, _, _ = setup(client, rag, data)
         out = extract(client, s, ("c1", 2))[0]
-        assert out["state"] == "failed"
-        assert out["result"] is None
-        assert "evidence" in out["error"].lower()
+        assert out["state"] == "succeeded"
+        assert not out["result"]["complete"]
+        assert [e["id"] for e in out["result"]["entities"]] == ["z1"]
+        assert not out["result"]["relations"]
+        assert "evidence" in out["result"]["diagnostics"]["records"][0]["reason"].lower()
+
+
+def test_alias_reference_normalized_value_and_evidence(two_chunks):
+    rag, data = two_chunks
+    response = rows()
+    response[0]["entity"] = "设备D-001"
+    response[0]["entity_type"] = "device"
+    response[2]["attribute"] = "TEMPERATURE"
+    response[2]["value"] = "31.5"
+    response[2]["evidence"] = "温度 31.5℃"
+    mock_model(rag, encode(response))
+    with client_for(rag) as client:
+        s, _, _ = setup(client, rag, data)
+        result = extract(client, s, ("c1", 2))[0]["result"]
+        assert result.get("complete", True)
+        assert result["entities"][0]["attributes"][0]["value"] == 31.5
+        assert result["entities"][0]["attributes"][0]["evidence"]["quote"] == "温度31.5℃"
+        assert len(result["relations"]) == 1
