@@ -169,7 +169,9 @@ def test_old_facts_retired_and_history_visible(two_chunks):
         prev=preview(client,s,[("c1",2)])
         edit=apply(client,s,[("c1",2)],prev,[5])
         assert status(client,s)["confirmed"]==0
-        assert status(client,s)["current_complete"]==0
+        # Explicitly skipped c2 is complete; neither replacement chunk has results.
+        assert status(client,s)["current_complete"]==1
+        assert status(client,s)["current_missing"]==2
         assert ok(client.get(url(s,"/chunks/c1/extraction-history")))[0]["attempt_id"]==old["attempt_id"]
         for cid in edit["new_chunk_ids"]:
             action(client,s,cid,0,"skip")
