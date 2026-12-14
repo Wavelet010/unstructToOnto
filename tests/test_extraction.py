@@ -572,3 +572,52 @@ def test_prepare_error_isolated_within_batch(two_chunks, monkeypatch):
         out=extract(client,s,("c1",2),("c2",3))
         assert [x["state"] for x in out]==["succeeded","failed"]
         assert "test budget" in out[1]["error"] and llm.await_count==1
+
+
+@pytest.mark.parametrize("layout", ["array", "pretty", "envelope", "same_line"])
+def test_model_json_layout_recovery(two_chunks, layout):
+    rag,data=two_chunks
+    response=rows()
+    if layout=="array":
+        raw=json.dumps(response[:-1],ensure_ascii=False)
+    elif layout=="pretty":
+        raw="\n".join(json.dumps(x,ensure_ascii=False,indent=2) for x in response)
+    elif layout=="envelope":
+        raw=json.dumps({"entities":response[:2],"attributes":[response[2]],"relations":[response[3]]},ensure_ascii=False)
+    else:
+        raw=" ".join(json.dumps(x,ensure_ascii=False) for x in response)
+    mock_model(rag,raw)
+    with client_for(rag) as client:
+        s,_,_=setup(client,rag,data)
+        result=extract(client,s,("c1",2))[0]["result"]
+        assert result.get("complete",True) and len(result["entities"])==2 and len(result["relations"])==1
+
+
+def test_duplicate_canonical_type_alias_and_multi_evidence(two_chunks):
+    rag,data=two_chunks
+    response=rows()
+    response[0]["evidence"]=["设备 D-001","温度31.5℃"]
+    response.insert(1,{**response[0],"entity":"设备D-001","entity_type":"device","evidence":"设备 D-001"})
+    mock_model(rag,encode(response))
+    with client_for(rag) as client:
+        s,_,_=setup(client,rag,data)
+        result=extract(client,s,("c1",2))[0]["result"]
+        assert result.get("complete",True)
+        entity=result["entities"][0]
+        assert entity["aliases"][0]["name"]=="设备D-001"
+        assert len(entity["evidence"]["fragments"])==2
+        assert len(result["relations"])==1
+        merged=ok(client.post(url(s,"/fusion"),json={}))
+        device=next(e for e in merged["entities"] if e["class_uri"]==URI+"Device")
+        assert {n["name"] for n in device["names"]}=={"D-001","设备D-001"}
+        assert {e["quote"] for e in device["evidence"]}=={"设备 D-001","温度31.5℃"}
+
+
+def test_literal_formats_and_explicit_unit():
+    from unstruct_to_onto.extraction_result import normalize_literal, split_numeric_unit
+    decimal={"range_uris":["http://www.w3.org/2001/XMLSchema#decimal"]}
+    dt={"range_uris":["http://www.w3.org/2001/XMLSchema#dateTime"]}
+    assert normalize_literal("1,000",decimal)==1000
+    assert normalize_literal("2026/01/28 10:30",dt)=="2026-01-28T10:30:00"
+    assert normalize_literal("2026年1月28日 10:30",dt)=="2026-01-28T10:30:00"
+    assert split_numeric_unit("31.5℃",None,decimal)==("31.5","℃")

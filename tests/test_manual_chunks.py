@@ -273,3 +273,17 @@ def test_old_export_snapshot_cannot_be_downloaded_after_edit(two_chunks):
         current=ok(client.post(url(s,"/fusion"),json={}))
         assert current["snapshot_id"]!=old["snapshot_id"] and not current["entities"]
         assert llm.await_count==1
+
+
+def test_multi_evidence_recovers_verified_join(two_chunks):
+    from unstruct_to_onto.extraction_result import locate_parts
+    rag,data=two_chunks
+    data["c1"]["content"]="甲😀"
+    data["c2"]["content"]="乙"
+    with client_for(rag) as client:
+        upload(client);s=start(client)
+        prev=preview(client,s,[("c1",0),("c2",0)])
+        apply(client,s,[("c1",0),("c2",0)],prev)
+        row=page(client,s)["chunks"][0]["chunk"]
+        evidence=locate_parts(row["content"],"😀\n乙",source_segments=row["source_segments"])
+        assert [x["quote"] for x in evidence["fragments"]]==["😀","乙"]

@@ -77,8 +77,17 @@ def evidence_ref(attempt, evidence):
 
 
 def add_evidence(target, evidence):
-    # Use a hash-indexed dictionary; retain different source chunks and attempts.
-    target.setdefault(fingerprint(evidence),evidence)
+    # Keep each original quote independently locatable. The composite
+    # evidence group remains in the raw result and on each reference.
+    if evidence.get("fragments"):
+        base = {k:v for k,v in evidence.items() if k not in (
+            "quote","spans","ambiguous","document_spans","document_offset_basis",
+            "native_source_spans","total_matches")}
+        for fragment in evidence["fragments"]:
+            ref = {**base, **fragment}
+            target.setdefault(fingerprint(ref), ref)
+    else:
+        target.setdefault(fingerprint(evidence),evidence)
 
 
 def assemble(session, attempts, manifest, rules, schemas):
@@ -112,6 +121,10 @@ def assemble(session, attempts, manifest, rules, schemas):
             ref = evidence_ref(attempt,entity["evidence"])
             add_evidence(item["evidence"],ref)
             add_evidence(item["names"].setdefault(entity["name"],{}),ref)
+            for alias in entity.get("aliases", []):
+                ref = evidence_ref(attempt, alias["evidence"])
+                add_evidence(item["evidence"],ref)
+                add_evidence(item["names"].setdefault(alias["name"],{}),ref)
             item["mentions"].append({"chunk_id":cid,"attempt_id":aid,"local_id":entity["id"]})
             names[(oid,cls,normalize_entity_name(entity["name"]))].add(eid)
             for a in entity["attributes"]:

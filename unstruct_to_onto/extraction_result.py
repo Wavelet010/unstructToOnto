@@ -1,4 +1,5 @@
 """Evidence-aware adapter around the original TrustGraph mixed JSONL parser."""
+import json
 import math
 import re
 import unicodedata
@@ -28,42 +29,86 @@ FIELDS = {
 
 
 def parse_complete_jsonl(raw, issues):
-    """Salvage complete records; never mistake incomplete output for an empty success."""
+    """Recover complete JSON records, including arrays and pretty-printed JSON."""
     if not isinstance(raw, str) or not raw.strip() or len(raw) > 4 * 1024 * 1024:
         raise InvalidExtraction("Model response is empty, not text, or too large")
+    text = raw.strip()
+    text = re.sub(r"(?m)^\s*```(?:jsonl|json)?\s*$", "", text)
+    decoder = json.JSONDecoder()
     records = []
     ended = False
-    for number, line in enumerate(raw.strip().splitlines(), 1):
-        line = line.strip()
-        if not line or line in ("```jsonl", "```json", "```"):
-            continue
-        if ended:
-            issues.append({"line": number, "reason": "Content after end marker", "record": line[:2000]})
-            continue
-        objects = CORE.parse_jsonl(line)
-        if len(objects) != 1 or not isinstance(objects[0], dict):
-            issues.append({"line": number, "reason": "Malformed JSONL record", "record": line[:2000]})
-            continue
-        item = objects[0]
+
+    def append(number, item):
+        nonlocal ended
+        if not isinstance(item, dict):
+            issues.append({"line": number, "reason": "Fact is not a JSON object", "record": item})
+            return
         if item == {"type": "end"}:
             ended = True
-            continue
+            return
+        if ended:
+            issues.append({"line": number, "reason": "Content after end marker", "record": item})
+            return
         kind = item.get("type")
         if not isinstance(kind, str) or kind not in FIELDS:
             issues.append({"line": number, "reason": "Unknown fact type", "record": item})
-            continue
+            return
         required = FIELDS[kind]
-        if not required <= item.keys() or any(not isinstance(item[k], str) or not item[k].strip()
-                                                for k in required - {"value"}):
+        evidence = item.get("evidence")
+        valid_evidence = ((isinstance(evidence, str) and bool(evidence.strip())) or
+                          (isinstance(evidence, list) and bool(evidence) and
+                           all(isinstance(v, str) and v.strip() for v in evidence)))
+        if not required <= item.keys() or not valid_evidence or any(
+                not isinstance(item[k], str) or not item[k].strip()
+                for k in required - {"value", "evidence"}):
             issues.append({"line": number, "reason": "Missing or invalid fact fields", "record": item})
-            continue
+            return
         if kind == "attribute" and (type(item["value"]) not in (str, int, float, bool)
                 or (type(item["value"]) is float and not math.isfinite(item["value"]))):
-            issues.append({"line": number, "reason": "Attribute requires a finite scalar", "record": line[:2000]})
-            continue
-        # Ignore extra metadata; only consume the supported fields.
+            issues.append({"line": number, "reason": "Attribute requires a finite scalar", "record": item})
+            return
         records.append((number, {k: v for k, v in item.items()
                                  if k in required or (kind == "attribute" and k == "unit")}))
+
+    # A syntactically complete array/envelope is itself a termination signal.
+    # Do not silently interpret an unrelated empty object as an empty result.
+    try:
+        whole = json.loads(text)
+    except (ValueError, RecursionError):
+        whole = None
+    if isinstance(whole, list):
+        for number, item in enumerate(whole, 1):
+            append(number, item)
+        ended = True
+    elif isinstance(whole, dict) and "type" not in whole and whole and set(whole) <= {
+            "entities", "attributes", "relations", "relationships"} and all(
+            isinstance(v, list) for v in whole.values()):
+        for key, items in whole.items():
+            kind = {"entities": "entity", "attributes": "attribute",
+                    "relations": "relationship", "relationships": "relationship"}[key]
+            for number, item in enumerate(items, 1):
+                append(number, {"type": kind, **item} if isinstance(item, dict) else item)
+        ended = True
+    else:
+        pos = 0
+        number = 1
+        while pos < len(text):
+            if text[pos].isspace():
+                number += int(text[pos] == "\n")
+                pos += 1
+                continue
+            try:
+                item, end = decoder.raw_decode(text, pos)
+            except (ValueError, RecursionError):
+                end = text.find("\n", pos)
+                if end < 0:
+                    end = len(text)
+                issues.append({"line": number, "reason": "Malformed JSONL record",
+                               "record": text[pos:end][:2000]})
+            else:
+                append(number, item)
+            number += text.count("\n", pos, end)
+            pos = end
     if not ended:
         issues.append({"reason": "Missing end marker; response may be truncated"})
     return records
@@ -102,6 +147,9 @@ def normalize_literal(value, definition):
     if len(ranges) == 1 and ranges[0].startswith("http://www.w3.org/2001/XMLSchema#"):
         kind = ranges[0].split("#")[-1]
         text = unicodedata.normalize("NFKC", str(value)).strip()
+        # Unambiguous thousands grouping only (never interpret a decimal comma).
+        if re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?", text):
+            text = text.replace(",", "")
         try:
             if kind == "string" and type(value) in (int, float):
                 value = str(value)
@@ -120,7 +168,7 @@ def normalize_literal(value, definition):
                 if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", text):
                     value = int(text)
             elif kind in ("date", "dateTime") and isinstance(value, str):
-                match = re.fullmatch(r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日(?:\s*(\d{1,2})[时点]\s*(\d{1,2})分(?:\s*(\d{1,2})秒)?)?", text)
+                match = re.fullmatch(r"(\d{4})(?:年|[-/])\s*(\d{1,2})(?:月|[-/])\s*(\d{1,2})日?(?:[ T]*\s*(\d{1,2})(?:[时点]|:)\s*(\d{1,2})分?(?:(?:\s*|:)(\d{1,2})秒?)?)?", text)
                 if match:
                     from datetime import date, datetime
                     y, m, d, h, minute, sec = match.groups()
@@ -132,6 +180,30 @@ def normalize_literal(value, definition):
             pass
     validate_literal(value, definition)
     return value
+
+
+def split_numeric_unit(value, unit, definition):
+    """Recover explicit units without scaling or guessing an approximate value."""
+    ranges = definition.get("range_uris") or []
+    numeric = {"decimal", "float", "double", "integer", "int", "long", "short",
+               "byte", "nonNegativeInteger", "positiveInteger", "unsignedInt",
+               "unsignedLong", "unsignedShort", "unsignedByte", "negativeInteger",
+               "nonPositiveInteger"}
+    if isinstance(value, str) and len(ranges) == 1 and ranges[0].split("#")[-1] in numeric:
+        match = re.fullmatch(r"\s*([+-]?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(\S.*?)\s*", value)
+        if match:
+            number, suffix = match.groups()
+            known = {"℃", "°C", "°F", "K", "%", "mm", "cm", "m", "km", "mg", "g",
+                     "kg", "t", "s", "ms", "min", "h", "L", "mL", "V", "A", "W",
+                     "kW", "Pa", "kPa", "MPa", "元", "个", "台", "件", "米", "秒", "分钟", "小时"}
+            for key, values in definition.get("prompt_annotations", {}).items():
+                if "unit" in key.lower():
+                    known.update(values)
+            if suffix in known or (unit and suffix == unit):
+                if unit and unicodedata.normalize("NFKC", unit) != unicodedata.normalize("NFKC", suffix):
+                    raise InvalidExtraction("Conflicting explicit attribute units")
+                return number, unit or suffix
+    return value, unit
 
 
 def frozen_schemas(assignment):
@@ -207,6 +279,33 @@ def locate(text, quote, parsed_span=None, source_segments=None):
     return evidence
 
 
+def locate_parts(text, quotes, parsed_span=None, source_segments=None):
+    """Represent disjoint quotes as individually verified source intervals.
+
+    Keep the first quote/spans for legacy readers; fragments retain every
+    verified quote. A synthetic join is split only at proven native boundaries.
+    """
+    parts = []
+    for quote in quotes if isinstance(quotes, list) else [quotes]:
+        try:
+            parts.append(locate(text, quote, parsed_span, source_segments))
+        except InvalidExtraction:
+            if source_segments is None or quote not in text:
+                raise
+            start = text.find(quote)
+            if text.find(quote, start + 1) != -1:
+                raise InvalidExtraction("Ambiguous artificial join evidence; supply separate quotes")
+            end = start + len(quote)
+            pieces = [text[max(start,m["chunk_start"]):min(end,m["chunk_end"])]
+                      for m in source_segments if max(start,m["chunk_start"]) < min(end,m["chunk_end"])]
+            if len(pieces) < 2:
+                raise
+            parts.extend(locate(text, q, parsed_span, source_segments) for q in pieces if q.strip())
+    if not parts:
+        raise InvalidExtraction("Evidence must be locatable in source")
+    return parts[0] if len(parts) == 1 else {**parts[0], "fragments": parts}
+
+
 def parse_result(raw, chunk, assignment):
     text = source_text(chunk)
     issues = []
@@ -216,16 +315,24 @@ def parse_result(raw, chunk, assignment):
     groups = {s["ontology_id"]: s for s in assignment["selected_schema"]}
     ids = schema_ids(assignment)
     entities, relations = {}, []
-    # Conflicting duplicate local IDs are ambiguous; exact repeated records
-    # are harmless. Do not attach dependents to an arbitrarily chosen entity.
-    signatures = {}
-    for _, row in rows:
-        if row["type"] == "entity":
-            signatures.setdefault(row["id"], set()).add((row["ontology_id"], row["entity_type"], row["entity"]))
-    ambiguous = {eid for eid, variants in signatures.items() if len(variants) > 1}
-
     def proof(quote):
-        return locate(text, quote, chunk.get("parsed_source_span"), chunk.get("source_segments"))
+        return locate_parts(text, quote, chunk.get("parsed_source_span"), chunk.get("source_segments"))
+
+    # Normalize and ground entity declarations before identifying actual type
+    # collisions. Same local ID and canonical type can carry several names.
+    signatures = {}
+    aliases = {}
+    for _, row in rows:
+        if row["type"] != "entity" or row["ontology_id"] not in groups:
+            continue
+        oid = row["ontology_id"]
+        try:
+            cls = resolve_id(row["entity_type"], groups[oid]["classes"], ids[oid], "entity_type")
+            proof(row["evidence"])
+        except InvalidExtraction:
+            continue
+        signatures.setdefault(row["id"], set()).add((oid, cls))
+    ambiguous = {eid for eid, variants in signatures.items() if len(variants) > 1}
 
     def check(es, rs):
         # Reuse the preset validator for each fact, not the entire response.
@@ -259,6 +366,7 @@ def parse_result(raw, chunk, assignment):
                     if row["id"] in ambiguous:
                         raise InvalidExtraction("Conflicting duplicate entity ID")
                     if row["id"] in entities:
+                        aliases.setdefault(row["id"], []).append({"name": row["entity"], "evidence": ev})
                         continue
                     parsed = parse_extraction_response([item])
                     if not parsed or not parsed.entities:
@@ -278,11 +386,12 @@ def parse_result(raw, chunk, assignment):
                     item["attribute"] = resolve_id(item["attribute"], definition["allowed_attributes"], names, "attribute")
                     prop = next(a for a in definition["allowed_attributes"] if a["uri"] == item["attribute"])
                     item["entity"] = entity.name
+                    item["value"], item["unit"] = split_numeric_unit(item["value"], row.get("unit"), prop)
                     item["value"] = normalize_literal(item["value"], prop)
                     parsed = parse_extraction_response([item])
                     if not parsed or not parsed.attributes:
                         raise InvalidExtraction("TrustGraph parser rejected attribute")
-                    unit = row.get("unit")
+                    unit = item.get("unit")
                     if unit is not None and not isinstance(unit, str):
                         raise InvalidExtraction("Attribute unit must be text")
                     obj = ExampleAttribute.model_construct(uri=parsed.attributes[0].attribute, value=item["value"],
@@ -313,6 +422,8 @@ def parse_result(raw, chunk, assignment):
         item = entity.model_dump(mode="json")
         item["normalized_name_hint"] = normalize_entity_name(entity.name)
         item["evidence"], spans = locations[entity.id]
+        if entity.id in aliases:
+            item["aliases"] = aliases[entity.id]
         for attribute, ev in zip(item["attributes"], spans):
             attribute["evidence"] = ev
         result["entities"].append(item)
