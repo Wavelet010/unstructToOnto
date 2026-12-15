@@ -182,3 +182,14 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "rows=rows.filter(canQueue)" in parent
     assert "补充抽取当前块" in extraction and "覆盖抽取当前块" in extraction
     assert "evidenceSpans" in extraction and "evidence.fragments" in extraction
+
+    whole_patch=root/"patches"/"0024-whole-document-export-classes.patch"
+    git(repo,"apply","--check",str(whole_patch))
+    git(repo,"apply",str(whole_patch))
+    parent=(directory/"OntologyReviewDialog.tsx").read_text(encoding="utf-8")
+    fusion=(directory/"OntologyFusionPanel.tsx").read_text(encoding="utf-8")
+    assert "1. 整文抽取" in parent and "整文统一抽取范围" in parent
+    assert "fixed_profile:mode==='full'?wholePreset:null" in parent
+    assert "抽取整文（全部文本块）" in parent
+    assert "/extracted-classes" in fusion and "selected_classes:" in fusion
+    assert "filter(cls=>visible(schema.ontology_id,cls.uri))" in fusion
