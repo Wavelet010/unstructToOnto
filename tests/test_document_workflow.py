@@ -212,3 +212,48 @@ def test_manual_subset_switch_without_presets(two_chunks):
         r=action(client,s,"c1",1,"ontology")
         assert r["assignment"]["origin"]=="manual_ontology"
         assert r["assignment"]["selections"]
+
+
+def test_whole_document_fixed_preset_uses_same_scope_without_embedding(two_chunks):
+    from test_jobs import job
+    rag,data=two_chunks
+    data["c1"]["content"]=data["c2"]["content"]=SOURCE
+    model=mock_model(rag)
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        cfg=config(v)
+        cfg["scope_policy"]="expand"
+        profile=save(client,cfg)
+        s=start(client,mode="full")
+        updated=ok(client.put(url(s,"/strategy"),json={"mode":"full","fixed_profile":profile_ref(profile),
+                      "expected_layout_revision":0,"expected_strategy_revision":0}))
+        assert updated["config"]["fixed_profile"]==profile_ref(profile)
+        matched=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",1),("c2",1))}))
+        assert matched[0]["assignment"]==matched[1]["assignment"]
+        for r in matched:
+            assert r["assignment"]["origin"]=="automatic_fixed"
+            assert r["assignment"]["profile"]==profile_ref(profile)
+            assert r["assignment"]["selections"]==cfg["ontologies"]
+            assert r["assignment"]["extraction_instruction"]==cfg["extraction_instruction"]
+            assert not r["assignment"]["expanded"]
+        ok(client.post(url(s,"/batch-action"),json={"action":"confirm","chunks":items(("c1",2),("c2",2))}))
+        done=job(client,s,"extract")
+        assert done["state"]=="completed",done
+        assert model.await_count==2 and not rag.embedding_func.calls
+        changed=ok(client.put(url(s,"/strategy"),json={"mode":"full","fixed_profile":None,
+                      "expected_layout_revision":0,"expected_strategy_revision":1}))
+        assert changed["config"]["fixed_profile"] is None
+        assert all(r["review"]["state"]=="pending" for r in ok(client.get(url(s,"/chunks")))["chunks"])
+
+
+def test_whole_document_preset_direct_queue(two_chunks):
+    rag,data=two_chunks
+    data["c1"]["content"]=SOURCE
+    model=mock_model(rag)
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        profile=save(client,config(v))
+        s=start(client,mode="full",fixed_profile=profile_ref(profile))
+        out=ok(client.post(url(s,"/extract-queue"),json={"chunks":items(("c1",0))}),202)
+        assert out[0]["profile"]==profile_ref(profile)
+        assert model.await_count==1 and not rag.embedding_func.calls

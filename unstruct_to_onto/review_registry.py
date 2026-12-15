@@ -168,8 +168,9 @@ class ReviewRegistry:
             if (session.get("layout_revision",0)!=request.expected_layout_revision or
                     session.get("strategy_revision",0)!=request.expected_strategy_revision):
                 raise ReviewConflict("Layout or strategy changed; reload")
-            config={**session["config"],**request.model_dump(exclude={"expected_layout_revision","expected_strategy_revision"}),
-                    "fixed_profile":None}
+            config={**session["config"],**request.model_dump(mode="json",exclude={"expected_layout_revision","expected_strategy_revision"})}
+            if config.get("fixed_profile"):
+                self._active_profile(db, session, config["fixed_profile"])
             if config==session["config"]:
                 return session
             for cid in session["chunk_ids"]:

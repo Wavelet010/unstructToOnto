@@ -23,8 +23,10 @@ class ReviewCreate(StrictModel):
 
     @model_validator(mode="after")
     def check_mode(self):
-        if (self.mode == "fixed") != (self.fixed_profile is not None):
+        if self.mode == "fixed" and self.fixed_profile is None:
             raise ValueError("fixed mode requires exactly one fixed_profile")
+        if self.fixed_profile is not None and self.mode not in ("fixed", "full"):
+            raise ValueError("fixed_profile is only valid for whole-document extraction")
         return self
 
 
@@ -79,12 +81,19 @@ class ChunkEdit(ChunkEditPreview):
 
 class StrategyUpdate(StrictModel):
     mode: Literal["full", "subset", "profile_default"]
+    fixed_profile: ProfileRef | None = None
     default_prompt: str = Field(default="",max_length=16000)
     expected_layout_revision: int = Field(ge=0)
     expected_strategy_revision: int = Field(ge=0)
     ontology_threshold: float = Field(0.3,ge=-1,le=1)
     profile_threshold: float = Field(0.3,ge=-1,le=1)
     use_heading_context: bool = True
+
+    @model_validator(mode="after")
+    def check_fixed_profile(self):
+        if self.fixed_profile is not None and self.mode != "full":
+            raise ValueError("Select a fixed profile only for whole-document extraction")
+        return self
 
 
 class SourceRangeEdit(StrictModel):

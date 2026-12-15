@@ -234,6 +234,14 @@ class ReviewService:
         mapped = {s["ontology_id"]: s for s in schemas}
         config = session["config"]
         direct=mode=="full" or (mode=="profile_default" and not profiles)
+        fixed = config.get("fixed_profile") if mode == "full" else None
+        fixed_assignment = None
+        if fixed:
+            profile = await self.call("get_profile", review_id, fixed)
+            # Whole-document preset means exactly its selected schema; an expand
+            # preset must not trigger per-chunk vector matching in this mode.
+            cfg = ProfileConfig.model_validate(profile["config"])
+            fixed_assignment = freeze_assignment(cfg.ontologies, mapped, profile, origin="automatic_fixed")
         indexed = None if direct else await self.ontology_index._index(schemas)
         use_heading = bool(config.get("use_heading_context"))
         query_texts = [match_query_text(row, use_heading) for row in rows]
@@ -255,14 +263,15 @@ class ReviewService:
                 config["ontology_top_k"], config["ontology_threshold"], query=query, indexed=indexed)
             preset = {"candidates":[],"selection_status":"not_requested"} if direct or mode=="subset" else await self.profile_index.match(schemas, profiles, qtext,
                 config["profile_top_k"], config["profile_threshold"], query=query, ontology_store=indexed[0])
-            proposed = proposal(ontology, preset, profiles, mapped, config)
+            proposed = fixed_assignment if fixed_assignment is not None else proposal(ontology, preset, profiles, mapped, config)
             record.update(state="draft" if proposed else "pending",
                 source_fingerprint=chunk_fingerprint(row),
                 candidates={"ontology": ontology, "profiles": preset, "eligible_profiles": refs(profiles)},
                 proposal=proposed, assignment=proposed)
             updates.append((record["revision"], record, False))
         await self.assert_source(session, rows)
-        return await self.call("save", review_id, updates, expected_profiles=None if mode in ("full","subset") else refs(profiles))
+        return await self.call("save", review_id, updates, expected_profiles=None if mode in ("full","subset") else refs(profiles),
+                               require_profiles=[fixed] if fixed else [])
 
     async def profile_assignment(self, review_id, record, ref, selections, schemas, profile=None):
         profile = profile if profile is not None else await self.call("get_profile", review_id, ref)
@@ -282,7 +291,8 @@ class ReviewService:
         record = records[0]
         action = request.action
         mode=session["config"]["mode"]
-        if mode=="full" and action in ("profile","custom","ontology","recommended_profile"):
+        if mode=="full" and (action in ("profile","custom","ontology","recommended_profile") or
+                              (action == "default" and session["config"].get("fixed_profile"))):
             raise InvalidProfile("Full-schema mode uses the default full scope; change strategy to edit subsets")
         if mode=="subset" and action in ("profile","recommended_profile"):
             raise InvalidProfile("Subset mode does not select presets; change strategy first")
