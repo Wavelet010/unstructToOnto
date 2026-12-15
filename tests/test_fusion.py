@@ -514,3 +514,35 @@ def test_export_class_choices_and_filter_use_current_results(two_chunks):
         extract(client,s,("c1",2),force=True)
         assert [x["class_uri"] for x in ok(client.get(url(s,"/extracted-classes")))]==[URI+"Device"]
         assert client.post(url(s,"/export"),json=body).status_code==409
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_direct_full_export_without_preview_or_selection(two_chunks, complete):
+    from lightrag_import_contract import ImportPayload
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data)
+        llm.return_value=encode(records("摄像机 D-001",31.5))
+        extract(client,s,("c1",2))
+        if complete:
+            llm.return_value=encode(records("东门摄像机 D-001",32.5,extra=True))
+            extract(client,s,("c2",2))
+        before=llm.await_count
+        body={"identity_rules":[],"selected_classes":None,"allow_partial":True}
+        response=client.post(url(s,"/export?format=json"),json=body)
+        full=ok(response)
+        ImportPayload.model_validate(full)
+        assert full["schemaVersion"]=="2.0"
+        assert full["source"]["format"]=="LIGHTRAG_ONTOLOGY_CANDIDATES_JSON"
+        assert full["rawAttributes"]["complete"]==complete
+        assert len(full["entities"])==(4 if complete else 2)
+        assert {e["ontologyClassUri"] for e in full["entities"]}=={URI+"Device",URI+"Zone"}
+        assert len(full["relations"])==(3 if complete else 1)
+        assert {e["chunkId"] for e in full["evidence"]}==({"c1","c2"} if complete else {"c1"})
+        assert "lightrag-graph.json" in response.headers["content-disposition"]
+        selected=[{"ontology_id":"devices","class_uri":URI+"Device"}]
+        filtered=ok(client.post(url(s,"/export"),json={"allow_partial":True,"selected_classes":selected}))
+        assert len(filtered["entities"])==(2 if complete else 1) and not filtered["relations"]
+        assert ok(client.post(url(s,"/export"),json=body))==full
+        assert llm.await_count==before

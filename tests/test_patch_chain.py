@@ -193,3 +193,13 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "抽取整文（全部文本块）" in parent
     assert "/extracted-classes" in fusion and "selected_classes:" in fusion
     assert "filter(cls=>visible(schema.ontology_id,cls.uri))" in fusion
+
+    direct_patch=root/"patches"/"0025-direct-full-export.patch"
+    git(repo,"apply","--check",str(direct_patch))
+    git(repo,"apply",str(direct_patch))
+    fusion=(directory/"OntologyFusionPanel.tsx").read_text(encoding="utf-8")
+    assert "全量导出（LightRAG 2.0）" in fusion
+    assert "download('json',true)" in fusion
+    assert "all?{identity_rules:[],selected_classes:null,allow_partial:true}" in fusion
+    assert "if(!all&&!result)return" in fusion
+    assert "download('json')" in fusion and "expected_snapshot_id:result!.snapshot_id" in fusion
