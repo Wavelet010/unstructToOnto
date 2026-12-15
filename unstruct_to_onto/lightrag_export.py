@@ -140,7 +140,8 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
                           "disambiguationCandidates": result["disambiguation_candidates"],
                           "extractionDiagnostics": result.get("extraction_diagnostics", []),
                           "schemaWarnings": schema_warnings,
-                          "contributions": result["contributions"]},
+                          "contributions": result["contributions"],
+                          **({"selectedClasses":result["selected_classes"]} if "selected_classes" in result else {})},
     }
     export["source"]["snapshotId"] = fingerprint(export)
     return export

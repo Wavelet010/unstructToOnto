@@ -207,3 +207,43 @@ def assemble(session, attempts, manifest, rules, schemas):
                                          **a["result"]["diagnostics"]} for a in attempts
                                         if a and a.get("result") and a["result"].get("diagnostics")]}
                if any(a and a.get("result") and a["result"].get("diagnostics") for a in attempts) else {})}
+
+
+def extracted_classes(result):
+    counts = defaultdict(int)
+    for entity in result["entities"]:
+        counts[(entity["ontology_id"], entity["class_uri"])] += 1
+    return [{"ontology_id": oid, "class_uri": uri, "count": count}
+            for (oid, uri), count in sorted(counts.items())]
+
+
+def select_result_classes(result, selection):
+    """Filter actual facts, never fabricate instances or leave dangling edges."""
+    if selection is None:
+        return result
+    available = {(e["ontology_id"], e["class_uri"]) for e in result["entities"]}
+    selected = {(r.ontology_id, r.class_uri) for r in selection}
+    if len(selected) != len(selection) or not selected <= available:
+        raise InvalidProfile("Export selection must contain only classes with current extraction results")
+    result["entities"] = [e for e in result["entities"] if (e["ontology_id"], e["class_uri"]) in selected]
+    ids = {e["id"] for e in result["entities"]}
+    result["relations"] = [r for r in result["relations"] if r["source"] in ids and r["target"] in ids]
+    rel_ids = {r["id"] for r in result["relations"]}
+    conflicts = []
+    for c in result["conflicts"]:
+        if c["entity_id"] not in ids:
+            continue
+        if "relation_ids" in c:
+            c = {**c, "relation_ids": [r for r in c["relation_ids"] if r in rel_ids]}
+            if len(c["relation_ids"]) < 2:
+                continue
+        conflicts.append(c)
+    result["conflicts"] = conflicts
+    disputed = {rid for c in conflicts for rid in c.get("relation_ids", [])}
+    for r in result["relations"]:
+        r["conflicted"] = r["id"] in disputed
+    result["disambiguation_candidates"] = [c for c in result["disambiguation_candidates"]
+                                           if (c["ontology_id"], c["class_uri"]) in selected]
+    result["selected_classes"] = [{"ontology_id": oid, "class_uri": uri} for oid, uri in sorted(selected)]
+    result["snapshot_id"] = fingerprint([result["snapshot_id"], result["selected_classes"]])
+    return result

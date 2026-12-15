@@ -4,7 +4,7 @@ from fastapi.responses import Response
 from typing import Literal
 from starlette.concurrency import run_in_threadpool
 from .graph_projection import project_graph
-from .fusion import validate_identity_rules
+from .fusion import validate_identity_rules, extracted_classes
 from .fusion_models import FusionRequest, IdentityRule, IdentityRulesQuery, IdentityRulesSave
 from .fusion_service import FusionService
 from .profile_validation import InvalidProfile
@@ -29,6 +29,11 @@ def create_fusion_routes(get_extraction_service):
     @router.post("/reviews/{review_id}/fusion")
     async def preview(review_id:str,request:FusionRequest):
         return await build(review_id,request,"preview")
+
+    @router.get("/reviews/{review_id}/extracted-classes")
+    async def classes(review_id:str):
+        result = await build(review_id, FusionRequest(allow_partial=True), "preview")
+        return extracted_classes(result)
 
     @router.post("/reviews/{review_id}/graph")
     async def graph(review_id:str,request:FusionRequest):

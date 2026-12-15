@@ -490,3 +490,27 @@ def test_unparseable_date_retained_as_string_across_exports(two_chunks):
         from unstruct_to_onto.extraction_result import normalize_literal
         definition={"range_uris":[str(XSD.dateTime)]}
         assert normalize_literal("2026年3月7日10时45分",definition)=="2026-03-07T10:45:00"
+
+
+def test_export_class_choices_and_filter_use_current_results(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data,skip=True)
+        assert ok(client.get(url(s,"/extracted-classes")))==[]
+        llm.return_value=encode(records("摄像机 D-001",31.5))
+        extract(client,s,("c1",2))
+        choices=ok(client.get(url(s,"/extracted-classes")))
+        assert {(r["class_uri"],r["count"]) for r in choices}=={(URI+"Device",1),(URI+"Zone",1)}
+        chosen=[{"ontology_id":"devices","class_uri":URI+"Device"}]
+        result=preview(client,s,rules,selected_classes=chosen)
+        assert len(result["entities"])==1 and result["relations"]==[]
+        body={"identity_rules":rules,"selected_classes":chosen,"expected_snapshot_id":result["snapshot_id"]}
+        exchange=ok(client.post(url(s,"/export"),json=body))
+        assert len(exchange["entities"])==1 and exchange["relations"]==[]
+        assert exchange["rawAttributes"]["selectedClasses"]==chosen
+        ok(client.post(url(s,"/fusion"),json={"selected_classes":[{"ontology_id":"devices","class_uri":URI+"Missing"}]}),422)
+        llm.return_value=encode([records("摄像机 D-001",31.5)[0],{"type":"end"}])
+        extract(client,s,("c1",2),force=True)
+        assert [x["class_uri"] for x in ok(client.get(url(s,"/extracted-classes")))]==[URI+"Device"]
+        assert client.post(url(s,"/export"),json=body).status_code==409

@@ -1,6 +1,6 @@
 """Complete document snapshot, deterministic merge and serialization."""
 from starlette.concurrency import run_in_threadpool
-from .fusion import assemble
+from .fusion import assemble, select_result_classes
 from .fusion_rdf import to_turtle
 from .lightrag_export import evidence_row, to_lightrag_candidates
 from .review_registry import ReviewConflict, canonical
@@ -34,6 +34,7 @@ class FusionService:
                             "decision_key":decision_key(r)} for r in page)
         attempts,manifest = await self.extraction.call("export_snapshot",review_id,records,allow_partial=request.allow_partial)
         result = await run_in_threadpool(assemble,session,attempts,manifest,request.identity_rules,schemas)
+        result = select_result_classes(result, request.selected_classes)
         if request.expected_snapshot_id is not None and request.expected_snapshot_id != result["snapshot_id"]:
             raise ReviewConflict("Fusion preview changed; refresh before downloading")
         if format == "preview":
