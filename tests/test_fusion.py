@@ -453,3 +453,40 @@ def test_skip_without_attempt_counts_as_complete_snapshot(two_chunks):
         assert ok(client.get(url(s,"/extraction-status")))["current_complete"]==2
         assert ok(client.get("/ontology/completed-reviews"))[0]["complete"]
         assert preview(client,s,rules)["complete"]
+
+
+def test_unparseable_date_retained_as_string_across_exports(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    text="3月7日10时45分"
+    data["c1"]["content"]="设备 D-001 于"+text+"记录。"
+    with client_for(rag) as client:
+        v=upload(client,raw=TTL+b"ex:observedAt a owl:DatatypeProperty ; rdfs:domain ex:Device ; rdfs:range xsd:dateTime .")["version"]
+        s=start(client)
+        selection=[{"ontology_id":"devices","version":v,"classes":[{"uri":URI+"Device","attributes":[URI+"observedAt"]}],"relations":[]}]
+        action(client,s,"c1",0,"custom",selections=selection)
+        action(client,s,"c1",1,"confirm")
+        action(client,s,"c2",0,"skip")
+        entity={"type":"entity","ontology_id":"devices","id":"d","entity":"D-001","entity_type":"Device","evidence":"设备 D-001"}
+        attr={"type":"attribute","ontology_id":"devices","entity_id":"d","entity":"D-001","entity_type":"Device","attribute":"observedAt","value":text,"evidence":text}
+        llm.return_value=encode([entity,attr,{"type":"end"}])
+        out=extract(client,s,("c1",2))[0]
+        assert out["state"]=="succeeded",out
+        assert out["result"].get("complete",True)
+        value=out["result"]["entities"][0]["attributes"][0]
+        assert value["value"]==text and value["datatype_uri"]==str(XSD.string)
+        assert value["declared_datatype_uris"]==[str(XSD.dateTime)]
+        merged=preview(client,s)
+        body={"expected_snapshot_id":merged["snapshot_id"]}
+        exchange=ok(client.post(url(s,"/export"),json=body))
+        claim=next(a for e in exchange["entities"] for a in e["assertions"] if a["properties"])
+        assert claim["properties"]["observedAt"]==text and claim["schemaConforms"] is False
+        assert claim["rawAttributes"]["datatypeUri"]==str(XSD.string)
+        ttl=client.post(url(s,"/export?format=ttl"),json=body)
+        assert ttl.status_code==200,ttl.text
+        g=Graph().parse(data=ttl.text,format="turtle")
+        assert (None,RDF.object,Literal(text,datatype=XSD.string)) in g
+        assert not list(g.triples((None,URIRef(URI+"observedAt"),None)))
+        from unstruct_to_onto.extraction_result import normalize_literal
+        definition={"range_uris":[str(XSD.dateTime)]}
+        assert normalize_literal("2026年3月7日10时45分",definition)=="2026-03-07T10:45:00"

@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from types import SimpleNamespace
 from pydantic import ValidationError
 from .profile_models import OntologySelection, ExampleEntity, ExampleAttribute, ExampleRelation
-from .profile_validation import validate_selection, validate_examples, validate_literal, InvalidProfile
+from .profile_validation import validate_selection, validate_examples, validate_literal, temporal_string_fallback, InvalidProfile
 from .trustgraph_core.extraction_core import ExtractionCore
 from .trustgraph_core.simplified_parser import parse_extraction_response
 from .trustgraph_core.entity_normalizer import normalize_entity_name
@@ -178,7 +178,8 @@ def normalize_literal(value, definition):
                         value = datetime(int(y), int(m), int(d), int(h), int(minute), int(sec or 0)).isoformat()
         except (ValueError, OverflowError, InvalidOperation):
             pass
-    validate_literal(value, definition)
+    if not temporal_string_fallback(value, definition):
+        validate_literal(value, definition)
     return value
 
 
@@ -338,7 +339,8 @@ def parse_result(raw, chunk, assignment):
         # Reuse the preset validator for each fact, not the entire response.
         # Functional relations are checked individually; the existing fusion
         # conflict mechanism retains competing statements with evidence.
-        validate_examples([SimpleNamespace(text=text, result=SimpleNamespace(entities=es, relations=rs))], scopes)
+        validate_examples([SimpleNamespace(text=text, result=SimpleNamespace(entities=es, relations=rs))], scopes,
+                          allow_temporal_strings=True)
 
     def endpoint(eid, oid, cls):
         e = entities.get(eid)
@@ -428,6 +430,12 @@ def parse_result(raw, chunk, assignment):
             item["aliases"] = aliases[entity.id]
         for attribute, ev in zip(item["attributes"], spans):
             attribute["evidence"] = ev
+            cls = next(c for c in groups[entity.ontology_id]["classes"] if c["uri"] == entity.class_uri)
+            definition = next(a for a in cls["allowed_attributes"] if a["uri"] == attribute["uri"])
+            if temporal_string_fallback(attribute["value"], definition):
+                attribute.update(datatype_uri="http://www.w3.org/2001/XMLSchema#string",
+                                 declared_datatype_uris=definition["range_uris"],
+                                 datatype_fallback="unparseable_temporal_string")
         result["entities"].append(item)
     if issues:
         result["complete"] = False

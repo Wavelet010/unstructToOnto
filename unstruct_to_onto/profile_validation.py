@@ -138,6 +138,23 @@ def validate_literal(value, definition):
             raise InvalidProfile(f"Unsupported datatype for example validation: {uri}")
 
 
+TEMPORAL_TYPES = {str(XSD.date), str(XSD.dateTime), str(XSD.time), str(XSD.dateTimeStamp),
+                  str(XSD.gYear), str(XSD.gYearMonth), str(XSD.gMonthDay),
+                  str(XSD.gMonth), str(XSD.gDay)}
+
+
+def temporal_string_fallback(value, definition):
+    """Only preserve an unparseable temporal string, never infer missing parts."""
+    ranges = set(definition.get("range_uris") or [])
+    if not isinstance(value, str) or not value.strip() or not ranges or not ranges <= TEMPORAL_TYPES:
+        return False
+    try:
+        validate_literal(value, definition)
+    except InvalidProfile:
+        return True
+    return False
+
+
 def evidence_in(text, quote):
     if not quote.strip() or quote not in text:
         raise InvalidProfile("Example evidence must occur verbatim in example text")
@@ -187,7 +204,7 @@ def validate_profile(config, schemas):
     return scopes
 
 
-def validate_examples(examples, scopes):
+def validate_examples(examples, scopes, *, allow_temporal_strings=False):
     for example in examples:
         entities = {}
         for entity in example.result.entities:
@@ -202,7 +219,9 @@ def validate_examples(examples, scopes):
             for attribute in entity.attributes:
                 if attribute.uri not in allowed[entity.class_uri]:
                     raise InvalidProfile("Example attribute is outside profile selection")
-                validate_literal(attribute.value, attrs[attribute.uri])
+                definition = attrs[attribute.uri]
+                if not (allow_temporal_strings and temporal_string_fallback(attribute.value, definition)):
+                    validate_literal(attribute.value, definition)
                 evidence_in(example.text, attribute.evidence)
             entities[entity.id] = entity
         functional = {}

@@ -132,6 +132,8 @@ def assemble(session, attempts, manifest, rules, schemas):
                 attr = item["attributes"].setdefault(a["uri"],{"uri":a["uri"],
                      "datatype_uri":next(iter(definition["range_uris"]),None),"values":{}})
                 value = attr["values"].setdefault(literal_key(a),{"value":a["value"],"unit":a.get("unit"),"evidence":{}})
+                if a.get("datatype_fallback"):
+                    value.update({k:a[k] for k in ("datatype_uri","declared_datatype_uris","datatype_fallback")})
                 add_evidence(value["evidence"],evidence_ref(attempt,a["evidence"]))
     # Map original local IDs to the chosen instance ID before merging directed relations.
     remap = {(m["attempt_id"],m["local_id"]):e["id"] for e in entities.values() for m in e["mentions"]}

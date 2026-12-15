@@ -65,7 +65,7 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
                 "ontologyClass": cls, "ontologyClassUri": entity["class_uri"],
                 "description": ev["quote"], "properties": properties,
                 "evidenceQuote": ev["quote"], "confidence": None,
-                **refs([ev]), "schemaConforms": None if schema_warnings.get(entity["ontology_id"]) else True,
+                **refs([ev]), "schemaConforms": False if raw.get("datatypeFallback") else (None if schema_warnings.get(entity["ontology_id"]) else True),
                 "rawAttributes": {**raw, "schemaWarnings": schema_warnings.get(entity["ontology_id"], [])},
             }
             assertions.append(claim)
@@ -81,7 +81,10 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
             for value in attr["values"]:
                 for ev in value["evidence"]:
                     add_assertion(ev, {local(attr["uri"]): value["value"]},
-                                  {"propertyUri": attr["uri"], "datatypeUri": attr.get("datatype_uri"),
+                                  {"propertyUri": attr["uri"], "datatypeUri": value.get("datatype_uri", attr.get("datatype_uri")),
+                                   **({"datatypeFallback": value["datatype_fallback"],
+                                       "declaredDatatypeUris": value["declared_datatype_uris"]}
+                                      if value.get("datatype_fallback") else {}),
                                    "unit": value.get("unit"), "multipleValues": attr["multiple_values"]})
                     all_evidence.append(ev)
         # Keep order and remove exact duplicate assertions only.
