@@ -1,0 +1,102 @@
+diff --git a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+index 439704d..84d7740 100644
+--- a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
++++ b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+@@ -1408,8 +1408,8 @@ def create_app(args):
+         allow_methods=["*"],
+         allow_headers=["*"],
+         expose_headers=[
+-            "X-New-Token"
+-        ],  # Expose token renewal header for cross-origin requests
++            "X-New-Token", "Content-Disposition"
++        ],  # Expose token renewal and export filenames for cross-origin requests
+     )
+ 
+     # Create combined auth dependency for all endpoints
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+index f5b8cc7..66646e5 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+@@ -557,6 +557,26 @@ export const ontologyReviewRequest = async <T = unknown>(method: 'GET' | 'POST'
+   return response.data
+ }
+ 
++// Use the server's Unicode-safe download name for both document and workspace exports.
++export const ontologyDownload = async (url: string, data?: unknown): Promise<void> => {
++  if (!url.startsWith('/ontology/')) throw new Error('Invalid ontology API path')
++  const response = await axiosInstance.request({ method: 'POST', url, data })
++  const disposition = String(response.headers['content-disposition'] ?? '')
++  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1]
++  const fallback = disposition.match(/filename="([^"]+)"/i)?.[1]
++  const filename = encoded ? decodeURIComponent(encoded) : fallback
++  if (!filename) throw new Error('Export response did not provide a filename')
++  const content = typeof response.data === 'string' ? response.data : JSON.stringify(response.data, null, 2)
++  const objectUrl = URL.createObjectURL(new Blob([content], { type: String(response.headers['content-type'] ?? 'application/json') }))
++  const anchor = document.createElement('a')
++  anchor.href = objectUrl
++  anchor.download = filename
++  document.body.appendChild(anchor)
++  anchor.click()
++  anchor.remove()
++  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
++}
++
+ export const queryGraphs = async (
+   label: string,
+   maxDepth: number,
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+index cb4dd2b..ebd5de9 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -6,7 +6,7 @@ import Checkbox from '@/components/ui/Checkbox'
+ import PaginationControls from '@/components/ui/PaginationControls'
+ import { validAttributes } from './OntologyScopeEditor'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+-import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { ontologyReviewRequest as request, ontologyDownload } from '@/api/lightrag'
+ import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ 
+ type Definition = { uri:string; labels:{value:string;lang?:string}[]; domain_uris?:string[]; parent_uris?:string[]; equivalent_uris?:string[] }
+@@ -120,14 +120,7 @@ export default function OntologyFusionPanel({reviewId,schemas,reviewBusy,onOpenG
+   }
+   async function download(format:'json'|'native'|'ttl',all=false) {
+     if(!all&&!result)return
+-    const payload=await request<unknown>('POST',path+'/export?format='+format,all?{identity_rules:[],selected_classes:null,allow_partial:true}:{identity_rules:activeRules,selected_classes:selection(available??[]),expected_snapshot_id:result!.snapshot_id,allow_partial:!result!.complete})
+-    const text=typeof payload==='string'?payload:JSON.stringify(payload,null,2)
+-    const blob=new Blob([text],{type:format==='ttl'?'text/turtle':'application/json'})
+-    const objectUrl=URL.createObjectURL(blob)
+-    const a=document.createElement('a')
+-    a.href=objectUrl;a.download=format==='json'?'lightrag-graph.json':format==='native'?'ontology-instances.json':'ontology-instances.ttl'
+-    document.body.appendChild(a);a.click();a.remove()
+-    setTimeout(()=>URL.revokeObjectURL(objectUrl),1000)
++    await ontologyDownload(path+'/export?format='+format,all?{identity_rules:[],selected_classes:null,allow_partial:true}:{identity_rules:activeRules,selected_classes:selection(available??[]),expected_snapshot_id:result!.snapshot_id,allow_partial:!result!.complete})
+   }
+   const names=new Map(result?.entities.map(e=>[e.id,e.name])??[])
+   const body = <>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+index ce6db72..dc7f489 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+@@ -32,7 +32,7 @@ import LegendButton from '@/components/graph/LegendButton'
+ 
+ import { useSettingsStore } from '@/stores/settings'
+ import { useGraphStore, type OntologyGraphProjection } from '@/stores/graph'
+-import { ontologyReviewRequest } from '@/api/lightrag'
++import { ontologyReviewRequest, ontologyDownload } from '@/api/lightrag'
+ import { formatOntologyError } from '@/utils/ontologyErrors'
+ import useIsDarkMode from '@/hooks/useIsDarkMode'
+ import { labelColorDarkTheme, labelColorLightTheme, edgeColorDarkTheme, EDGE_PERF_LIMIT } from '@/lib/constants'
+@@ -256,10 +256,9 @@ const GraphViewer = () => {
+   async function exportAll() {
+     setExporting(true);setSnapshotError('')
+     try {
+-      const data=await ontologyReviewRequest('POST','/ontology/graph-sources/global/export')
+-      const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
+-      const anchor=document.createElement('a');anchor.href=url;anchor.download='lightrag-graph-all.json';anchor.click()
+-      setTimeout(()=>URL.revokeObjectURL(url),1000)
++      const now=new Date()
++      const exportDate=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-')
++      await ontologyDownload('/ontology/graph-sources/global/export?export_date='+exportDate)
+     } catch(err) { setSnapshotError(formatOntologyError(err)) }
+     finally { setExporting(false) }
+   }

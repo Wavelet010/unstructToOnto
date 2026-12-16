@@ -53,7 +53,7 @@ def test_ontology_platform_shared_domains_multiple_parents_and_equivalence():
     from unstruct_to_onto.profile_validation import SchemaConstraints
     _, schema = parse_ttl("platform", PLATFORM_TTL)
     assert schema["matchable"], schema["issues"]
-    assert schema["schema_semantics"] == "ontology-platform-v2"
+    assert schema["schema_semantics"] == "ontology-platform-v3"
     assert schema["datatype_properties"]["temperature"]["domain_uris"] == [
         "https://example.org/device#Device", "https://example.org/device#Zone"]
     assert schema["classes"]["Camera"]["parent_uris"] == [
@@ -104,9 +104,12 @@ def test_version_storage_and_deactivation(tmp_path):
 def test_registry_reparses_old_derived_schema(tmp_path):
     path = tmp_path / "registry.sqlite3"
     registry = OntologyRegistry(path)
-    saved = registry.put("platform", PLATFORM_TTL)
+    saved = registry.put("platform", PLATFORM_TTL + b"""
+    ex:temperature <http://platform.local/ontology/runtime#propertyKey> "temperatureCelsius" .
+    """)
     stale = dict(saved)
-    stale.pop("schema_semantics")
+    stale["schema_semantics"] = "ontology-platform-v2"
+    stale["datatype_properties"]["temperature"].pop("property_key")
     stale["matchable"] = False
     stale["issues"] = ["old scalar-domain parser"]
     with registry._connect() as db:
@@ -114,8 +117,10 @@ def test_registry_reparses_old_derived_schema(tmp_path):
                    (__import__("json").dumps(stale), "platform", saved["version"]))
     reopened = OntologyRegistry(path)
     refreshed = reopened.get("platform")
-    assert refreshed["schema_semantics"] == "ontology-platform-v2"
+    assert refreshed["schema_semantics"] == "ontology-platform-v3"
     assert refreshed["matchable"] and refreshed["issues"] == []
+    assert refreshed["version"] == saved["version"]
+    assert refreshed["datatype_properties"]["temperature"]["property_key"] == "temperatureCelsius"
 
 
 def test_invalid_upload_does_not_activate(tmp_path):

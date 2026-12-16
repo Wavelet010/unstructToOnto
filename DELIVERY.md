@@ -513,3 +513,10 @@ P1 未新增任何独立数据库、消息队列或重复解析/图谱渲染代�
 - 新增 `/ontology/graph-sources`、`DELETE /ontology/graph-sources/{document_id}`、`POST /ontology/graph-sources/global/graph` 和 `.../global/export`。复用现有 M6 `FusionService`、`project_graph`、LightRAG 2.0 序列化与原 Sigma 图谱，不新建知识图谱存储。默认每文档取最新仍有效并包含抽取结果的审核，支持部分结果；全局不按名字跨文档合并，保持各文档证据、来源和关系，证据 ID 按文档命名空间隔离并保留原 ID。全局导出不选择类别，单一 LightRAG 2.0 JSON，不包含本体定义；导出不截断。旧 receiver 模型存在 10,000 实体/20,000 关系/50,000 证据的单次导入限制，超限应在接收端分批导入或提高限制，本轮未改接收端。全局大图浏览器内存/布局性能待实测。
 - 图谱源手动删除仅清除相应文档全部抽取尝试（含历史），保留原文、分块、配置；要求无活动任务。原生 `LightRAG.adelete_by_doc_id` 的成功和已不存在路径及 document_routes `clear_documents` 调用清理，物理级联 SQLite 中抽取尝试、审核块/布局/派生、审核会话、任务与已关联上传意图；保留共享本体/预设和身份规则。图谱源列表补偿检查原生状态，未找到才清理，存储异常不视为删除；活动的旧任务不再发布已删除结果。
 - 验证：使用仓库自带的 LightRAG `47f67ae9` 源码归档顺序应用 0001–0026，并使用归档的 package-lock 安装依赖（npm ci --legacy-peer-deps --ignore-scripts），TypeScript `tsc --noEmit` 和 Vite build 成功。当前 main gitlink `cfb52d20` 不存在于远端可检出的 refs，无法在固定提交上执行完整构建。本轮未改 gitlink、未打 Docker 离线镜像、未使用真实 LLM 或对用户数据执行删除。新增回归覆盖批量状态、跨页、部分结果导出、来源删除、删除活动抽取后的写入防护、全局证据 ID 和接收端 2.0 模型。后续：在本地真实服务确认删除、展示和大规模导出性能。
+
+## M8 / LightRAG 2.0 属性键与下载命名
+
+- 与 ontology-platform 的 TTL 导入及实例属性匹配规则核对：接收端按已发布本体的 `propertyKey` 精确匹配。LightRAG 2.0 导出优先使用 TTL 的显式 `onto:propertyKey`；旧本体未声明时，取属性 URI 局部名（兼容 URN），仅移除当前类或声明域类的 `类名_` 前缀，保留原始大小写和其他下划线。明确声明的业务键原样使用。
+- 原始 IRI 仍在 `rawAttributes.propertyUri`，本体、原生抽取记录、RDF、证据及不同来源的属性断言不变。导出共用转换器，覆盖选择导出、单文档全量和全局全量。升级自动从历史 TTL 刷新派生 schema，版本哈希不变，无需重新抽取；已下载的旧 JSON 需重新导出。
+- 单文档 JSON 文件名为源文档名称（替换原扩展名），TTL 同样保留文档名称并使用 .ttl；全局文件名为 lightragYYYYMMDD.json（WebUI 传浏览器本地导出日期，直接 API 使用服务端日期）。UTF-8 Content-Disposition 同时支持直接 API 下载与两处 WebUI 下载，跨域暴露该响应头。
+- 新增回归覆盖 URN、类名前缀与组合前缀、显式属性键、普通下划线、同名断言不覆盖、旧 schema 的抽取结果升级后无需重新抽取、单文档与全局 2.0 接收契约、中文文件名和日期。前端在 LightRAG 47f67ae9 源码归档上应用至补丁 0027，TypeScript 类型检查及 Vite 编译通过；未在远端无法获取的固定 gitlink cfb52d20 或实际 ontology-platform 部署中执行端到端测试。

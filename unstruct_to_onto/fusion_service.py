@@ -47,7 +47,7 @@ class FusionService:
             included = {source["chunk_id"] for source in result["sources"]}
             candidates = await run_in_threadpool(
                 to_lightrag_candidates, result, [row for row in evidence if row["chunkId"] in included],
-                getattr(self.reviews.rag, "workspace", "default"), session["created_at"])
+                getattr(self.reviews.rag, "workspace", "default"), session["created_at"], schemas)
             output = await run_in_threadpool(canonical, candidates)
         elif format == "native":
             output = await run_in_threadpool(canonical,result)

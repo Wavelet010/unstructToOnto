@@ -1,4 +1,8 @@
 """Authenticated JSON preview and JSON/Turtle downloads."""
+from datetime import date
+from pathlib import PurePath
+import re
+from urllib.parse import quote
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from typing import Literal
@@ -11,8 +15,22 @@ from .profile_validation import InvalidProfile
 from .review_registry import ReviewConflict, ReviewNotFound
 from .chunks import DocumentNotFound, DocumentNotReady
 from .ontology_registry import OntologyNotFound
-from .graph_sources import graph_sources, build_global
+from .graph_sources import graph_sources, build_global, document_name
 from .review_registry import canonical
+
+
+def document_export_filename(status, document_id, format):
+    name = document_name(status, document_id)
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "_", PurePath(name).stem).strip(" .")
+    return (stem or "document") + (".ttl" if format == "ttl" else ".json")
+
+
+def download_headers(filename):
+    # RFC 5987 supports Chinese/Unicode names without putting raw UTF-8 into
+    # Starlette's Latin-1 header encoding; ASCII fallback for older clients.
+    fallback = filename if filename.isascii() else "document" + PurePath(filename).suffix
+    encoded = quote(filename, safe="")
+    return {"Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{encoded}"}
 
 
 def create_fusion_routes(get_extraction_service):
@@ -47,10 +65,18 @@ def create_fusion_routes(get_extraction_service):
     @router.post("/reviews/{review_id}/export")
     async def export(review_id:str,request:FusionRequest,format:Literal["json","native","ttl"]=Query("json")):
         content = await build(review_id,request,format)
-        filename = {"json": "lightrag-graph.json", "native": "ontology-instances.json",
-                    "ttl": "ontology-instances.ttl"}[format]
+        svc = get_extraction_service()
+        try:
+            session = await svc.reviews.call("get", review_id)
+            doc_id = session["document_id"]
+            status = await svc.reviews.rag.doc_status.get_by_id(doc_id)
+            if status is None:
+                raise DocumentNotFound(doc_id)
+        except (ReviewNotFound, DocumentNotFound) as exc:
+            raise HTTPException(404, str(exc)) from exc
+        filename = document_export_filename(status, doc_id, format)
         return Response(content,media_type="text/turtle" if format=="ttl" else "application/json",
-                        headers={"Content-Disposition":f'attachment; filename="{filename}"'})
+                        headers=download_headers(filename))
 
     @router.post("/fusion/identity-rules/query")
     async def query_identity_rules(request:IdentityRulesQuery):
@@ -103,9 +129,10 @@ def create_fusion_routes(get_extraction_service):
         return await global_snapshot()
 
     @router.post("/graph-sources/global/export")
-    async def global_export():
+    async def global_export(export_date: date | None = Query(None)):
         content = canonical(await global_snapshot(True))
-        return Response(content,media_type="application/json",headers={"Content-Disposition":'attachment; filename="lightrag-graph-all.json"'})
+        filename = f"lightrag{(export_date or date.today()):%Y%m%d}.json"
+        return Response(content,media_type="application/json",headers=download_headers(filename))
 
     @router.post("/reviews/{review_id}/graph-latest")
     async def graph_latest(review_id:str):

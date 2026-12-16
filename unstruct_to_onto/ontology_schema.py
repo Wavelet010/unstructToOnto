@@ -9,7 +9,8 @@ class InvalidOntology(ValueError):
     pass
 
 
-SCHEMA_SEMANTICS = "ontology-platform-v2"
+SCHEMA_SEMANTICS = "ontology-platform-v3"
+PLATFORM_PROPERTY_KEY = URIRef("http://platform.local/ontology/runtime#propertyKey")
 
 
 def parse_ttl(ontology_id: str, raw: bytes):
@@ -118,6 +119,17 @@ def parse_ttl(ontology_id: str, raw: bytes):
                               ("range_uris", RDFS.range), ("inverse_uris", OWL.inverseOf),
                               ("equivalent_uris", OWL.equivalentClass))
         }
+    # Receiver uses this exact business key, which can differ from the IRI
+    # local name. Keep it out of model instructions and retain the original IRI.
+    for node in graph.subjects(RDF.type, OWL.DatatypeProperty):
+        if str(node) not in full_refs:
+            continue
+        keys = {str(value) for value in graph.objects(node, PLATFORM_PROPERTY_KEY)
+                if isinstance(value, Literal) and str(value).strip()}
+        if len(keys) == 1:
+            full_refs[str(node)]["property_key"] = next(iter(keys))
+        elif len(keys) > 1:
+            warnings.add("Conflicting onto:propertyKey annotations on " + str(node))
     # Preserve explicit extraction guidance and units alongside the existing TG
     # definitions. Do not treat arbitrary application metadata as model instructions.
     annotation_names = {"unit", "units", "unitlabel", "unitofmeasure", "measurementunit",

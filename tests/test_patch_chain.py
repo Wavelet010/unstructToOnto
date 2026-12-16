@@ -218,3 +218,16 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "全部文档导出（2.0）" in graph and "/ontology/graph-sources/global/export" in graph
     native=next(b for b in blocks if "lightrag/lightrag.py" in b.splitlines()[0])
     assert native.count("+                await purge_missing_document") >= 1
+
+    content=(root/"patches"/"0027-export-property-names.patch").read_text(encoding="utf-8")
+    blocks=["diff --git "+s for s in content.split("diff --git ")[1:]]
+    selected=[b for b in blocks if "/components/documents/Ontology" in b.splitlines()[0]]
+    part=tmp_path/"0027-export-property-names.patch"
+    part.write_text("".join(selected),encoding="utf-8")
+    git(repo,"apply","--check",str(part))
+    git(repo,"apply",str(part))
+    fusion=(directory/"OntologyFusionPanel.tsx").read_text(encoding="utf-8")
+    assert "ontologyDownload(path+'/export?format='+format" in fusion
+    assert "a.download=" not in fusion
+    assert "filename*=UTF-8" in content or "filename\\*=UTF-8" in content
+    assert "global/export?export_date=" in content and '"Content-Disposition"' in content

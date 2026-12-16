@@ -109,7 +109,7 @@ def test_cross_chunk_merge_export_and_provenance(two_chunks):
         assert len(validated.entities) == 2
         assert len(validated.relations) == 3
         assert len(validated.evidence) == 2
-        assert "lightrag-graph.json" in response.headers["content-disposition"]
+        assert "a.json" in response.headers["content-disposition"]
         assert exported["schemaVersion"] == "2.0"
         assert exported["source"]["system"] == "lightrag-edp"
         assert exported["source"]["format"] == "LIGHTRAG_ONTOLOGY_CANDIDATES_JSON"
@@ -540,7 +540,7 @@ def test_direct_full_export_without_preview_or_selection(two_chunks, complete):
         assert {e["ontologyClassUri"] for e in full["entities"]}=={URI+"Device",URI+"Zone"}
         assert len(full["relations"])==(3 if complete else 1)
         assert {e["chunkId"] for e in full["evidence"]}==({"c1","c2"} if complete else {"c1"})
-        assert "lightrag-graph.json" in response.headers["content-disposition"]
+        assert "a.json" in response.headers["content-disposition"]
         selected=[{"ontology_id":"devices","class_uri":URI+"Device"}]
         filtered=ok(client.post(url(s,"/export"),json={"allow_partial":True,"selected_classes":selected}))
         assert len(filtered["entities"])==(2 if complete else 1) and not filtered["relations"]
