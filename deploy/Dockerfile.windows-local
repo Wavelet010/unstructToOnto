@@ -14,13 +14,24 @@ COPY THIRD_PARTY_NOTICES.md /app/ontology-smoke/THIRD_PARTY_NOTICES.md
 COPY licenses /app/ontology-smoke/licenses
 COPY vendor/python /app/vendor/python
 
-ENV PYTHONPATH=/app:/app/vendor/python
+ENV PYTHONPATH=/app:/app/vendor/python \
+    TIKTOKEN_CACHE_DIR=/app/data/tiktoken \
+    PIP_NO_INDEX=1 \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1
+
+# tiktoken installs only the tokenizer runtime. Its encoding tables are
+# normally fetched on first use, which is not possible on the offline target.
+# Preload every encoding used by LightRAG while the image is built online.
+RUN python -m lightrag.tools.download_cache \
+        --cache-dir /app/data/tiktoken \
+        --models cl100k_base o200k_base p50k_base r50k_base
 
 # This path is intentionally offline. Fail during build if the reused image
 # does not contain the native runtime dependencies. RDFLib and PyParsing are
 # pure-Python, license-preserved offline vendors because the old base omitted
 # RDFLib even though the integration requires it.
-RUN python -c "import fastapi, faiss, numpy, pyparsing, rdflib; assert rdflib.__version__ == '7.6.0'; import lightrag; import unstruct_to_onto" \
+RUN python -c "import fastapi, faiss, numpy, pyparsing, rdflib, tiktoken; assert rdflib.__version__ == '7.6.0'; [tiktoken.get_encoding(name).encode('offline-check') for name in ('cl100k_base', 'o200k_base', 'p50k_base', 'r50k_base')]; import lightrag; import unstruct_to_onto" \
     && chown -R lightrag:lightrag /app/lightrag /app/unstruct_to_onto /app/ontology-smoke /app/vendor
 
 # Keep the upstream entrypoint and command so mount ownership and privilege
