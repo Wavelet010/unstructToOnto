@@ -96,17 +96,14 @@ sh ./stop.sh
 
 ## 6. 与 ontology-platform 分机部署（可选）
 
-在抽取服务器使用本仓库集成分支构建的镜像。每个独立项目配置专用抽取实例和持久化卷，不与其他项目共用。编辑实际的 `config.env`：
+使用本集成分支构建的镜像，并将原生 API 前缀配置为：
 
 ```env
 LIGHTRAG_API_PREFIX=/api/v1/knowledge-import/remote
-UNSTRUCT_TO_ONTO_PROJECT_KEY=replace-with-published-project-key
-LIGHTRAG_API_KEY=replace-with-a-strong-service-secret
-CORS_ORIGINS=
 ```
 
-此模式下不配置 `AUTH_ACCOUNTS`；用户由前置平台认证。抽取服务器 TCP 9623 仅允许本体平台服务器访问；用户浏览器不需连该端口。使用 HTTPS 或可信隔离内网，避免服务凭证经不可信链路明文传输。
+本体平台配置 `ONTO_EXTRACTION_URL=http://server-b:9623`。无需额外项目绑定、发现接口或认证；已有的 LightRAG 原生鉴权配置仍然生效。如果原本启用了 API Key，可在本体平台配置对应的可选转发密钥。
 
-本体平台读取 `GET /ontology/integration` 核对项目、前缀和 LightRAG 2.0 导出契约；然后代理原版 WebUI 的资源和 API 请求。`POST /ontology/integration/reviews/{review_id}/export` 复用保存的身份规则和原版导出器，默认不允许部分抽取；不会向接收端数据库写入。全量导出仍使用 PR #3 原接口。
+原 WebUI、Swagger、文档图片（`/assets`）及其他原生接口均使用配置前缀。原版文档操作、任务、图谱、导出保持不变。交接接口 `POST /ontology/integration/reviews/{review_id}/export` 复用保存的身份规则、原版导出数据和 Content-Disposition 文件名，全局使用 PR #3 原接口。不直接写入接收端数据库。
 
-这是集成源码配置说明，当前未重新构建离线 Docker 包，也未进行两台实际服务器联调。
+本轮未重新构建离线镜像，实际双机联调和部署验收仍待执行。

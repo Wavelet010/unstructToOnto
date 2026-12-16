@@ -19,6 +19,4 @@ def create_ontology_routes(rag, combined_auth):
 
     from .ontology_routes import create_schema_routes
     router.include_router(create_schema_routes(rag))
-    from .integration_routes import create_integration_routes
-    router.include_router(create_integration_routes(rag))
     return router

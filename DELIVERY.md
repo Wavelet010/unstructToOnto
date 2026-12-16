@@ -1,5 +1,11 @@
 # 阶段交付记录
 
+## 分机集成修正：原版页面与透明交接
+
+- 以 PR #3 原界面为基线，不重写文档、分块、预设、抽取、图谱和导出。补丁 0029 仅修正 `lightrag/api/lightrag_server.py` 的 Swagger OpenAPI、静态脚本/样式和 OAuth 路径，以及 `lightrag_webui/src/components/retrieval/ChatMessage.tsx` 的原生 `/assets/` 文档图片路径前缀。独立运行时空前缀仍保持原行为。
+- 删除之前新增的项目/版本发现接口及绑定配置；接入只使用原生 LIGHTRAG_API_PREFIX，原 combined_auth 不变。原单文档和全局导出响应及 Content-Disposition 命名直接复用。
+- 基于 GitHub 读取的固定 47f67ae9 源码，0029 `git apply --check`、实际 Swagger 空前缀和代理前缀 HTTP 契约测试及 Python 语法检查通过。未重新构建完整 WebUI 或 Docker；完整套件及真实双机模型、图片展示尚待验收。未修改 Git 子模块或原业务抽取逻辑。
+
 ## ontology-platform 分机集成（基于 PR #3）
 
 新增受原 combined_auth 保护的版本/项目/前缀发现接口和复用 FusionService、保存身份规则的直接导出入口；保留原生 WebUI、图谱源及文档操作。部署使用原生 LIGHTRAG_API_PREFIX，不引入新的前端组件、任务队列或存储。服务端配置见 deploy/offline-docker24-amd64/README.md。当前没有完成双机真实模型、浏览器和离线镜像构建验证。
