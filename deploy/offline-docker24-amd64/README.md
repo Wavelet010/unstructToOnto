@@ -93,3 +93,20 @@ sh ./stop.sh
 服务默认监听 `0.0.0.0`，局域网其他机器可以访问。若网络并非完全可信，请在 `config.env` 中配置 `LIGHTRAG_API_KEY`，或同时配置 `AUTH_ACCOUNTS` 与 `TOKEN_SECRET`。
 
 镜像标识：`unstruct-to-onto:b16ac4e-amd64`。
+
+## 6. 与 ontology-platform 分机部署（可选）
+
+在抽取服务器使用本仓库集成分支构建的镜像。每个独立项目配置专用抽取实例和持久化卷，不与其他项目共用。编辑实际的 `config.env`：
+
+```env
+LIGHTRAG_API_PREFIX=/api/v1/knowledge-import/remote
+UNSTRUCT_TO_ONTO_PROJECT_KEY=replace-with-published-project-key
+LIGHTRAG_API_KEY=replace-with-a-strong-service-secret
+CORS_ORIGINS=
+```
+
+此模式下不配置 `AUTH_ACCOUNTS`；用户由前置平台认证。抽取服务器 TCP 9623 仅允许本体平台服务器访问；用户浏览器不需连该端口。使用 HTTPS 或可信隔离内网，避免服务凭证经不可信链路明文传输。
+
+本体平台读取 `GET /ontology/integration` 核对项目、前缀和 LightRAG 2.0 导出契约；然后代理原版 WebUI 的资源和 API 请求。`POST /ontology/integration/reviews/{review_id}/export` 复用保存的身份规则和原版导出器，默认不允许部分抽取；不会向接收端数据库写入。全量导出仍使用 PR #3 原接口。
+
+这是集成源码配置说明，当前未重新构建离线 Docker 包，也未进行两台实际服务器联调。

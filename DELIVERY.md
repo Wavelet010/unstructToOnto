@@ -1,5 +1,9 @@
 # 阶段交付记录
 
+## ontology-platform 分机集成（基于 PR #3）
+
+新增受原 combined_auth 保护的版本/项目/前缀发现接口和复用 FusionService、保存身份规则的直接导出入口；保留原生 WebUI、图谱源及文档操作。部署使用原生 LIGHTRAG_API_PREFIX，不引入新的前端组件、任务队列或存储。服务端配置见 deploy/offline-docker24-amd64/README.md。当前没有完成双机真实模型、浏览器和离线镜像构建验证。
+
 ## 2026-12-12 PR #1 本地部署完成（新镜像、Ollama 联通与运行态页面验收）
 
 - **镜像与容器**：宿主 PowerShell 成功执行 `deploy/windows-local.ps1`，基于当前工作树完成 `Dockerfile.windows-local` 全部 17 个构建步骤；离线依赖导入检查（FastAPI、FAISS、NumPy、PyParsing、RDFLib 7.6.0、LightRAG 与适配层）通过。生成镜像 `unstruct-to-onto:windows-local`（manifest list `sha256:5a1228dbbda4481811bf567633e3110b9fe381cca9d9f1c8a6203351fa5d8387`），新容器 `deploy-lightrag-1` / `7e186d6a89db` 已替换旧容器并保持 `9623:9621` 映射。
