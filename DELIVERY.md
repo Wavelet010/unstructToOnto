@@ -505,3 +505,24 @@ P1 未新增任何独立数据库、消息队列或重复解析/图谱渲染代�
 ## M8 文档优先工作台（改造分支）
 
 实现上传默认先解析、初始分块；现有工作台新增原策略重分块、全文拖选增删/修改、三种抽取策略和默认提示词、逐块提交/轮询状态。复用原 native chunker、审核/预设、抽取尝试和模型队列。保留旧 API、历史以及证据校验。不改原始文档存储。见 [M8 说明](docs/M8-document-workflow.md)。当前基线 LightRAG gitlink 与原脚本 pin 不一致且新提交在远端无法读取，未实际验证完整原生构建、浏览器、真实模型及复杂文档六策略；适配 CI 检查见分支/PR。旧 CI 因 vendored TrustGraph 改动错误收集上游测试，已限制到自身 tests，并独立核对原 TG 源码。保持 main 不动，待验收再合并。
+
+## M8 / 文档图谱源管理与批量抽取
+
+- 基于 main `36ae891`（PR #2 已合并），补丁 0026 扩展原生 `DocumentManager.tsx`、`SiteHeader.tsx`、`App.tsx`、`GraphViewer.tsx` 与已有 `OntologyReviewDialog.tsx`：文档列表优先文件名，ID 留在悬浮详情；移除独立本体与预设顶栏，保留文档工具栏的管理入口；抽取页复用选类范围编辑器与冻结预设查看/切换，明确只覆盖当前块。当前决定变化使旧事实失效，须重新抽取；不影响其他块。
+- 复用 `review_jobs` 与 `ExtractionService.prepare_queue/execute_prepared`，新增 `retry_failed`（当前失败、失效、已放弃及部分成功，部分成功按原 supplement 合并），`extract_missing`（当前无抽取尝试，不重复成功/失败/跳过）。跨全部分块而非前端当前页；每批最多8块，继续使用原模型队列与 CAS。未设置范围的非整文模式块提示待设置，不擅自向量匹配或覆盖人工决定。支持后台任务进度和取消。
+- 新增 `/ontology/graph-sources`、`DELETE /ontology/graph-sources/{document_id}`、`POST /ontology/graph-sources/global/graph` 和 `.../global/export`。复用现有 M6 `FusionService`、`project_graph`、LightRAG 2.0 序列化与原 Sigma 图谱，不新建知识图谱存储。默认每文档取最新仍有效并包含抽取结果的审核，支持部分结果；全局不按名字跨文档合并，保持各文档证据、来源和关系，证据 ID 按文档命名空间隔离并保留原 ID。全局导出不选择类别，单一 LightRAG 2.0 JSON，不包含本体定义；导出不截断。旧 receiver 模型存在 10,000 实体/20,000 关系/50,000 证据的单次导入限制，超限应在接收端分批导入或提高限制，本轮未改接收端。全局大图浏览器内存/布局性能待实测。
+- 图谱源手动删除仅清除相应文档全部抽取尝试（含历史），保留原文、分块、配置；要求无活动任务。原生 `LightRAG.adelete_by_doc_id` 的成功和已不存在路径及 document_routes `clear_documents` 调用清理，物理级联 SQLite 中抽取尝试、审核块/布局/派生、审核会话、任务与已关联上传意图；保留共享本体/预设和身份规则。图谱源列表补偿检查原生状态，未找到才清理，存储异常不视为删除；活动的旧任务不再发布已删除结果。
+- 验证：使用仓库自带的 LightRAG `47f67ae9` 源码归档顺序应用 0001–0026，并使用归档的 package-lock 安装依赖（npm ci --legacy-peer-deps --ignore-scripts），TypeScript `tsc --noEmit` 和 Vite build 成功。当前 main gitlink `cfb52d20` 不存在于远端可检出的 refs，无法在固定提交上执行完整构建。本轮未改 gitlink、未打 Docker 离线镜像、未使用真实 LLM 或对用户数据执行删除。新增回归覆盖批量状态、跨页、部分结果导出、来源删除、删除活动抽取后的写入防护、全局证据 ID 和接收端 2.0 模型。后续：在本地真实服务确认删除、展示和大规模导出性能。
+
+## M8 / LightRAG 2.0 属性键与下载命名
+
+- 与 ontology-platform 的 TTL 导入及实例属性匹配规则核对：接收端按已发布本体的 `propertyKey` 精确匹配。LightRAG 2.0 导出优先使用 TTL 的显式 `onto:propertyKey`；旧本体未声明时，取属性 URI 局部名（兼容 URN），仅移除当前类或声明域类的 `类名_` 前缀，保留原始大小写和其他下划线。明确声明的业务键原样使用。
+- 原始 IRI 仍在 `rawAttributes.propertyUri`，本体、原生抽取记录、RDF、证据及不同来源的属性断言不变。导出共用转换器，覆盖选择导出、单文档全量和全局全量。升级自动从历史 TTL 刷新派生 schema，版本哈希不变，无需重新抽取；已下载的旧 JSON 需重新导出。
+- 单文档 JSON 文件名为源文档名称（替换原扩展名），TTL 同样保留文档名称并使用 .ttl；全局文件名为 lightragYYYYMMDD.json（WebUI 传浏览器本地导出日期，直接 API 使用服务端日期）。UTF-8 Content-Disposition 同时支持直接 API 下载与两处 WebUI 下载，跨域暴露该响应头。
+- 新增回归覆盖 URN、类名前缀与组合前缀、显式属性键、普通下划线、同名断言不覆盖、旧 schema 的抽取结果升级后无需重新抽取、单文档与全局 2.0 接收契约、中文文件名和日期。前端在 LightRAG 47f67ae9 源码归档上应用至补丁 0027，TypeScript 类型检查及 Vite 编译通过；未在远端无法获取的固定 gitlink cfb52d20 或实际 ontology-platform 部署中执行端到端测试。
+
+## M8 / 知识图谱节点抽取属性详情
+
+- 补丁 0028 扩展原生 LightRAG `components/graph/PropertiesView.tsx`，复用原 `GraphControl.clickNode`、Zustand `selectedNode`、`RawGraph.getNode` 及关系详情，不新增图谱存储、接口或交互框架。新建的 `OntologyNodeAttributes.tsx` 仅补足原组件缺失的结构化抽取属性渲染：名称/业务键、全部实际值（包括 0、false、多值）、单位、可展开的原文证据及文本块；空节点明确显示无属性。点击后面板固定，移开鼠标不丢失详情；可关闭，长内容可滚动。原始技术元数据折叠保留，普通原生图谱的属性编辑和关系跳转仍沿用原代码。
+- `FusionService.build(...,"graph")` 在现有冻结本体范围和快照一致性验证中调用 `project_graph`；复用上一轮导出业务键映射并从冻结 schema 补充显示名（有中文标签优先），不改原始属性 URI、值、证据、原生 JSON 或 LightRAG 2.0 导出。指定快照、最新单文档及全局图谱均走同一投影；保留原有 review 级 ID 隔离及文档独立值。
+- 验证：后端全量 215 个测试通过，追加真实归档 PropertiesView 补丁链测试 1 个单独通过（合计 216）；WebUI Bun 属性渲染测试 2 个通过，TypeScript 检查和 Vite 构建成功（47f67ae9 归档应用到 0028）。使用临时测试夹具加载真实 GraphViewer/Sigma 组件，在无头 Chromium 中实际点击节点，验证多值、单位、展开证据、移开鼠标后保持详情、关闭详情；未改入生产测试假页面。固定 gitlink cfb52d20 仍不可检出，未在真实用户文档、LLM 或离线容器上验收。

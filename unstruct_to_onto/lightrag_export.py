@@ -9,6 +9,32 @@ def local(uri):
     return OntologyParser.local_name(uri)
 
 
+def exchange_local(uri):
+    name = local(uri)
+    return name.rsplit(":", 1)[-1] if name.lower().startswith("urn:") else name
+
+
+def export_property_key(uri, class_uri, definition=None):
+    """Prefer the receiver's declared key; otherwise remove known URI/class prefixes."""
+    definition = definition or {}
+    if definition.get("property_key"):
+        return definition["property_key"]
+    key = exchange_local(uri)
+    owners = {exchange_local(owner) for owner in [class_uri, *definition.get("domain_uris", [])]}
+    # Longer class names first: e.g. Event_Detail before Event. Never
+    # split unrelated underscores or change the case of the business key.
+    for owner in sorted(owners, key=lambda name: (-len(name), name)):
+        prefix = owner + "_"
+        if owner and len(key) > len(prefix) and key[:len(prefix)].casefold() == prefix.casefold():
+            return key[len(prefix):]
+    return key
+
+
+def property_definitions(schemas):
+    return {(schema["ontology_id"], schema["version"], definition["uri"]): definition
+            for schema in schemas for definition in schema["datatype_properties"].values()}
+
+
 def unique(items):
     return list(dict.fromkeys(items))
 
@@ -28,13 +54,14 @@ def evidence_row(row, document_id, order):
     }
 
 
-def to_lightrag_candidates(result, chunks, workspace, created_at):
+def to_lightrag_candidates(result, chunks, workspace, created_at, schemas=()):
     """Keep one scalar assertion per value/evidence and one relation per source claim.
 
-    The receiver keys properties by ontology local name, not URI. Keep full
+    The receiver keys properties by business property key, not URI. Keep full
     property IRIs, units, offsets and provenance in rawAttributes. Never invent
     confidence or use a class definition as an extracted description.
     """
+    definitions = property_definitions(schemas)
     chunk_map = {c["chunkId"]: c for c in chunks}
     source_map = {s["attempt_id"]: s for s in result["sources"]}
     schema_warnings = result.get("schema_warnings", {})
@@ -78,9 +105,11 @@ def to_lightrag_candidates(result, chunks, workspace, created_at):
                 add_assertion(ev, {}, {"entityName": name["name"]})
                 all_evidence.append(ev)
         for attr in entity["attributes"]:
+            definition = definitions.get((entity["ontology_id"], entity["ontology_version"], attr["uri"]))
+            key = export_property_key(attr["uri"], entity["class_uri"], definition)
             for value in attr["values"]:
                 for ev in value["evidence"]:
-                    add_assertion(ev, {local(attr["uri"]): value["value"]},
+                    add_assertion(ev, {key: value["value"]},
                                   {"propertyUri": attr["uri"], "datatypeUri": value.get("datatype_uri", attr.get("datatype_uri")),
                                    **({"datatypeFallback": value["datatype_fallback"],
                                        "declaredDatatypeUris": value["declared_datatype_uris"]}

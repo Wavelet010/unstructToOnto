@@ -2,8 +2,8 @@
 import asyncio
 import logging
 from starlette.concurrency import run_in_threadpool
-from .chunks import DocumentNotReady
-from .review_registry import ReviewConflict, fingerprint
+from .chunks import DocumentNotReady, DocumentNotFound
+from .review_registry import ReviewConflict, ReviewNotFound, fingerprint
 from .extraction_prompt import compile_prompt, ExtractionInputError
 from .extraction_result import parse_result, InvalidExtraction
 
@@ -150,7 +150,7 @@ class ExtractionService:
         reserved = await self.call("begin",review_id,prepared,request.force or getattr(request,"reextract_mode",None) is not None,request.allow_partial,independent)
         return session,rows,records,model,func,prompts,reserved
 
-    async def prepare_queue(self,review_id,request):
+    async def prepare_queue(self,review_id,request,*,independent=True):
         from .review_models import MatchBatch, ReviewBatchAction, ChunkRevision
         ids=[item.chunk_id for item in request.chunks]
         session,_,records=await self.reviews.load(review_id,ids)
@@ -173,7 +173,7 @@ class ExtractionService:
         records=[selected[cid] for cid in ids]
         request=request.model_copy(update={"allow_partial":True,"chunks":[ChunkRevision(chunk_id=r["chunk_id"],
             expected_revision=r["revision"]) for r in records]})
-        return await self.prepare_run(review_id,request,independent=True)
+        return await self.prepare_run(review_id,request,independent=independent)
 
     async def run(self,review_id,request):
         return await self.execute_prepared(review_id,await self.prepare_run(review_id,request))
@@ -200,8 +200,13 @@ class ExtractionService:
                 if self.model() is not func or self.model_config() != model:
                     raise ReviewConflict("Extract role changed during model call")
                 return await self.call("finish",review_id,aid,"succeeded",result=result)
-            except (DocumentNotReady,ReviewConflict) as exc:
-                return await self.call("finish",review_id,aid,"stale",error=str(exc))
+            except ReviewNotFound:
+                return {**attempt,"state":"stale","error":"Document or extraction source was deleted"}
+            except (DocumentNotReady,DocumentNotFound,ReviewConflict) as exc:
+                try:
+                    return await self.call("finish",review_id,aid,"stale",error=str(exc))
+                except ReviewNotFound:
+                    return {**attempt,"state":"stale","error":"Document or extraction source was deleted"}
             except asyncio.CancelledError:
                 await asyncio.shield(self.call("finish",review_id,aid,"failed",error="Request cancelled"))
                 raise

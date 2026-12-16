@@ -291,10 +291,10 @@ class ReviewService:
         record = records[0]
         action = request.action
         mode=session["config"]["mode"]
-        if mode=="full" and (action in ("profile","custom","ontology","recommended_profile") or
+        if not request.extraction_override and mode=="full" and (action in ("profile","custom","ontology","recommended_profile") or
                               (action == "default" and session["config"].get("fixed_profile"))):
             raise InvalidProfile("Full-schema mode uses the default full scope; change strategy to edit subsets")
-        if mode=="subset" and action in ("profile","recommended_profile"):
+        if not request.extraction_override and mode=="subset" and action in ("profile","recommended_profile"):
             raise InvalidProfile("Subset mode does not select presets; change strategy first")
         self.check_revision(record, request.expected_revision, unlocking=action == "unlock")
         schemas, _ = await self.scope(session)
@@ -359,12 +359,12 @@ class ReviewService:
             record["locked"] = True
         elif action == "unlock":
             record["locked"] = False
-        if action in ("custom", "ontology") and mode in ("subset", "profile_default"):
+        if action in ("custom", "ontology") and (request.extraction_override or mode in ("subset", "profile_default")):
             record["assignment"]["extraction_instruction"] = session["config"].get("default_prompt", "")
         record["source_fingerprint"] = chunk_fingerprint(rows[0])
         await self.assert_source(session, rows)
         saved = await self.call("save", review_id, [(request.expected_revision, record, action == "unlock")],
-                                require_profiles=required)
+                                require_profiles=required, require_idle=request.extraction_override)
         return saved[0]
 
     async def apply_profile(self, review_id, request):
