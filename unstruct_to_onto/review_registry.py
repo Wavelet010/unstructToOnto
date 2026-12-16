@@ -322,6 +322,35 @@ class ReviewRegistry:
                               (document_id,)).fetchall()
             return [{**json.loads(r["session_json"]), "created_at": r["created_at"]} for r in rows]
 
+    def document_ids(self):
+        """All documents with persisted review data, including unfinished ones."""
+        with self.ontologies._connect() as db:
+            return [r[0] for r in db.execute("SELECT DISTINCT document_id FROM review_sessions")]
+
+    def delete_document_data(self, document_id, *, graph_only=False, track_id=None):
+        """Delete persisted facts, or cascade all document-owned data after native deletion.
+
+        Preserve shared ontology/profile definitions and identity rules. In-flight
+        workers cannot recreate removed records: their writes require existing
+        review/attempt/job IDs. Graph-only deletion refuses active work.
+        """
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ids = [r[0] for r in db.execute("SELECT review_id FROM review_sessions WHERE document_id=?", (document_id,))]
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if graph_only:
+                for rid in ids:
+                    self._assert_idle(db,rid)
+            if not graph_only and "ontology_uploads" in tables:
+                db.execute("DELETE FROM ontology_uploads WHERE document_id=? OR track_id=?", (document_id,track_id))
+            children = ("extraction_attempts",) if graph_only else ("extraction_attempts", "review_jobs", "review_layout_edits", "review_chunk_derivations", "review_chunks")
+            for table in children:
+                if table in tables:
+                    db.execute(f"DELETE FROM {table} WHERE review_id IN (SELECT review_id FROM review_sessions WHERE document_id=?)", (document_id,))
+            if not graph_only:
+                db.execute("DELETE FROM review_sessions WHERE document_id=?", (document_id,))
+            return {"document_id":document_id,"reviews":len(ids),"graph_only":graph_only}
+
     def _record(self, db, session, chunk_id):
         if chunk_id not in session["chunk_ids"]:
             raise ReviewNotFound(chunk_id)
@@ -378,12 +407,14 @@ class ReviewRegistry:
             self._current_scope(db, session)
             return self._active_profile(db, session, ref)
 
-    def save(self, review_id, updates, *, expected_profiles=None, require_profiles=()):
+    def save(self, review_id, updates, *, expected_profiles=None, require_profiles=(), require_idle=False):
         """Atomic optimistic write; all rows succeed or none do. Never replace a locked row."""
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             session = self._session(db, review_id)
             self._current_scope(db, session)
+            if require_idle:
+                self._assert_idle(db,review_id)
             if expected_profiles is not None:
                 # Reuse M3 eligibility in the same transaction: detect additions,
                 # updates and deactivations between vector search and commit.

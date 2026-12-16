@@ -11,6 +11,8 @@ from .profile_validation import InvalidProfile
 from .review_registry import ReviewConflict, ReviewNotFound
 from .chunks import DocumentNotFound, DocumentNotReady
 from .ontology_registry import OntologyNotFound
+from .graph_sources import graph_sources, build_global
+from .review_registry import canonical
 
 
 def create_fusion_routes(get_extraction_service):
@@ -74,7 +76,36 @@ def create_fusion_routes(get_extraction_service):
 
     @router.get("/completed-reviews")
     async def list_completed_reviews(limit:int=Query(50,ge=1,le=100)):
-        return await get_extraction_service().call("completed_reviews", limit)
+        return (await graph_sources(get_extraction_service()))[:limit]
+
+    @router.get("/graph-sources")
+    async def sources():
+        return await graph_sources(get_extraction_service())
+
+    @router.delete("/graph-sources/{document_id}")
+    async def delete_source(document_id:str):
+        svc = get_extraction_service()
+        try:
+            return await svc.reviews.call("delete_document_data", document_id, graph_only=True)
+        except ReviewConflict as exc:
+            raise HTTPException(409,str(exc)) from exc
+
+    async def global_snapshot(export=False):
+        try:
+            return await build_global(get_extraction_service(),export=export)
+        except (ReviewNotFound,DocumentNotFound,OntologyNotFound,ReviewConflict,DocumentNotReady) as exc:
+            raise HTTPException(409,str(exc)) from exc
+        except InvalidProfile as exc:
+            raise HTTPException(422,str(exc)) from exc
+
+    @router.post("/graph-sources/global/graph")
+    async def global_graph():
+        return await global_snapshot()
+
+    @router.post("/graph-sources/global/export")
+    async def global_export():
+        content = canonical(await global_snapshot(True))
+        return Response(content,media_type="application/json",headers={"Content-Disposition":'attachment; filename="lightrag-graph-all.json"'})
 
     @router.post("/reviews/{review_id}/graph-latest")
     async def graph_latest(review_id:str):

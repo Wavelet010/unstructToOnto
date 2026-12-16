@@ -203,3 +203,18 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "all?{identity_rules:[],selected_classes:null,allow_partial:true}" in fusion
     assert "if(!all&&!result)return" in fusion
     assert "download('json')" in fusion and "expected_snapshot_id:result!.snapshot_id" in fusion
+
+    content=(root/"patches"/"0026-document-graph-sources.patch").read_text(encoding="utf-8")
+    blocks=["diff --git "+s for s in content.split("diff --git ")[1:]]
+    selected=[b for b in blocks if "/components/documents/Ontology" in b.splitlines()[0]]
+    part=tmp_path/"0026-document-graph-sources.patch"
+    part.write_text("".join(selected),encoding="utf-8")
+    git(repo,"apply","--check",str(part))
+    git(repo,"apply",str(part))
+    parent=(directory/"OntologyReviewDialog.tsx").read_text(encoding="utf-8")
+    assert "提取全部失败" in parent and "提取全部未提取" in parent
+    assert "extraction_override:true" in parent and "切换预设/范围" in parent
+    graph=next(b for b in blocks if "/features/GraphViewer.tsx" in b.splitlines()[0])
+    assert "全部文档导出（2.0）" in graph and "/ontology/graph-sources/global/export" in graph
+    native=next(b for b in blocks if "lightrag/lightrag.py" in b.splitlines()[0])
+    assert native.count("+                await purge_missing_document") >= 1

@@ -234,12 +234,13 @@ class ExtractionRegistry:
         with self.ontologies._connect() as db:
             db.execute("BEGIN")
             rows = db.execute(
-                "SELECT review_id, document_id, session_json, created_at FROM review_sessions ORDER BY created_at DESC, review_id LIMIT ?",
-                (max(1, min(limit * 4, 200)),),
+                """SELECT review_id, document_id, session_json, created_at FROM review_sessions s
+                WHERE EXISTS (SELECT 1 FROM extraction_attempts a WHERE a.review_id=s.review_id AND a.state='succeeded')
+                ORDER BY created_at DESC, rowid DESC""",
             ).fetchall()
             completed = []
             for row in rows:
-                if len(completed) >= limit:
+                if limit is not None and len(completed) >= limit:
                     break
                 session = {**json.loads(row["session_json"]), "created_at": row["created_at"]}
                 try:
@@ -266,15 +267,17 @@ class ExtractionRegistry:
                         keys[rec["chunk_id"]] = decision_key(rec)
                 skipped = {r["chunk_id"] for r in records if r["state"] == "skipped"}
                 successful = {}
+                successful_ids = {}
                 has_running = False
                 for r in db.execute(
-                    "SELECT chunk_id,decision_key,state, json_extract(details_json,'$.result.complete') AS result_complete FROM extraction_attempts WHERE review_id=? ORDER BY rowid",
+                    "SELECT chunk_id,attempt_id,decision_key,state, json_extract(details_json,'$.result.complete') AS result_complete FROM extraction_attempts WHERE review_id=? ORDER BY rowid",
                     (review_id,),
                 ):
                     if r["state"] == "running":
                         has_running = True
                     if keys.get(r["chunk_id"]) == r["decision_key"] and r["state"] == "succeeded":
                         successful[r["chunk_id"]] = r["result_complete"] != 0
+                        successful_ids[r["chunk_id"]] = r["attempt_id"]
                 if not successful:
                     continue
                 complete_count = sum(successful.values()) + len(skipped)
@@ -288,6 +291,7 @@ class ExtractionRegistry:
                     "complete": complete_count == summary["total"],
                     "current_complete": complete_count, "current_partial": partial_count,
                     "running": has_running, "scope": session["scope"],
+                    "result_revision": fingerprint([session.get("layout_revision",0), session["source_revision"], keys, successful_ids]),
                 })
             return completed
 

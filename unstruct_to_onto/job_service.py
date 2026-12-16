@@ -5,7 +5,7 @@ from starlette.concurrency import run_in_threadpool
 from .review_models import MatchBatch, ReviewAction
 from .extraction_registry import decision_key
 from .extraction_prompt import source_text, ExtractionInputError
-from .review_registry import ReviewConflict
+from .review_registry import ReviewConflict, ReviewNotFound
 from .profile_validation import InvalidProfile
 from .chunks import DocumentNotReady, DocumentNotFound
 
@@ -28,7 +28,10 @@ class JobService:
         return await self.call("create",review_id,operation)
 
     async def execute(self, review_id, job_id):
-        job = await self.call("claim",review_id,job_id)
+        try:
+            job = await self.call("claim",review_id,job_id)
+        except ReviewNotFound:
+            return  # Document was deleted before the worker started.
         if not job:
             return
         progress = job["progress"]
@@ -37,7 +40,10 @@ class JobService:
         async def update(next_phase, terminal=None, error=None):
             nonlocal phase
             phase = next_phase
-            value = await self.call("update",review_id,job_id,phase,progress,terminal=terminal,error=error)
+            try:
+                value = await self.call("update",review_id,job_id,phase,progress,terminal=terminal,error=error)
+            except ReviewNotFound:
+                return False
             return value["state"]=="running"
 
         def items(records):
@@ -53,6 +59,58 @@ class JobService:
         try:
             session = await self.reviews.call("get",review_id)
             ids = session["chunk_ids"]
+            if job["operation"] in ("retry_failed", "extract_missing"):
+                # Freeze eligibility at job start. Never include a newly failed
+                # chunk in the same retry, and never retry already successful blocks.
+                statuses = await self.extraction.call("chunk_progress",review_id)
+                failed_states = {"failed", "stale", "abandoned"}
+                retry = job["operation"] == "retry_failed"
+                progress.update(scanned=0, failed_chunks=[], remaining_review=0, targeted=0)
+                for offset in range(0,len(ids),8):
+                    if not await update("extracting"):
+                        return
+                    _,_,records = await self.reviews.load(review_id,ids[offset:offset+8])
+                    selected=[]
+                    for r in records:
+                        status = statuses.get(r["chunk_id"])
+                        wanted = (status is not None and (status["state"] in failed_states or status["phase"]=="partial")) if retry else status is None
+                        if not wanted or r["state"] == "skipped":
+                            continue
+                        if r["state"] not in ("draft","confirmed") and not (r["state"]=="pending" and session["config"]["mode"]=="full"):
+                            progress["remaining_review"] += 1
+                            continue
+                        selected.append(r)
+                    progress["targeted"] += len(selected)
+
+                    async def extract_one(r):
+                        cid = r["chunk_id"]
+                        # Isolate invalid assignments with single-chunk reservations,
+                        # but process up to eight concurrently through M5's native queue.
+                        try:
+                            status = statuses.get(cid) or {}
+                            request = self.extract_batch(chunks=items([r]), force=retry, allow_partial=True,
+                                reextract_mode="supplement" if status.get("phase")=="partial" else None)
+                            context = await self.extraction.prepare_queue(review_id,request,independent=False)
+                            results = await self.extraction.execute_prepared(review_id,context)
+                            return cid, results[0]["state"] == "succeeded" and (results[0].get("result") or {}).get("complete",True)
+                        except (ReviewConflict,InvalidProfile,ExtractionInputError) as exc:
+                            logger.warning("Bulk extraction skipped chunk %s: %s",cid,exc)
+                            return cid, False
+
+                    for cid, succeeded in await asyncio.gather(*(extract_one(r) for r in selected)):
+                        if succeeded:
+                            progress["extracted"] += 1
+                        else:
+                            progress["failed"] += 1
+                            progress["failed_chunks"].append(cid)
+                    progress["scanned"] = offset+len(records)
+                if progress["failed"]:
+                    await update("done","failed",f"{progress['failed']} chunk(s) failed")
+                elif progress["remaining_review"]:
+                    await update("review","awaiting_review")
+                else:
+                    await update("done","completed")
+                return
             if job["operation"] in ("match","auto"):
                 for offset in range(0,len(ids),20):
                     if not await update("matching"):
@@ -135,6 +193,8 @@ class JobService:
         except asyncio.CancelledError:
             await asyncio.shield(update(phase,"failed","Server interrupted job"))
             raise
+        except ReviewNotFound:
+            return  # Native document deletion fences this worker.
         except (ReviewConflict,InvalidProfile,DocumentNotReady,DocumentNotFound) as exc:
             await update(phase,"failed",str(exc)[:2000])
         except Exception as exc:

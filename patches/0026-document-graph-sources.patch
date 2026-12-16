@@ -1,0 +1,596 @@
+diff --git a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+index 3c029b5..42c3318 100644
+--- a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
++++ b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+@@ -3322,6 +3322,14 @@ def create_document_routes(
+                     pipeline_status["history_messages"].append(error_message)
+                 return ClearDocumentsResponse(status="fail", message=error_message)
+ 
++            # Reconcile the ontology registry only for native documents actually removed.
++            from unstruct_to_onto.graph_sources import reconcile_deleted_documents
++            try:
++                await reconcile_deleted_documents(rag)
++            except Exception as exc:
++                errors.append(f"Failed to clear ontology extraction data: {exc}")
++                logger.exception("Ontology document cleanup failed")
++
+             # Log file deletion start
+             if "history_messages" in pipeline_status:
+                 pipeline_status["history_messages"].append(
+diff --git a/fixed-pkg/lightrag/lightrag/lightrag.py b/fixed-pkg/lightrag/lightrag/lightrag.py
+index bceff47..ff1afbe 100644
+--- a/fixed-pkg/lightrag/lightrag/lightrag.py
++++ b/fixed-pkg/lightrag/lightrag/lightrag.py
+@@ -3422,6 +3422,8 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
+             # 1. Get the document status and related data
+             doc_status_data = await self.doc_status.get_by_id(doc_id)
+             if not doc_status_data:
++                from unstruct_to_onto.graph_sources import purge_missing_document
++                await purge_missing_document(self, doc_id)
+                 logger.warning(f"Document {doc_id} not found")
+                 return DeletionResult(
+                     status="not_found",
+@@ -3539,6 +3541,8 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
+                     deletion_stage = "delete_doc_entries"
+                     await self.doc_status.delete([doc_id])
+                     await self.full_docs.delete([doc_id])
++                    from unstruct_to_onto.graph_sources import purge_missing_document
++                    await purge_missing_document(self, doc_id, track_id=doc_status_data.get("track_id"))
+                 except Exception as e:
+                     logger.error(
+                         f"Failed to delete document {doc_id} with no chunks: {e}"
+@@ -4132,6 +4136,8 @@ class LightRAG(_RoleLLMMixin, _StorageMigrationMixin, _PipelineMixin):
+                 in_final_delete_stage = True
+                 await self.doc_status.delete([doc_id])
+                 await self.full_docs.delete([doc_id])
++                from unstruct_to_onto.graph_sources import purge_missing_document
++                await purge_missing_document(self, doc_id, track_id=doc_status_data.get("track_id"))
+             except Exception as e:
+                 logger.error(f"Failed to delete document and status: {e}")
+                 raise Exception(f"Failed to delete document and status: {e}") from e
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+index df40953..1a70ded 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+@@ -13,7 +13,6 @@ import { ZapIcon } from 'lucide-react'
+ 
+ import GraphViewer from '@/features/GraphViewer'
+ import DocumentManager from '@/features/DocumentManager'
+-import OntologyStudio from '@/features/OntologyStudio'
+ import RetrievalView from '@/features/RetrievalView'
+ import ApiSite from '@/features/ApiSite'
+ 
+@@ -24,6 +23,7 @@ function App() {
+   const enableHealthCheck = useSettingsStore.use.enableHealthCheck()
+   const { webuiTitle } = useAuthStore()
+   const currentTab = useSettingsStore.use.currentTab()
++  useEffect(() => { if (currentTab === 'ontology') useSettingsStore.getState().setCurrentTab('documents') }, [currentTab])
+   const [apiKeyAlertOpen, setApiKeyAlertOpen] = useState(false)
+   const [initializing, setInitializing] = useState(true) // Add initializing state
+   const versionCheckRef = useRef(false); // Prevent duplicate calls in Vite dev mode
+@@ -202,7 +202,7 @@ function App() {
+           // Main content after initialization
+           <main className="flex h-screen w-screen overflow-hidden">
+             <Tabs
+-              value={currentTab}
++              value={currentTab === 'ontology' ? 'documents' : currentTab}
+               className="!m-0 flex grow flex-col !p-0 overflow-hidden"
+               onValueChange={handleTabChange}
+             >
+@@ -211,9 +211,6 @@ function App() {
+                 <TabsContent value="documents" className="absolute top-0 right-0 bottom-0 left-0 overflow-auto">
+                   <DocumentManager />
+                 </TabsContent>
+-                <TabsContent value="ontology" className="absolute top-0 right-0 bottom-0 left-0 overflow-auto">
+-                  <OntologyStudio />
+-                </TabsContent>
+                 <TabsContent value="knowledge-graph" className="absolute top-0 right-0 bottom-0 left-0 overflow-hidden">
+                   <GraphViewer />
+                 </TabsContent>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+index 8ee9367..e9176db 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -84,6 +84,8 @@ export default function OntologyReviewDialog({
+   const [busy, setBusy] = useState(false)
+   const running = useRef(false)
+   const [jobActive,setJobActive]=useState(false)
++  const [lastJob,setLastJob]=useState<{job_id:string;operation:string;state:string;progress?:{targeted?:number;extracted?:number;failed?:number;remaining_review?:number};error?:string}|null>(null)
++  const refreshedJob=useRef<string>('')
+   const [error, setError] = useState('')
+   const [notice, setNotice] = useState('')
+   const [catalog, setCatalog] = useState<SchemaSummary[]>([])
+@@ -104,6 +106,8 @@ export default function OntologyReviewDialog({
+   const [pageNo, setPageNo] = useState(1)
+   const [pageSize, setPageSize] = useState(10)
+   const [focused, setFocused] = useState('')
++  const pageRef=useRef({n:pageNo,size:pageSize,focused})
++  pageRef.current={n:pageNo,size:pageSize,focused}
+   const [checked, setChecked] = useState<string[]>([])
+   const [draft, setDraft] = useState<Selection[] | null>(null)
+   const [viewPreset, setViewPreset] = useState(false)
+@@ -207,15 +211,25 @@ export default function OntologyReviewDialog({
+     }
+   }
+   useEffect(()=>{
+-    if (!session?.review_id || !open) {setProgress({});setJobActive(false);return}
++    if (!session?.review_id || !open) {setProgress({});setJobActive(false);setLastJob(null);return}
+     const rid=session.review_id
+     let active=true,inFlight=false
+     async function poll(){
+       if(inFlight)return
+       inFlight=true
+       try{
+-        const [p,st,jobs]=await Promise.all([request<Progress>('GET','/ontology/reviews/'+enc(rid)+'/chunk-progress'),request<ExtractionStatus>('GET','/ontology/reviews/'+enc(rid)+'/extraction-status'),request<{state:string}[]>('GET','/ontology/reviews/'+enc(rid)+'/jobs')])
+-        if(active){setProgress(p);setExtStatus(st);setJobActive(jobs.some(j=>['queued','running','cancel_requested'].includes(j.state)))}
++        const [p,st,jobs]=await Promise.all([request<Progress>('GET','/ontology/reviews/'+enc(rid)+'/chunk-progress'),request<ExtractionStatus>('GET','/ontology/reviews/'+enc(rid)+'/extraction-status'),request<NonNullable<typeof lastJob>[]>('GET','/ontology/reviews/'+enc(rid)+'/jobs')])
++        if(active){
++          const nextActive=jobs.some(j=>['queued','running','cancel_requested'].includes(j.state))
++          setProgress(p);setExtStatus(st);setLastJob(jobs[0]??null);setJobActive(nextActive)
++          const completed=jobs[0]
++          if(completed&&!nextActive&&refreshedJob.current!==completed.job_id&&!running.current){
++            // Also handle jobs that completed between two polls.
++            const currentPage=pageRef.current
++            await loadPage(session!,currentPage.n,currentPage.size,currentPage.focused)
++            if(active)refreshedJob.current=completed.job_id
++          }
++        }
+       }catch(e){if(active)setError(errorMessage(e))}
+       finally{inFlight=false}
+     }
+@@ -285,6 +299,12 @@ export default function OntologyReviewDialog({
+     await request('POST',path(session)+'/jobs',{operation:'auto'})
+     setJobActive(true)
+   }
++  async function extractByStatus(operation:'retry_failed'|'extract_missing'){
++    if(!session||jobActive)return
++    const created=await request<NonNullable<typeof lastJob>>('POST',path(session)+'/jobs',{operation})
++    setLastJob(created);setJobActive(true)
++    setNotice(operation==='retry_failed'?'已提交全部失败/部分成功块，任务将在后台处理。':'已提交全部尚未抽取的就绪块，任务将在后台处理。')
++  }
+   async function enqueueRows(rows:Row[],force=false,reextract_mode?:'supplement'|'replace'){
+     if(!session||!rows.length)return
+     if(jobActive)throw new Error('文档后台任务正在运行')
+@@ -307,7 +327,7 @@ export default function OntologyReviewDialog({
+     if(!session||!current)return
+     if(jobActive)throw new Error('文档后台任务正在运行')
+     try{
+-      await request<Review>('PUT',path(session)+'/chunks/'+enc(current.chunk.chunk_id),{action,expected_revision:current.review.revision,...extra})
++      await request<Review>('PUT',path(session)+'/chunks/'+enc(current.chunk.chunk_id),{action,expected_revision:current.review.revision,...(step==='extract'?{extraction_override:true}:{}),...extra})
+     }finally{await loadPage(session,pageNo,pageSize,current.chunk.chunk_id);await refreshExtStatus(session)}
+   }
+   function editSelection(){
+@@ -334,10 +354,13 @@ export default function OntologyReviewDialog({
+     return act('custom',{selections})
+   }
+   const chosenRows = page.chunks.filter(r => checked.includes(r.chunk.chunk_id))
+-  const canEdit=!!current&&!current.review.locked&&!busy&&!jobActive&&!Object.values(progress).some(p=>p.state==='running')&&sameStrategy()
++  const canEdit=!!current&&!current.review.locked&&!busy&&!jobActive&&!Object.values(progress).some(p=>p.state==='running')&&(step==='extract'||sameStrategy())
+   const focusRow=(r:Row)=>{setFocused(r.chunk.chunk_id);setDraft(null);setViewPreset(false);setHighlightSpans([]);setHighlightLabel('')}
+   const allVisibleChecked = visibleRows.length > 0 && visibleRows.every(r => checked.includes(r.chunk.chunk_id))
+ 
++  const classEditor = draft&&<div className="space-y-2">{schemas.map(schema=><div key={schema.ontology_id}><strong>{schema.ontology_id}</strong>{Object.values(schema.classes).map(c=><label key={c.uri} className="flex gap-2 items-center"><Checkbox disabled={!canEdit} checked={!!draft.find(x=>x.ontology_id===schema.ontology_id)?.classes.some(x=>x.uri===c.uri)} onCheckedChange={v=>changeClass(schema,c.uri,v===true)}/>{schemaLabel(c)}</label>)}</div>)}<div className="flex gap-2"><Button size="sm" disabled={!canEdit||!draft.some(x=>x.classes.length)} onClick={()=>void run(saveClasses)}>保存</Button><Button size="sm" variant="outline" onClick={()=>setDraft(null)}>取消</Button></div></div>
++  const scopeDialog = current && (<Dialog open={viewPreset} onOpenChange={setViewPreset}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>当前抽取范围</DialogTitle><DialogDescription>当前块实际使用的抽取范围</DialogDescription></DialogHeader><div className="max-h-[65vh] overflow-auto space-y-2"><p className="whitespace-pre-wrap">提示词：{current.review.assignment?.extraction_instruction||'默认系统提示词'}</p>{current.review.assignment?.exclusion_instruction&&<p className="whitespace-pre-wrap">排除提示词：{current.review.assignment.exclusion_instruction}</p>}{current.review.assignment?.selections.map(sel=><div key={sel.ontology_id}><strong>{sel.ontology_id}</strong><div>本体类：{sel.classes.map(c=><p key={c.uri} className="pl-2">{local(c.uri)} · 属性：{c.attributes.map(local).join('、')||'无'}</p>)}</div><p>关系：{sel.relations.map(local).join('、')||'无'}</p></div>)}</div></DialogContent></Dialog>)
++
+   const stepItems: { key: Step; title: string; badge?: string }[] = [
+     { key: 'prepare', title: '1. 分块', badge: `${page.total} 块` },
+     { key: 'review', title: '2. 抽取策略', badge: undefined },
+@@ -375,7 +398,7 @@ export default function OntologyReviewDialog({
+       {!session ? <section className="space-y-3 rounded border p-4">
+         <h3 className="font-medium">初始化文档工作台：选择本次可用本体（分块后再选择抽取策略）</h3>
+         {catalog.filter(s => s.matchable).map(s => <label key={s.ontology_id} className="flex gap-2 items-center text-sm"><Checkbox disabled={busy} checked={scopeIds.includes(s.ontology_id)} onCheckedChange={v => { setScopeIds(toggle(scopeIds, s.ontology_id, v === true)) }} />{s.ontology_id} · {s.version.slice(0,10)}</label>)}
+-        {!catalog.some(s => s.matchable) && <p className="text-sm text-amber-600 dark:text-amber-400">没有可用本体，请先在顶栏「本体与预设」上传 TTL。</p>}
++        {!catalog.some(s => s.matchable) && <p className="text-sm text-amber-600 dark:text-amber-400">没有可用本体，请先在文档工具栏的「本体管理」上传 TTL。</p>}
+         {sessions.length > 0 && <div className="space-y-1 max-w-xl">
+           <label className="text-sm font-medium">从历史审核继承分块布局与兼容范围（可选，适用于本体升版）</label>
+           <select
+@@ -396,7 +419,7 @@ export default function OntologyReviewDialog({
+             <button
+               key={item.key}
+               type="button"
+-              onClick={() => setStep(item.key)}
++              onClick={() => {setDraft(null);setViewPreset(false);setStep(item.key)}}
+               className={`flex items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
+                 step === item.key
+                   ? 'border-primary bg-primary/10 font-semibold text-foreground shadow-sm'
+@@ -451,9 +474,9 @@ export default function OntologyReviewDialog({
+                   {mode==='profile_default'&&<div className="flex gap-2 items-center"><span>{current.review.assignment.profile?(activeProfiles.find(p=>p.profile_id===current.review.assignment?.profile?.profile_id)?.config.name??current.review.assignment.profile.profile_id):current.review.assignment.origin.includes('default')?'全本体匹配':'本体子集'}</span><Button size="sm" variant="outline" onClick={()=>setViewPreset(true)}>查看</Button>{!current.review.assignment.profile&&!current.review.assignment.origin.includes('default')&&<Button size="sm" disabled={!canEdit} onClick={editSelection}>编辑</Button>}</div>}
+                   {mode==='subset'&&current.review.assignment.selections.map(sel=><div key={sel.ontology_id}><strong>{sel.ontology_id}</strong><p>类：{sel.classes.map(c=>{const hit=current.review.candidates?.ontology.candidates.find(x=>x.ontology_id===sel.ontology_id&&x.uri===c.uri);return local(c.uri)+(hit?' ('+hit.score.toFixed(2)+')':'')}).join('、')}</p><p>关系：{sel.relations.map(local).join('、')||'无'}</p></div>)}
+                 </>:<p className="text-sm text-muted-foreground">尚无匹配结果</p>}
+-                {draft&&<div className="space-y-2">{schemas.map(schema=><div key={schema.ontology_id}><strong>{schema.ontology_id}</strong>{Object.values(schema.classes).map(c=><label key={c.uri} className="flex gap-2 items-center"><Checkbox disabled={!canEdit} checked={!!draft.find(x=>x.ontology_id===schema.ontology_id)?.classes.some(x=>x.uri===c.uri)} onCheckedChange={v=>changeClass(schema,c.uri,v===true)}/>{schemaLabel(c)}</label>)}</div>)}<div className="flex gap-2"><Button size="sm" disabled={!canEdit||!draft.some(x=>x.classes.length)} onClick={()=>void run(saveClasses)}>保存</Button><Button size="sm" variant="outline" onClick={()=>setDraft(null)}>取消</Button></div></div>}
++                {classEditor}
+               </div>
+-              <Dialog open={viewPreset} onOpenChange={setViewPreset}><DialogContent className="max-w-2xl"><DialogHeader><DialogTitle>预设信息</DialogTitle><DialogDescription>当前块实际使用的抽取范围</DialogDescription></DialogHeader><div className="max-h-[65vh] overflow-auto space-y-2"><p className="whitespace-pre-wrap">提示词：{current.review.assignment?.extraction_instruction||'默认系统提示词'}</p>{current.review.assignment?.exclusion_instruction&&<p className="whitespace-pre-wrap">排除提示词：{current.review.assignment.exclusion_instruction}</p>}{current.review.assignment?.selections.map(sel=><div key={sel.ontology_id}><strong>{sel.ontology_id}</strong><p>本体类：{sel.classes.map(c=>local(c.uri)).join('、')}</p><p>关系：{sel.relations.map(local).join('、')||'无'}</p></div>)}</div></DialogContent></Dialog>
++              {scopeDialog}
+             </section>}
+           </div>}
+         </div>}
+@@ -462,12 +485,15 @@ export default function OntologyReviewDialog({
+         {step === 'extract' && <div className="space-y-3">
+           <div className="flex flex-wrap items-center justify-between gap-2">
+             <p className="text-xs text-muted-foreground">在右侧点击任意抽取出的实体、属性或关系卡片，左侧原文将自动高亮其精确证据区间。可独立提交多个文本块，原生模型队列负责并发控制。</p>
+-            <div className="flex gap-2">
++            <div className="flex flex-wrap gap-2">
++              <Button size="sm" disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} onClick={()=>void run(()=>extractByStatus('retry_failed'))}>提取全部失败</Button>
++              <Button size="sm" disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} onClick={()=>void run(()=>extractByStatus('extract_missing'))}>提取全部未提取</Button>
+               {session.config.mode==='full'&&<Button size="sm" disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} onClick={()=>void run(extractWholeDocument)}>{jobActive?'整文抽取中…':'抽取整文（全部文本块）'}</Button>}
+               <Button size="sm" disabled={busy||jobActive||!chosenRows.some(canQueue)} onClick={()=>void run(()=>enqueueRows(chosenRows))}>抽取选中就绪块 ({chosenRows.filter(canQueue).length}/{chosenRows.length})</Button>
+               <Button size="sm" onClick={() => setStep('export')}>下一步：归并与导出 →</Button>
+             </div>
+           </div>
++          {lastJob&&['retry_failed','extract_missing'].includes(lastJob.operation)&&<p className="text-sm text-muted-foreground" role="status">批量任务：{({queued:'排队',running:'运行中',completed:'完成',failed:'有失败',awaiting_review:'存在未设置范围的块',canceled:'已取消',abandoned:'已放弃'} as Record<string,string>)[lastJob.state]??lastJob.state} · 已提交 {lastJob.progress?.targeted??0} · 成功 {lastJob.progress?.extracted??0} · 失败 {lastJob.progress?.failed??0} · 未设置范围 {lastJob.progress?.remaining_review??0}{jobActive&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void run(async()=>{await request('POST',path(session)+'/jobs/'+enc(lastJob.job_id)+'/cancel')})}>取消任务</Button>}</p>}
+           <div className="grid gap-3 xl:grid-cols-[minmax(320px,1fr)_minmax(0,1.25fr)]">
+             <div className="min-w-0 space-y-3">
+               {current && <div className="rounded border p-3 space-y-2">
+@@ -480,7 +506,24 @@ export default function OntologyReviewDialog({
+               </div>}
+               {chunkTable}
+             </div>
+-            {current && <div className="min-w-0">
++            {current && <div className="min-w-0 space-y-3">
++              <section className="rounded border p-3 space-y-2">
++                <div className="flex flex-wrap items-center justify-between gap-2">
++                  <h3 className="font-medium text-sm">当前块抽取范围</h3>
++                  <div className="flex flex-wrap gap-2">
++                    <Button size="sm" variant="outline" disabled={!current.review.assignment} onClick={()=>setViewPreset(true)}>查看范围</Button>
++                    <Button size="sm" variant="outline" disabled={!canEdit} onClick={editSelection}>编辑本体子集</Button>
++                    <Select disabled={!canEdit} value="" onValueChange={v=>void run(async()=>{
++                      if(v==='__all') await act('default')
++                      else {const p=activeProfiles.find(p=>profileKey(p)===v);if(p)await act('profile',{profile:ref(p)})}
++                    })}><SelectTrigger className="w-48"><SelectValue placeholder="切换预设/范围"/></SelectTrigger><SelectContent><SelectItem value="__all">全量本体</SelectItem>{activeProfiles.map(p=><SelectItem key={profileKey(p)} value={profileKey(p)}>{p.config.name}</SelectItem>)}</SelectContent></Select>
++                  </div>
++                </div>
++                <p className="text-sm">{current.review.assignment?(current.review.assignment.profile?(profiles.find(p=>profileKey(p)===profileKey(current.review.assignment?.profile))?.config.name??current.review.assignment.profile.profile_id):current.review.assignment.origin.includes('default')||current.review.assignment.origin.includes('full')?'全量本体':'本体子集'):'尚未设置范围'}</p>
++                <p className="text-xs text-muted-foreground">仅修改当前块；原抽取结果失效，保存后重新抽取。其他块不受影响。</p>
++                {classEditor}
++                {scopeDialog}
++              </section>
+               <OntologyExtractionPanel
+                 key={session.review_id+':'+current.chunk.chunk_id+':'+current.review.revision}
+                 reviewId={session.review_id}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+index 6722844..01bcff0 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -103,7 +103,7 @@ const getDisplayFileName = (doc: DocStatusResponse, maxLength: number = 20): str
+   }
+ 
+   // Try to extract filename from path
+-  const parts = doc.file_path.split('/');
++  const parts = doc.file_path.split(/[/\\]/);
+   const fileName = parts[parts.length - 1];
+ 
+   // Ensure extracted filename is valid
+@@ -404,8 +404,6 @@ export default function DocumentManager() {
+   const [docs, setDocs] = useState<DocsStatusesResponse | null>(null)
+ 
+   const currentTab = useSettingsStore.use.currentTab()
+-  const showFileName = useSettingsStore.use.showFileName()
+-  const setShowFileName = useSettingsStore.use.setShowFileName()
+   const documentsPageSize = useSettingsStore.use.documentsPageSize()
+   const setDocumentsPageSize = useSettingsStore.use.setDocumentsPageSize()
+ 
+@@ -520,10 +518,7 @@ export default function DocumentManager() {
+   const handleSort = (field: SortField) => {
+     let actualField = field;
+ 
+-    // When clicking the first column, determine the actual sort field based on showFileName
+-    if (field === 'id') {
+-      actualField = showFileName ? 'file_path' : 'id';
+-    }
++    if (field === 'id') actualField = 'file_path';
+ 
+     const newDirection = (sortField === actualField && sortDirection === 'desc') ? 'asc' : 'desc';
+ 
+@@ -549,10 +544,9 @@ export default function DocumentManager() {
+     return [...documents].sort((a, b) => {
+       let valueA, valueB;
+ 
+-      // Special handling for ID field based on showFileName setting
+-      if (sortField === 'id' && showFileName) {
+-        valueA = getDisplayFileName(a);
+-        valueB = getDisplayFileName(b);
++      if (sortField === 'file_path') {
++        valueA = getDisplayFileName(a, Infinity);
++        valueB = getDisplayFileName(b, Infinity);
+       } else if (sortField === 'id') {
+         valueA = a.id;
+         valueB = b.id;
+@@ -572,7 +566,7 @@ export default function DocumentManager() {
+         return sortMultiplier * (valueA > valueB ? 1 : valueA < valueB ? -1 : 0);
+       }
+     });
+-  }, [sortField, sortDirection, showFileName]);
++  }, [sortField, sortDirection]);
+ 
+   // Define a new type that includes status information
+   type DocStatusWithStatus = DocStatusResponse & { status: DocStatus };
+@@ -1338,19 +1332,6 @@ export default function DocumentManager() {
+   }, [clearPollingInterval, setStatusCounts, fetchDocuments, currentTab, health, startPollingInterval])
+ 
+ 
+-  // Handle showFileName change - switch sort field if currently sorting by first column.
+-  // Render-time comparison avoids cascading renders flagged by react-hooks/set-state-in-effect.
+-  const [previousShowFileName, setPreviousShowFileName] = useState(showFileName)
+-  if (showFileName !== previousShowFileName) {
+-    setPreviousShowFileName(showFileName)
+-    if (sortField === 'id' || sortField === 'file_path') {
+-      const newSortField = showFileName ? 'file_path' : 'id';
+-      if (sortField !== newSortField) {
+-        setSortField(newSortField);
+-      }
+-    }
+-  }
+-
+   // Reset selection state when page, status filter, or sort changes (render-time comparison).
+   const [previousSelectionDeps, setPreviousSelectionDeps] = useState({
+     page: pagination.page,
+@@ -1580,26 +1561,6 @@ export default function DocumentManager() {
+                   <RotateCcwIcon className="h-4 w-4" />
+                 </Button>
+               </div>
+-              <div className="flex items-center gap-2">
+-                <label
+-                  htmlFor="toggle-filename-btn"
+-                  className="text-sm text-gray-500"
+-                >
+-                  {t('documentPanel.documentManager.fileNameLabel')}
+-                </label>
+-                <Button
+-                  id="toggle-filename-btn"
+-                  variant="outline"
+-                  size="sm"
+-                  onClick={() => setShowFileName(!showFileName)}
+-                  className="border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-800"
+-                >
+-                  {showFileName
+-                    ? t('documentPanel.documentManager.hideButton')
+-                    : t('documentPanel.documentManager.showButton')
+-                  }
+-                </Button>
+-              </div>
+             </div>
+             <CardDescription aria-hidden="true" className="hidden">{t('documentPanel.documentManager.uploadedDescription')}</CardDescription>
+           </CardHeader>
+@@ -1625,11 +1586,8 @@ export default function DocumentManager() {
+                             className="cursor-pointer hover:bg-gray-200 dark:hover:bg-gray-800 select-none"
+                           >
+                             <div className="flex items-center">
+-                              {showFileName
+-                                ? t('documentPanel.documentManager.columns.fileName')
+-                                : t('documentPanel.documentManager.columns.id')
+-                              }
+-                              {((sortField === 'id' && !showFileName) || (sortField === 'file_path' && showFileName)) && (
++                              {t('documentPanel.documentManager.columns.fileName')}
++                              {sortField === 'file_path' && (
+                                 <span className="ml-1">
+                                   {sortDirection === 'asc' ? <ArrowUpIcon size={14} /> : <ArrowDownIcon size={14} />}
+                                 </span>
+@@ -1675,32 +1633,10 @@ export default function DocumentManager() {
+                         {filteredAndSortedDocs && filteredAndSortedDocs.map((doc) => (
+                           <TableRow key={doc.id}>
+                             <TableCell className="truncate font-mono overflow-visible max-w-[250px]">
+-                              {showFileName ? (
+-                                <>
+-                                  <Tooltip>
+-                                    <TooltipTrigger asChild>
+-                                      <div className="truncate">
+-                                        {getDisplayFileName(doc, 30)}
+-                                      </div>
+-                                    </TooltipTrigger>
+-                                    <TooltipContent side="top" className="max-w-2xl">
+-                                      {doc.file_path}
+-                                    </TooltipContent>
+-                                  </Tooltip>
+-                                  <div className="text-xs text-gray-500">{doc.id}</div>
+-                                </>
+-                              ) : (
+-                                <Tooltip>
+-                                  <TooltipTrigger asChild>
+-                                    <div className="truncate">
+-                                      {doc.id}
+-                                    </div>
+-                                  </TooltipTrigger>
+-                                  <TooltipContent side="top" className="max-w-2xl">
+-                                    {doc.file_path}
+-                                  </TooltipContent>
+-                                </Tooltip>
+-                              )}
++                              <Tooltip>
++                                <TooltipTrigger asChild><div className="truncate">{getDisplayFileName(doc, 80)}</div></TooltipTrigger>
++                                <TooltipContent side="top" className="max-w-2xl break-all">{doc.file_path || getDisplayFileName(doc)}<div className="text-xs">ID: {doc.id}</div></TooltipContent>
++                              </Tooltip>
+                             </TableCell>
+                             <TableCell className="max-w-xs min-w-45 truncate overflow-visible">
+                               <Tooltip>
+@@ -1739,7 +1675,7 @@ export default function DocumentManager() {
+                                       if (sum.current_missing > 0) return <span className="rounded bg-indigo-100 dark:bg-indigo-900/40 px-1.5 py-0.5 text-xs text-indigo-700 dark:text-indigo-300">已抽取 {sum.current_complete}/{sum.total}</span>
+                                       return <span className="rounded bg-emerald-100 dark:bg-emerald-900/40 px-1.5 py-0.5 text-xs text-emerald-700 dark:text-emerald-300">可归并导出 ({sum.total})</span>
+                                     })()}
+-                                    <OntologyReviewDialog docId={doc.id} fileName={doc.file_path} onClosed={() => setSummaryRefreshNonce(n => n + 1)} />
++                                    <OntologyReviewDialog docId={doc.id} fileName={getDisplayFileName(doc, Infinity)} onClosed={() => setSummaryRefreshNonce(n => n + 1)} />
+                                   </div>
+                                 )}
+                                 {doc.status === 'processed' && doc.metadata?.skip_kg !== true && (
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+index 94ac8fc..ce6db72 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+@@ -15,6 +15,7 @@ import { EdgeCurvedArrowProgram, createEdgeCurveProgram } from '@sigma/edge-curv
+ 
+ import FocusOnNode from '@/components/graph/FocusOnNode'
+ import Button from '@/components/ui/Button'
++import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog'
+ import useLightragGraph from '@/hooks/useLightragGraph'
+ import LayoutsControl from '@/components/graph/LayoutsControl'
+ import GraphControl from '@/components/graph/GraphControl'
+@@ -176,45 +177,92 @@ const GraphViewer = () => {
+ 
+   const [isThemeSwitching, setIsThemeSwitching] = useState(false)
+   const currentTab = useSettingsStore.use.currentTab()
+-  type CompletedReview = { review_id: string; document_id: string; created_at: string; total: number; complete?:boolean; current_complete?:number; current_partial?:number; scope: { ontology_id: string; version: string }[] }
++  type CompletedReview = { review_id: string; document_id: string; document_name: string; file_path?:string; created_at: string; total: number; complete?:boolean; current_complete?:number; current_partial?:number; scope: { ontology_id: string; version: string }[] }
+   const [completedReviews, setCompletedReviews] = useState<CompletedReview[]>([])
+   const [snapshotLoading, setSnapshotLoading] = useState(false)
+   const [snapshotError, setSnapshotError] = useState('')
++  const [manageSources,setManageSources]=useState(false)
++  const [exporting,setExporting]=useState(false)
++  const [catalogLoading,setCatalogLoading]=useState(false)
++  const ALL = '__all_documents__'
+   const restoredOnceRef = useRef(false)
+ 
+   const loadOntologyGraph = useCallback(async (reviewId: string) => {
+     setSnapshotLoading(true); setSnapshotError('')
+     try {
+-      const projection = await ontologyReviewRequest<OntologyGraphProjection>('POST', '/ontology/reviews/' + encodeURIComponent(reviewId) + '/graph-latest')
++      const projection = await ontologyReviewRequest<OntologyGraphProjection>('POST', reviewId === ALL ? '/ontology/graph-sources/global/graph' : '/ontology/reviews/' + encodeURIComponent(reviewId) + '/graph-latest')
+       try { sessionStorage.setItem('unstruct_last_graph_review_id', reviewId) } catch {/* ignore */}
+       useGraphStore.getState().setOntologySource(projection)
+     } catch (err) {
+       setSnapshotError(formatOntologyError(err))
++      // Do not continue showing a stale snapshot after its source vanished.
++      if(useGraphStore.getState().ontologySource?.review_id===reviewId)useGraphStore.getState().setOntologySource(null)
+     } finally {
+       setSnapshotLoading(false)
+     }
+   }, [])
+ 
++  const refreshSources = useCallback(async () => {
++    setCatalogLoading(true)
++    try {
++      const list = await ontologyReviewRequest<CompletedReview[]>('GET', '/ontology/graph-sources')
++      setCompletedReviews(list)
++      return list
++    } finally { setCatalogLoading(false) }
++  }, [])
++
++  const clearOntologyGraph = useCallback(() => {
++    try { sessionStorage.removeItem('unstruct_last_graph_review_id') } catch {/* ignore */}
++    useGraphStore.getState().setOntologySource(null)
++  }, [])
++
+   useEffect(() => {
+     if (currentTab !== 'knowledge-graph') return
+     let live = true
+-    ontologyReviewRequest<CompletedReview[]>('GET', '/ontology/completed-reviews')
+-      .then((list) => {
+-        if (!live) return
+-        setCompletedReviews(list)
+-        if (!restoredOnceRef.current && !useGraphStore.getState().ontologySource) {
+-          restoredOnceRef.current = true
+-          try {
+-            const lastId = sessionStorage.getItem('unstruct_last_graph_review_id')
+-            if (lastId && list.some(r => r.review_id === lastId)) {
+-              void loadOntologyGraph(lastId)
+-            }
+-          } catch {/* ignore */}
+-        }
+-      })
+-      .catch(() => undefined)
++    refreshSources().then(list => {
++      if (!live) return
++      const selected = useGraphStore.getState().ontologySource
++      if (selected) {
++        // Refresh on tab entry, including a global selection. A removed source
++        // must never remain visible merely because Sigma cached its projection.
++        const source = list.find(r=>r.document_id===selected.document_id)
++        if (selected.review_id===ALL) void loadOntologyGraph(ALL)
++        else if (!source) clearOntologyGraph()
++        else if (source.review_id!==selected.review_id) void loadOntologyGraph(source.review_id)
++      } else if (!restoredOnceRef.current) {
++        restoredOnceRef.current = true
++        try {
++          const lastId = sessionStorage.getItem('unstruct_last_graph_review_id')
++          if (lastId && (lastId===ALL || list.some(r => r.review_id === lastId))) void loadOntologyGraph(lastId)
++        } catch {/* ignore */}
++      }
++    }).catch(err => { if(live) setSnapshotError(formatOntologyError(err)) })
+     return () => { live = false }
+-  }, [currentTab, loadOntologyGraph])
++  }, [currentTab, loadOntologyGraph, refreshSources, clearOntologyGraph])
++
++  async function removeSource(source:CompletedReview) {
++    if (!window.confirm(`删除「${source.document_name}」的全部已抽取图谱结果（含历史结果）？原文、分块和抽取配置将保留，可重新抽取。`)) return
++    setSnapshotLoading(true);setSnapshotError('')
++    try {
++      await ontologyReviewRequest('DELETE','/ontology/graph-sources/'+encodeURIComponent(source.document_id))
++      const selected=useGraphStore.getState().ontologySource
++      if(selected?.document_id===source.document_id || selected?.review_id===ALL) clearOntologyGraph()
++      await refreshSources()
++      if(selected?.review_id===ALL) await loadOntologyGraph(ALL)
++    } catch(err) { setSnapshotError(formatOntologyError(err)) }
++    finally { setSnapshotLoading(false) }
++  }
++
++  async function exportAll() {
++    setExporting(true);setSnapshotError('')
++    try {
++      const data=await ontologyReviewRequest('POST','/ontology/graph-sources/global/export')
++      const url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}))
++      const anchor=document.createElement('a');anchor.href=url;anchor.download='lightrag-graph-all.json';anchor.click()
++      setTimeout(()=>URL.revokeObjectURL(url),1000)
++    } catch(err) { setSnapshotError(formatOntologyError(err)) }
++    finally { setExporting(false) }
++  }
+ 
+   // Resolve effective dark mode (handles theme === 'system' against the OS
+   // preference, and stays reactive to OS color-scheme changes).
+@@ -317,7 +365,7 @@ const GraphViewer = () => {
+               <span className="text-xs font-medium whitespace-nowrap">图谱源</span>
+               <select
+                 value={ontologySource?.review_id ?? ''}
+-                disabled={snapshotLoading}
++                disabled={snapshotLoading||catalogLoading}
+                 onChange={(e) => {
+                   const next = e.target.value
+                   if (!next) {
+@@ -330,17 +378,33 @@ const GraphViewer = () => {
+                 className="border-input bg-background h-7 max-w-[230px] rounded border px-2 text-xs"
+               >
+                 <option value="">原生普通图谱</option>
++                <option value={ALL}>全局 · 所有文档</option>
+                 {completedReviews.map(r => (
+                   <option key={r.review_id} value={r.review_id}>
+-                    {r.document_id.slice(0, 14)} · {r.complete===false?'部分结果':'完整结果'} · {r.current_complete??r.total}/{r.total}块 · {r.scope.map(s => s.ontology_id).join(',')}
++                    {r.document_name} · {r.complete===false?'部分结果':'完整结果'} · {r.current_complete??r.total}/{r.total}块 · {r.scope.map(s => s.ontology_id).join(',')}
+                   </option>
+                 ))}
+               </select>
+             </div>
++            <div className="flex flex-wrap gap-1.5">
++              <Button size="sm" variant="outline" disabled={snapshotLoading||catalogLoading} onClick={()=>{setManageSources(true);void refreshSources().catch(err=>setSnapshotError(formatOntologyError(err)))}}>管理图谱源</Button>
++              <Button size="sm" variant="outline" disabled={exporting||snapshotLoading} onClick={()=>void exportAll()}>{exporting?'导出中…':'全部文档导出（2.0）'}</Button>
++            </div>
++            <Dialog open={manageSources} onOpenChange={setManageSources}>
++              <DialogContent className="max-w-3xl">
++                <DialogHeader><DialogTitle>管理图谱源</DialogTitle><DialogDescription>每篇文档的最新有效抽取结果。删除图谱源保留原文与分块，清除该文档全部抽取结果。</DialogDescription></DialogHeader>
++                {snapshotError&&<p role="alert" className="text-destructive text-sm">{snapshotError}</p>}
++                <div className="flex items-center justify-between"><span className="text-sm">共 {completedReviews.length} 篇文档</span><Button variant="outline" size="sm" disabled={catalogLoading||snapshotLoading} onClick={()=>void refreshSources().catch(err=>setSnapshotError(formatOntologyError(err)))}>刷新列表</Button></div>
++                <div className="max-h-[55vh] overflow-auto divide-y">
++                  {completedReviews.map(r=><div key={r.document_id} className="flex items-center justify-between gap-3 py-2"><div className="min-w-0"><p title={r.file_path??r.document_id} className="truncate text-sm font-medium">{r.document_name}</p><p className="text-xs text-muted-foreground">{r.complete?'完整':'部分'} · {r.current_complete??r.total}/{r.total} 块</p></div><div className="flex gap-2"><Button variant="outline" size="sm" disabled={snapshotLoading||catalogLoading} onClick={()=>{setManageSources(false);void loadOntologyGraph(r.review_id)}}>查看</Button><Button variant="outline" size="sm" disabled={snapshotLoading||catalogLoading} onClick={()=>void removeSource(r)}>删除图谱源</Button></div></div>)}
++                  {!completedReviews.length&&<p className="text-sm text-muted-foreground py-3">暂无已抽取图谱源</p>}
++                </div>
++              </DialogContent>
++            </Dialog>
+             {snapshotError && <p className="text-xs text-destructive break-all">{snapshotError}</p>}
+             {ontologySource ? <>
+               <p className="font-medium text-xs">本体实例图谱 · 只读快照</p>
+-              <p className="text-xs text-muted-foreground break-all">{ontologySource.document_id} · {ontologySource.snapshot_id.slice(0,12)}</p>
++              <p className="text-xs text-muted-foreground break-all">{ontologySource.review_id===ALL?'全局 · '+completedReviews.length+' 篇文档':(completedReviews.find(r=>r.document_id===ontologySource.document_id)?.document_name??ontologySource.document_id)} · {ontologySource.snapshot_id.slice(0,12)}</p>
+               <p className="text-xs">自环 {ontologySource.self_loop_count} 条（节点 ↻ 标记；点击节点后查看关系）</p>
+               <div className="flex gap-1.5">
+                 <Button size="sm" variant="outline" disabled={snapshotLoading} onClick={() => void loadOntologyGraph(ontologySource.review_id)}>刷新快照</Button>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+index 6e817a2..1627e69 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+@@ -41,9 +41,6 @@ function TabsNavigation() {
+         <NavigationTab value="documents" currentTab={currentTab}>
+           {t('header.documents')}
+         </NavigationTab>
+-        <NavigationTab value="ontology" currentTab={currentTab}>
+-          本体与预设
+-        </NavigationTab>
+         <NavigationTab value="knowledge-graph" currentTab={currentTab}>
+           {t('header.knowledgeGraph')}
+         </NavigationTab>

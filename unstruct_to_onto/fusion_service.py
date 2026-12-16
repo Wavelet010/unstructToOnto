@@ -19,11 +19,13 @@ class FusionService:
         schemas,_ = await self.reviews.scope(session)
         records = []
         evidence = []
+        source_fingerprints = []
         # Reuse M4 load for source ownership/fingerprint checks; read in bounded
         # pages to avoid loading all native text simultaneously.
         ids = session["chunk_ids"]
         for offset in range(0,len(ids),100):
             _,rows,page = await self.reviews.load(review_id,ids[offset:offset+100])
+            source_fingerprints.extend(chunk_fingerprint(row) for row in rows)
             if format == "json":
                 evidence.extend(evidence_row(row, session["document_id"], offset+i)
                                 for i, (row, record) in enumerate(zip(rows, page))
@@ -56,8 +58,8 @@ class FusionService:
         # a single fresh SQLite transaction, including new successful re-extracts.
         for offset in range(0,len(ids),100):
             rows = await self.reviews.read_rows(session,ids[offset:offset+100])
-            if any(chunk_fingerprint(row)!=record["source_fingerprint"]
-                   for row,record in zip(rows,records[offset:offset+100])):
+            if any(chunk_fingerprint(row)!=expected
+                   for row,expected in zip(rows,source_fingerprints[offset:offset+100])):
                 raise DocumentNotReady("Source changed during export; retry")
         _,latest = await self.extraction.call("export_snapshot",review_id,records,manifest_only=True,allow_partial=request.allow_partial)
         if latest!=manifest:

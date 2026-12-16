@@ -43,11 +43,14 @@ class MatchBatch(StrictModel):
 class ReviewAction(StrictModel):
     expected_revision: int = Field(ge=0)
     action: Literal["profile", "custom", "auto", "ontology", "recommended_profile", "default", "reset", "skip", "confirm", "lock", "unlock"]
+    extraction_override: bool = False
     profile: ProfileRef | None = None
     selections: list[OntologySelection] | None = Field(default=None, min_length=1, max_length=32)
 
     @model_validator(mode="after")
     def check_action(self):
+        if self.extraction_override and self.action not in ("profile", "custom", "default"):
+            raise ValueError("Extraction override requires profile, custom or default scope")
         if self.action == "profile" and self.profile is None:
             raise ValueError("profile action requires profile reference")
         if self.action != "profile" and self.profile is not None:
