@@ -9,7 +9,6 @@ from starlette.concurrency import run_in_threadpool
 from .chunks import DocumentNotFound, DocumentNotReady
 from .fusion_models import FusionRequest, IdentityRule
 from .fusion_service import FusionService
-from .graph_projection import project_graph
 from .review_registry import ReviewConflict, ReviewNotFound, fingerprint
 from .lightrag_export import FORMAT
 
@@ -137,8 +136,8 @@ async def build_global(extraction, *, export=False):
         rid = source["review_id"]
         saved = await extraction.call("get_identity_rules", [(s["ontology_id"],s["version"]) for s in source["scope"]])
         req = FusionRequest(identity_rules=[IdentityRule.model_validate(r) for r in saved], allow_partial=True)
-        result = await FusionService(extraction).build(rid,req,"json" if export else "preview")
-        documents.append((source, json.loads(result) if export else await run_in_threadpool(project_graph,result)))
+        result = await FusionService(extraction).build(rid,req,"json" if export else "graph")
+        documents.append((source, json.loads(result) if export else result))
     if await graph_sources(extraction) != sources:
         raise ReviewConflict("Graph sources changed during global snapshot; refresh and retry")
     if export:

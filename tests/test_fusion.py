@@ -356,6 +356,16 @@ def test_graph_projection_api_preserves_predicates_and_evidence(two_chunks):
         assert graph["snapshot_id"]==result["snapshot_id"] and not graph["is_truncated"]
         assert {n["id"] for n in graph["nodes"]}=={e["id"] for e in result["entities"]}
         assert len(graph["edges"])==2
+        # Structured graph attributes preserve every extracted value, unit,
+        # original URI and evidence, with additional display metadata only.
+        for node in graph["nodes"]:
+            entity=next(e for e in result["entities"] if e["id"]==node["id"])
+            attrs=node["properties"]["attributes"]
+            assert [{k:v for k,v in a.items() if k not in ("property_key","display_name")} for a in attrs]==entity["attributes"]
+        device=next(n for n in graph["nodes"] if n["properties"]["class_uri"]==URI+"Device")
+        temp=next(a for a in device["properties"]["attributes"] if a["property_key"]=="temperature")
+        assert {v["value"] for v in temp["values"]}=={31.5,32.5}
+        assert all(v["unit"]=="℃" and v["evidence"] for v in temp["values"])
         for edge in graph["edges"]:
             r=next(r for r in result["relations"] if r["id"]==edge["id"])
             assert (edge["source"],edge["type"],edge["target"])==(r["source"],r["uri"],r["target"])

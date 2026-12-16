@@ -193,3 +193,38 @@ def test_delete_document_fences_queued_extraction(two_chunks):
         assert result[0]['state']=='stale'
         ok(client.get(url(s)),404)
         assert ok(client.get('/ontology/graph-sources'))==[]
+
+def test_global_graph_same_resolved_identity_keeps_each_documents_values(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    status1=rag.doc_status.get_by_id.return_value
+    status2={**status1,"file_path":"second.txt","chunks_list":["c3"],"chunks_count":1}
+    statuses={"d1":status1,"d2":status2}
+    rag.doc_status.get_by_id.side_effect=lambda doc_id: statuses.get(doc_id)
+    data["c3"]={"full_doc_id":"d2","content":B,"chunk_order_index":0,"file_path":"second.txt"}
+    with client_for(rag) as client:
+        s=setup_doc(client,rag,data)
+        t=ok(client.post("/ontology/documents/d2/reviews",json={"ontology_ids":["devices"],"mode":"full"}))
+        v=s["scope"][0]["version"]
+        rules=[{"ontology_id":"devices","version":v,"class_uri":URI+cls,"key_attributes":[URI+key]}
+               for cls,key in (("Device","deviceId"),("Zone","zoneId"))]
+        ok(client.put("/ontology/fusion/identity-rules",json={"ontology_id":"devices","version":v,"rules":rules}))
+        llm.return_value=encode(records("摄像机 D-001",31.5))
+        queue(client,s,"c1")
+        llm.return_value=encode(records("东门摄像机 D-001",32.5))
+        queue(client,t,"c3")
+        single=[ok(client.post(url(session,"/graph-latest"))) for session in (s,t)]
+        # Fused IDs are review-scoped even for identical identity values.
+        assert {n["id"] for n in single[0]["nodes"]}.isdisjoint(n["id"] for n in single[1]["nodes"])
+        assert all(n["properties"]["identity_status"]=="resolved" for graph in single for n in graph["nodes"])
+        global_graph=ok(client.post("/ontology/graph-sources/global/graph"))
+        nodes={n["id"]:n for n in global_graph["nodes"]}
+        assert len(nodes)==len(global_graph["nodes"])==4
+        assert len({e["id"] for e in global_graph["edges"]})==2
+        devices=[n["properties"] for n in nodes.values() if n["properties"]["class_uri"]==URI+"Device"]
+        assert devices[0]["identity"]==devices[1]["identity"]
+        assert {d["document_name"]:next(a["values"][0]["value"] for a in d["attributes"] if a["property_key"]=="temperature")
+                for d in devices}=={"a.txt":31.5,"second.txt":32.5}
+        for edge in global_graph["edges"]:
+            assert {nodes[edge[k]]["properties"]["document_id"] for k in ("source","target")}=={edge["properties"]["document_id"]}
+        assert global_graph==ok(client.post("/ontology/graph-sources/global/graph"))

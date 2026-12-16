@@ -7,7 +7,6 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from typing import Literal
 from starlette.concurrency import run_in_threadpool
-from .graph_projection import project_graph
 from .fusion import validate_identity_rules, extracted_classes
 from .fusion_models import FusionRequest, IdentityRule, IdentityRulesQuery, IdentityRulesSave
 from .fusion_service import FusionService
@@ -59,8 +58,7 @@ def create_fusion_routes(get_extraction_service):
     async def graph(review_id:str,request:FusionRequest):
         if request.expected_snapshot_id is None:
             raise HTTPException(422,"Preview the fusion snapshot before opening the graph")
-        result=await build(review_id,request,"preview")
-        return await run_in_threadpool(project_graph,result)
+        return await build(review_id,request,"graph")
 
     @router.post("/reviews/{review_id}/export")
     async def export(review_id:str,request:FusionRequest,format:Literal["json","native","ttl"]=Query("json")):
@@ -141,8 +139,7 @@ def create_fusion_routes(get_extraction_service):
             session = await svc.reviews.call("get", review_id)
             saved = await svc.call("get_identity_rules", [(s["ontology_id"], s["version"]) for s in session["scope"]])
             req = FusionRequest(identity_rules=[IdentityRule.model_validate(r) for r in saved], allow_partial=True)
-            result = await FusionService(svc).build(review_id, req, "preview")
-            return await run_in_threadpool(project_graph, result)
+            return await FusionService(svc).build(review_id, req, "graph")
         except (ReviewNotFound,DocumentNotFound,OntologyNotFound) as exc:
             raise HTTPException(404,str(exc)) from exc
         except (ReviewConflict,DocumentNotReady) as exc:

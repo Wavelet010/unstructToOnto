@@ -30,6 +30,11 @@ def export_property_key(uri, class_uri, definition=None):
     return key
 
 
+def property_definitions(schemas):
+    return {(schema["ontology_id"], schema["version"], definition["uri"]): definition
+            for schema in schemas for definition in schema["datatype_properties"].values()}
+
+
 def unique(items):
     return list(dict.fromkeys(items))
 
@@ -56,8 +61,7 @@ def to_lightrag_candidates(result, chunks, workspace, created_at, schemas=()):
     property IRIs, units, offsets and provenance in rawAttributes. Never invent
     confidence or use a class definition as an extracted description.
     """
-    definitions = {(schema["ontology_id"], schema["version"], definition["uri"]): definition
-                   for schema in schemas for definition in schema["datatype_properties"].values()}
+    definitions = property_definitions(schemas)
     chunk_map = {c["chunkId"]: c for c in chunks}
     source_map = {s["attempt_id"]: s for s in result["sources"]}
     schema_warnings = result.get("schema_warnings", {})

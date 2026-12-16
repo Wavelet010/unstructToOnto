@@ -47,6 +47,7 @@ def test_export_names_all_paths_and_full_uri_preservation(two_chunks):
         ex:Device_other a owl:DatatypeProperty ; rdfs:domain ex:Device ; rdfs:range xsd:string ; onto:propertyKey "actualKey" .
         ex:event_tactical_content a owl:DatatypeProperty ; rdfs:domain ex:Device ; rdfs:range xsd:string .
     """
+    ttl += 'ex:Device_other rdfs:label "Temperature"@en, "实际温度"@zh-CN .'.encode()
     cases = [
         ("urn:ontology:property:eventid", "eventid", "123", "编号123"),
         (URI+"Device_eventid", "eventid", "123", "编号123"),
@@ -98,6 +99,19 @@ def test_export_names_all_paths_and_full_uri_preservation(two_chunks):
             assert len({a["sourceAssertionId"] for a in assertions}) == len(cases)
             assert {(a["rawAttributes"]["propertyUri"], next(iter(a["properties"])), next(iter(a["properties"].values())), a["evidenceQuote"])
                     for a in assertions} == {(uri,key,value,evidence) for uri,key,value,evidence in cases}
+        result=ok(client.post(url(session,"/fusion"),json=body))
+        assert all("property_key" not in a for e in result["entities"] for a in e["attributes"])
+        graphs = [
+            ok(client.post(url(session,"/graph"),json={**body,"expected_snapshot_id":result["snapshot_id"]})),
+            ok(client.post(url(session,"/graph-latest"))),
+            ok(client.post("/ontology/graph-sources/global/graph")),
+        ]
+        for graph in graphs:
+            attrs = [a for n in graph["nodes"] for a in n["properties"]["attributes"]]
+            assert len(attrs) == len(cases)
+            assert {(a["uri"],a["property_key"], v["value"],e["quote"])
+                    for a in attrs for v in a["values"] for e in v["evidence"]} == set(cases)
+            assert next(a for a in attrs if a["property_key"]=="actualKey")["display_name"]=="实际温度"
         assert llm.await_count == before
 
 

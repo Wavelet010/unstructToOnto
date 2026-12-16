@@ -2,6 +2,7 @@
 from starlette.concurrency import run_in_threadpool
 from .fusion import assemble, select_result_classes
 from .fusion_rdf import to_turtle
+from .graph_projection import project_graph
 from .lightrag_export import evidence_row, to_lightrag_candidates
 from .review_registry import ReviewConflict, canonical
 from .extraction_registry import decision_key
@@ -41,6 +42,8 @@ class FusionService:
             raise ReviewConflict("Fusion preview changed; refresh before downloading")
         if format == "preview":
             output = result
+        elif format == "graph":
+            output = await run_in_threadpool(project_graph,result,schemas)
         elif format == "ttl":
             output = await run_in_threadpool(to_turtle,result,schemas)
         elif format == "json":

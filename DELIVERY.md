@@ -520,3 +520,9 @@ P1 未新增任何独立数据库、消息队列或重复解析/图谱渲染代�
 - 原始 IRI 仍在 `rawAttributes.propertyUri`，本体、原生抽取记录、RDF、证据及不同来源的属性断言不变。导出共用转换器，覆盖选择导出、单文档全量和全局全量。升级自动从历史 TTL 刷新派生 schema，版本哈希不变，无需重新抽取；已下载的旧 JSON 需重新导出。
 - 单文档 JSON 文件名为源文档名称（替换原扩展名），TTL 同样保留文档名称并使用 .ttl；全局文件名为 lightragYYYYMMDD.json（WebUI 传浏览器本地导出日期，直接 API 使用服务端日期）。UTF-8 Content-Disposition 同时支持直接 API 下载与两处 WebUI 下载，跨域暴露该响应头。
 - 新增回归覆盖 URN、类名前缀与组合前缀、显式属性键、普通下划线、同名断言不覆盖、旧 schema 的抽取结果升级后无需重新抽取、单文档与全局 2.0 接收契约、中文文件名和日期。前端在 LightRAG 47f67ae9 源码归档上应用至补丁 0027，TypeScript 类型检查及 Vite 编译通过；未在远端无法获取的固定 gitlink cfb52d20 或实际 ontology-platform 部署中执行端到端测试。
+
+## M8 / 知识图谱节点抽取属性详情
+
+- 补丁 0028 扩展原生 LightRAG `components/graph/PropertiesView.tsx`，复用原 `GraphControl.clickNode`、Zustand `selectedNode`、`RawGraph.getNode` 及关系详情，不新增图谱存储、接口或交互框架。新建的 `OntologyNodeAttributes.tsx` 仅补足原组件缺失的结构化抽取属性渲染：名称/业务键、全部实际值（包括 0、false、多值）、单位、可展开的原文证据及文本块；空节点明确显示无属性。点击后面板固定，移开鼠标不丢失详情；可关闭，长内容可滚动。原始技术元数据折叠保留，普通原生图谱的属性编辑和关系跳转仍沿用原代码。
+- `FusionService.build(...,"graph")` 在现有冻结本体范围和快照一致性验证中调用 `project_graph`；复用上一轮导出业务键映射并从冻结 schema 补充显示名（有中文标签优先），不改原始属性 URI、值、证据、原生 JSON 或 LightRAG 2.0 导出。指定快照、最新单文档及全局图谱均走同一投影；保留原有 review 级 ID 隔离及文档独立值。
+- 验证：后端全量 215 个测试通过，追加真实归档 PropertiesView 补丁链测试 1 个单独通过（合计 216）；WebUI Bun 属性渲染测试 2 个通过，TypeScript 检查和 Vite 构建成功（47f67ae9 归档应用到 0028）。使用临时测试夹具加载真实 GraphViewer/Sigma 组件，在无头 Chromium 中实际点击节点，验证多值、单位、展开证据、移开鼠标后保持详情、关闭详情；未改入生产测试假页面。固定 gitlink cfb52d20 仍不可检出，未在真实用户文档、LLM 或离线容器上验收。

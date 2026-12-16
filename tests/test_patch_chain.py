@@ -231,3 +231,31 @@ def test_real_review_ui_patch_chain(tmp_path):
     assert "a.download=" not in fusion
     assert "filename*=UTF-8" in content or "filename\\*=UTF-8" in content
     assert "global/export?export_date=" in content and '"Content-Disposition"' in content
+
+
+def test_graph_attribute_ui_patch_applies_to_original_properties_view(tmp_path):
+    """Verify both PropertiesView patches against the checked-in upstream source."""
+    from zipfile import ZipFile
+    root=SCRIPT.parents[1]
+    archive=root/"lightrag-edp-47f67ae9dd9c20542e4fb772cf8779b953c25c3a.zip"
+    repo=tmp_path/"graph-ui"
+    repo.mkdir()
+    git(repo,"init","-q")
+    view="fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx"
+    path=repo/view
+    path.parent.mkdir(parents=True)
+    with ZipFile(archive) as z:
+        path.write_bytes(z.read(archive.stem+"/"+view))
+    original=(root/"patches"/"0009-ontology-graph.patch").read_text(encoding="utf-8")
+    blocks=["diff --git "+s for s in original.split("diff --git ")[1:]]
+    part=tmp_path/"original-graph-view.patch"
+    part.write_text("".join(b for b in blocks if view in b.splitlines()[0]),encoding="utf-8")
+    git(repo,"apply",str(part))
+    patch=root/"patches"/"0028-node-extracted-properties.patch"
+    git(repo,"apply","--check",str(patch))
+    git(repo,"apply",str(patch))
+    contents=path.read_text(encoding="utf-8")
+    assert "<OntologyNodeAttributes attributes={attributes} />" in contents
+    assert "if (!readOnly && focusedNode)" in contents and "else if (selectedNode)" in contents
+    assert "(readOnly && name === 'attributes')" in contents
+    assert (path.parent/"OntologyNodeAttributes.test.tsx").exists()
