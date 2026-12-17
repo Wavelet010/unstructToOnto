@@ -90,19 +90,19 @@ sh ./stop.sh
 
 ## 5. 安全提示
 
-服务默认监听 `0.0.0.0`，局域网其他机器可以访问。若网络并非完全可信，请在 `config.env` 中配置 `LIGHTRAG_API_KEY`，或同时配置 `AUTH_ACCOUNTS` 与 `TOKEN_SECRET`。
+服务默认监听 `0.0.0.0`，局域网其他机器可以访问。本集成版本为无账号密码、无服务访问密钥模式，只在受信局域网或本机部署。模型接口的密钥不受影响。
 
 镜像标识：`unstruct-to-onto:b16ac4e-amd64`。
 
 ## 6. 与 ontology-platform 分机部署（可选）
 
-使用本集成分支构建的镜像，并将原生 API 前缀配置为：
+使用本集成分支重新构建的镜像。可将原生 API 前缀配置为（用于 Swagger 等资源；WebUI 前缀由本体平台代理自动注入）：
 
 ```env
 LIGHTRAG_API_PREFIX=/api/v1/knowledge-import/remote
 ```
 
-本体平台配置 `ONTO_EXTRACTION_URL=http://server-b:9623`。无需额外项目绑定、发现接口或认证；已有的 LightRAG 原生鉴权配置仍然生效。如果原本启用了 API Key，可在本体平台配置对应的可选转发密钥。
+本体平台配置 `ONTO_EXTRACTION_URL=http://server-b:9623`。无需额外项目绑定、发现接口、账号密码或服务访问密钥；旧 `AUTH_ACCOUNTS` 与 `LIGHTRAG_API_KEY` 不再启用访问鉴权。不要使用旧 WebUI 构建产物：构建机须先应用补丁并用 `bash scripts/build-webui.sh`（已有依赖可加 `--skip-install`）重新编译原 WebUI，再执行镜像打包。
 
 原 WebUI、Swagger、文档图片（`/assets`）及其他原生接口均使用配置前缀。原版文档操作、任务、图谱、导出保持不变。交接接口 `POST /ontology/integration/reviews/{review_id}/export` 复用保存的身份规则、原版导出数据和 Content-Disposition 文件名，全局使用 PR #3 原接口。不直接写入接收端数据库。
 

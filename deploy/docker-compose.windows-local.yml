@@ -18,6 +18,9 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
+      # Open extraction service; do not inherit old LightRAG credentials.
+      AUTH_ACCOUNTS: ""
+      LIGHTRAG_API_KEY: ""
       HOST: 0.0.0.0
       PORT: 9621
       WORKING_DIR: /app/data/rag_storage

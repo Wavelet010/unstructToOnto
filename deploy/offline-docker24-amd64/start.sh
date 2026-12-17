@@ -64,6 +64,8 @@ docker run -d \
     --pull never \
     --add-host host.docker.internal:host-gateway \
     --env-file "$CONFIG_FILE" \
+    -e AUTH_ACCOUNTS= \
+    -e LIGHTRAG_API_KEY= \
     -e HOST=0.0.0.0 \
     -e PORT=9621 \
     -e WORKING_DIR=/app/data/rag_storage \
