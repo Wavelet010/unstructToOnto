@@ -76,6 +76,19 @@ def create_fusion_routes(get_extraction_service):
         return Response(content,media_type="text/turtle" if format=="ttl" else "application/json",
                         headers=download_headers(filename))
 
+    @router.post("/integration/reviews/{review_id}/export")
+    async def integration_export(review_id: str, allow_partial: bool = Query(False)):
+        """Reuse saved identity rules and the same version-checked 2.0 exporter."""
+        svc = get_extraction_service()
+        try:
+            session = await svc.reviews.call("get", review_id)
+            saved = await svc.call("get_identity_rules", [(s["ontology_id"], s["version"]) for s in session["scope"]])
+        except ReviewNotFound as exc:
+            raise HTTPException(404, str(exc)) from exc
+        req = FusionRequest(identity_rules=[IdentityRule.model_validate(r) for r in saved],
+                            allow_partial=allow_partial)
+        return await export(review_id, req, "json")
+
     @router.post("/fusion/identity-rules/query")
     async def query_identity_rules(request:IdentityRulesQuery):
         svc = get_extraction_service()

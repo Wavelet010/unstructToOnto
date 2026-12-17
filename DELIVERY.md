@@ -1,5 +1,21 @@
 # 阶段交付记录
 
+## 2026-12-16 取消知识导入 LightRAG 登录
+
+- 新增补丁 0030，保留上游原工作台，移除 `lightrag_webui/src/features/LoginPage.tsx` 和账号密码请求；`AppRouter` 不再以认证状态阻止进入工作台，旧 #/login 直接转主页。状态请求失败不再被误判为开启鉴权，API 返回错误不再跳转登录。原有访问令牌仅作旧客户端兼容，不限制访问。
+- `lightrag/api/config.py` 不使用旧账号和服务访问密钥配置；`lightrag_server.py` 的 /auth-status 返回开放状态，旧 /login 不收表单、不校验用户，仅返回同一开放状态；`utils_api.py` 开放模式直接放行，不在 Swagger 注册密码认证方案，浏览器遗留旧 token 也不阻塞。Windows Compose 和离线启动脚本覆盖旧服务账号、访问密钥；LLM 与 Embedding 接口认证不变。只在受信网络运行。
+- 实际读取固定 47f67ae9 源码，重放所有涉及改动文件的已有补丁，再检查并应用 0030；Python 语法检查及 `tests/test_open_extraction_service.py` 4 项隔离契约通过（原生函数 AST 隔离执行，真实 FastAPI HTTP，不加载模型）。未构建完整 WebUI 或镜像，未实测 Windows/离线机；在构建机使用固定基线、运行 `bash scripts/build-webui.sh` 后重建镜像。没有修改子模块 gitlink、存储、抽取或导出逻辑。
+
+## 分机集成修正：原版页面与透明交接
+
+- 以 PR #3 原界面为基线，不重写文档、分块、预设、抽取、图谱和导出。补丁 0029 仅修正 `lightrag/api/lightrag_server.py` 的 Swagger OpenAPI、静态脚本/样式和 OAuth 路径，以及 `lightrag_webui/src/components/retrieval/ChatMessage.tsx` 的原生 `/assets/` 文档图片路径前缀。独立运行时空前缀仍保持原行为。
+- 删除之前新增的项目/版本发现接口及绑定配置；接入只使用原生 LIGHTRAG_API_PREFIX，原 combined_auth 不变。原单文档和全局导出响应及 Content-Disposition 命名直接复用。
+- 基于 GitHub 读取的固定 47f67ae9 源码，0029 `git apply --check`、实际 Swagger 空前缀和代理前缀 HTTP 契约测试及 Python 语法检查通过。未重新构建完整 WebUI 或 Docker；完整套件及真实双机模型、图片展示尚待验收。未修改 Git 子模块或原业务抽取逻辑。
+
+## ontology-platform 分机集成（基于 PR #3）
+
+新增受原 combined_auth 保护的版本/项目/前缀发现接口和复用 FusionService、保存身份规则的直接导出入口；保留原生 WebUI、图谱源及文档操作。部署使用原生 LIGHTRAG_API_PREFIX，不引入新的前端组件、任务队列或存储。服务端配置见 deploy/offline-docker24-amd64/README.md。当前没有完成双机真实模型、浏览器和离线镜像构建验证。
+
 ## 2026-12-12 PR #1 本地部署完成（新镜像、Ollama 联通与运行态页面验收）
 
 - **镜像与容器**：宿主 PowerShell 成功执行 `deploy/windows-local.ps1`，基于当前工作树完成 `Dockerfile.windows-local` 全部 17 个构建步骤；离线依赖导入检查（FastAPI、FAISS、NumPy、PyParsing、RDFLib 7.6.0、LightRAG 与适配层）通过。生成镜像 `unstruct-to-onto:windows-local`（manifest list `sha256:5a1228dbbda4481811bf567633e3110b9fe381cca9d9f1c8a6203351fa5d8387`），新容器 `deploy-lightrag-1` / `7e186d6a89db` 已替换旧容器并保持 `9623:9621` 映射。
