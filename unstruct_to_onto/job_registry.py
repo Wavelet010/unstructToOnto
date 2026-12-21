@@ -47,6 +47,8 @@ class JobRegistry:
         self.reviews._current_scope(db,session)
         if db.execute("SELECT 1 FROM review_jobs WHERE review_id=? AND state IN ('queued','running','cancel_requested')",(review_id,)).fetchone():
             raise ReviewConflict("A document job is already active")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'extraction_attempts\'").fetchone() and db.execute("SELECT 1 FROM extraction_attempts WHERE review_id=? AND state=\'running\'",(review_id,)).fetchone():
+            raise ReviewConflict("Individual chunk extraction is active; finish or abandon before starting a document job")
         job_id = uuid.uuid4().hex
         progress = {"total":len(session["chunk_ids"]),"scanned":0,"matched":0,
                     "auto_confirmed":0,"extracted":0,"skipped":0,"reused":0,"failed":0}

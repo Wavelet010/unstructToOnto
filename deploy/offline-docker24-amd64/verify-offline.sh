@@ -2,7 +2,7 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-IMAGE_REF="unstruct-to-onto:b16ac4e-amd64"
+IMAGE_REF="unstruct-to-onto:23b1d3f-amd64"
 IMAGE_ARCHIVE="$SCRIPT_DIR/image.tar.gz"
 VERIFY_CONTAINER="unstruct-to-onto-offline-verify-$$"
 STARTUP_WAIT_SECONDS="${STARTUP_WAIT_SECONDS:-180}"

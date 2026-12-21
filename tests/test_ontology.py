@@ -45,7 +45,7 @@ def test_parse_real_tg_parser():
 ])
 def test_unsupported_axioms_are_visible_and_block_matching(extra, problem):
     _, schema = parse_ttl("devices", TTL + extra)
-    assert not schema["matchable"]
+    assert schema["matchable"] == (problem == "OWL restrictions")
     assert any(problem in issue for issue in schema["issues"])
 
 
@@ -53,7 +53,7 @@ def test_ontology_platform_shared_domains_multiple_parents_and_equivalence():
     from unstruct_to_onto.profile_validation import SchemaConstraints
     _, schema = parse_ttl("platform", PLATFORM_TTL)
     assert schema["matchable"], schema["issues"]
-    assert schema["schema_semantics"] == "ontology-platform-v1"
+    assert schema["schema_semantics"] == "ontology-platform-v3"
     assert schema["datatype_properties"]["temperature"]["domain_uris"] == [
         "https://example.org/device#Device", "https://example.org/device#Zone"]
     assert schema["classes"]["Camera"]["parent_uris"] == [
@@ -104,9 +104,12 @@ def test_version_storage_and_deactivation(tmp_path):
 def test_registry_reparses_old_derived_schema(tmp_path):
     path = tmp_path / "registry.sqlite3"
     registry = OntologyRegistry(path)
-    saved = registry.put("platform", PLATFORM_TTL)
+    saved = registry.put("platform", PLATFORM_TTL + b"""
+    ex:temperature <http://platform.local/ontology/runtime#propertyKey> "temperatureCelsius" .
+    """)
     stale = dict(saved)
-    stale.pop("schema_semantics")
+    stale["schema_semantics"] = "ontology-platform-v2"
+    stale["datatype_properties"]["temperature"].pop("property_key")
     stale["matchable"] = False
     stale["issues"] = ["old scalar-domain parser"]
     with registry._connect() as db:
@@ -114,8 +117,10 @@ def test_registry_reparses_old_derived_schema(tmp_path):
                    (__import__("json").dumps(stale), "platform", saved["version"]))
     reopened = OntologyRegistry(path)
     refreshed = reopened.get("platform")
-    assert refreshed["schema_semantics"] == "ontology-platform-v1"
+    assert refreshed["schema_semantics"] == "ontology-platform-v3"
     assert refreshed["matchable"] and refreshed["issues"] == []
+    assert refreshed["version"] == saved["version"]
+    assert refreshed["datatype_properties"]["temperature"]["property_key"] == "temperatureCelsius"
 
 
 def test_invalid_upload_does_not_activate(tmp_path):
@@ -167,8 +172,13 @@ def client_for(rag):
     return client
 
 
-def upload(client, ontology_id="devices", raw=TTL):
-    response = client.post("/ontology/schemas", data={"ontology_id": ontology_id},
+def upload(client, ontology_id="devices", raw=TTL, *, ttl=None, expected=None):
+    if ttl is not None:
+        raw=ttl
+    data={"ontology_id":ontology_id}
+    if expected is not None:
+        data["expected_version"]=expected
+    response = client.post("/ontology/schemas", data=data,
                            files={"file": ("device.ttl", raw, "text/turtle")})
     assert response.status_code == 200, response.text
     return response.json()
@@ -250,7 +260,7 @@ def test_bad_scope_and_missing_chunk(rag):
         assert client.post("/ontology/documents/d1/chunks/c1/match",
                            json={"ontology_ids": ["unknown"]}).status_code == 404
         assert client.post("/ontology/documents/d1/chunks/c1/match",
-                           json={"ontology_ids": ["complex"]}).status_code == 422
+                           json={"ontology_ids": ["complex"]}).status_code == 200
 
 
 def test_restore_upstream_dataclasses_without_reparsing(tmp_path):
@@ -286,3 +296,28 @@ def test_registry_metadata_queries_do_not_load_original_ttl(tmp_path):
     assert reg.raw("devices")==TTL
     assert reg.list()[0]["version"]==saved["version"]
     assert reg.versions("devices")[0]["version"]==saved["version"]
+
+
+def test_prompt_annotations_survive_ttl_and_compact_view():
+    from unstruct_to_onto.extraction_prompt import compact_scope, schema_ids
+    _, schema = parse_ttl("devices", TTL + b"""
+ex:Device ex:extractionPrompt "Extract only explicitly named devices." .
+ex:temperature ex:unit "Celsius" ; rdfs:comment "Measured temperature" .
+ex:temperature ex:internalId "not model guidance" .
+""")
+    c = dict(schema["classes"]["Device"],
+             allowed_attributes=[schema["datatype_properties"]["temperature"]])
+    scope = {"ontology_id": "devices", "classes": [c], "relations": [], "ancestor_context": []}
+    view = compact_scope(scope, schema_ids({"selected_schema": [scope]})["devices"])
+    device = view["classes"]["Device"]
+    assert device["prompt_annotations"]["extractionPrompt"] == ["Extract only explicitly named devices."]
+    attr = device["allowed_attributes"][0]
+    assert attr["comment"] == "Measured temperature"
+    assert attr["prompt_annotations"] == {"unit": ["Celsius"]}
+    assert attr["datatypes"] == ["xsd:decimal"]
+
+
+def test_unsupported_characteristics_warn_without_blocking_named_schema():
+    _, schema = parse_ttl("devices", TTL + b"ex:locatedIn a owl:SymmetricProperty . ex:Device owl:disjointWith ex:Zone .")
+    assert schema["matchable"] and schema["warnings"]
+    assert schema["object_properties"]["locatedIn"]["domain_uris"]

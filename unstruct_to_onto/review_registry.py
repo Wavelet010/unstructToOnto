@@ -61,6 +61,11 @@ class ReviewRegistry:
                     FOREIGN KEY(review_id) REFERENCES review_sessions(review_id)
                 );
             """)
+            # Remove historical UI-only locks without changing revision or
+            # decision generation. Actual running-attempt fences still apply.
+            db.execute("""UPDATE review_chunks
+                SET record_json=json_set(record_json,'$.locked',json('false'))
+                WHERE json_extract(record_json,'$.locked')=1""")
 
     def _session(self, db, review_id):
         row = db.execute("SELECT * FROM review_sessions WHERE review_id=?", (review_id,)).fetchone()
@@ -87,7 +92,7 @@ class ReviewRegistry:
             return [{**json.loads(r["edit_json"]),"layout_revision":r["layout_revision"],
                      "created_at":r["created_at"]} for r in rows]
 
-    def replace_layout(self, review_id, expected_layout, expected_records, recipes, preview_hash):
+    def replace_layout(self, review_id, expected_layout, expected_records, recipes, preview_hash, *, insert_index=None, strategy=None):
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             session=self._session(db,review_id)
@@ -95,24 +100,24 @@ class ReviewRegistry:
             if session.get("layout_revision",0)!=expected_layout:
                 raise ReviewConflict("Chunk layout changed; reload")
             ids=[r["chunk_id"] for r in expected_records]
-            try:
-                start=session["chunk_ids"].index(ids[0])
-            except ValueError as exc:
-                raise ReviewConflict("Selected chunk was replaced; reload") from exc
+            if ids:
+                try:
+                    start=session["chunk_ids"].index(ids[0])
+                except ValueError as exc:
+                    raise ReviewConflict("Selected chunk was replaced; reload") from exc
+            else:
+                start=len(session["chunk_ids"]) if insert_index is None else insert_index
+                if not 0<=start<=len(session["chunk_ids"]):
+                    raise ReviewConflict("Invalid insertion index")
             if session["chunk_ids"][start:start+len(ids)]!=ids:
                 raise ReviewConflict("Select adjacent chunks in document order")
-            # SQLite transaction fences both job creation and attempt reservation.
-            for table,states in (("review_jobs",("queued","running","cancel_requested")),
-                                 ("extraction_attempts",("running",))):
-                if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
-                    marks=",".join("?" for _ in states)
-                    if db.execute(f"SELECT 1 FROM {table} WHERE review_id=? AND state IN ({marks}) LIMIT 1",
-                                  (review_id,*states)).fetchone():
-                        raise ReviewConflict("Finish/cancel the active job or extraction before editing chunks")
+            self._assert_idle(db,review_id)
+            if len(session["chunk_ids"])-len(ids)+len(recipes)<1:
+                raise ReviewConflict("Keep at least one chunk; add a new chunk first")
             for record in expected_records:
                 old=self._record(db,session,record["chunk_id"])
-                if old["revision"]!=record["revision"] or old["locked"]:
-                    raise ReviewConflict("Selected decision changed or is locked")
+                if old["revision"]!=record["revision"]:
+                    raise ReviewConflict("Selected decision changed")
             session.setdefault("native_chunk_ids",list(session["chunk_ids"]))
             new_ids=[]
             replacement_ids=[]
@@ -131,6 +136,8 @@ class ReviewRegistry:
                 replacement_ids.append(cid)
             session["chunk_ids"][start:start+len(ids)]=replacement_ids
             session["layout_revision"]=expected_layout+1
+            if strategy is not None:
+                session["chunk_strategy"]=strategy
             edit={"retired_chunk_ids":[cid for cid in ids if cid not in retained_ids],
                   "new_chunk_ids":new_ids,"retained_chunk_ids":retained_ids,
                   "replacement_chunk_ids":replacement_ids,"preview_hash":preview_hash,
@@ -142,20 +149,81 @@ class ReviewRegistry:
             return {**edit,"layout_revision":session["layout_revision"],"total":len(session["chunk_ids"]),
                     "offset":start}
 
+    def _assert_idle(self,db,review_id):
+        # SQLite transaction fences both job creation and attempt reservation.
+        for table,states in (("review_jobs",("queued","running","cancel_requested")),
+                             ("extraction_attempts",("running",))):
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                marks=",".join("?" for _ in states)
+                if db.execute(f"SELECT 1 FROM {table} WHERE review_id=? AND state IN ({marks}) LIMIT 1",
+                              (review_id,*states)).fetchone():
+                    raise ReviewConflict("Finish/cancel the active job or extraction before editing chunks")
+
+    def update_strategy(self,review_id,request):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            session=self._session(db,review_id)
+            self._current_scope(db,session)
+            self._assert_idle(db,review_id)
+            if (session.get("layout_revision",0)!=request.expected_layout_revision or
+                    session.get("strategy_revision",0)!=request.expected_strategy_revision):
+                raise ReviewConflict("Layout or strategy changed; reload")
+            config={**session["config"],**request.model_dump(mode="json",exclude={"expected_layout_revision","expected_strategy_revision"})}
+            if config.get("fixed_profile"):
+                self._active_profile(db, session, config["fixed_profile"])
+            if config==session["config"]:
+                return session
+            for cid in session["chunk_ids"]:
+                old=self._record(db,session,cid)
+                rec=blank(cid)
+                rec.update(revision=old["revision"]+1,decision_generation=old.get("decision_generation",0)+1,
+                           source_fingerprint=old["source_fingerprint"])
+                db.execute("""INSERT INTO review_chunks(review_id,chunk_id,revision,record_json) VALUES (?,?,?,?)
+                    ON CONFLICT(review_id,chunk_id) DO UPDATE SET revision=excluded.revision,record_json=excluded.record_json""",
+                    (review_id,cid,rec["revision"],canonical(rec)))
+            session["config"]=config
+            session["strategy_revision"]=session.get("strategy_revision",0)+1
+            db.execute("UPDATE review_sessions SET session_json=? WHERE review_id=?",
+                       (canonical({k:v for k,v in session.items() if k!="created_at"}),review_id))
+            return session
+
     def _current_scope(self, db, session):
         for s in session["scope"]:
-            current = db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
-                                 (s["ontology_id"],)).fetchone()
-            if current is None or current["version"] != s["version"]:
-                raise ReviewConflict("Ontology scope changed; create a new review")
+            stored = db.execute("SELECT 1 FROM ontology_versions WHERE ontology_id=? AND version=?",
+                                (s["ontology_id"], s["version"])).fetchone()
+            if stored is None:
+                raise ReviewConflict("Frozen ontology version is missing")
+
+    def frozen_scope(self, session, include_profiles=False):
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN")
+            self._current_scope(db, session)
+            schemas = [self.ontologies._view(self.ontologies._record(db, s["ontology_id"], s["version"]))
+                       for s in session["scope"]]
+            return schemas, self._scope_profiles(db, session) if include_profiles else []
+
+    def _scope_profiles(self, db, session):
+        allowed = {s["ontology_id"]: s["version"] for s in session["scope"]}
+        rows = db.execute("""SELECT v.* FROM profile_versions v JOIN profile_active a
+                             USING(profile_id,version) ORDER BY profile_id""").fetchall()
+        profiles = []
+        for row in rows:
+            profile = self.profiles._view(db, row)
+            if all(allowed.get(s["ontology_id"]) == s["version"] for s in profile["config"]["ontologies"]):
+                profiles.append({**profile, "eligible": True})
+        return profiles
 
     def _active_profile(self, db, session, ref):
         row = db.execute("SELECT version FROM profile_active WHERE profile_id=?", (ref["profile_id"],)).fetchone()
-        if row is None or row["version"] != ref["version"]:
+        historical = any(
+            (current := db.execute("SELECT version FROM ontology_active WHERE ontology_id=?",
+                                  (s["ontology_id"],)).fetchone()) is None or
+            current["version"] != s["version"] for s in session["scope"])
+        if (row is None or row["version"] != ref["version"]) and not historical:
             raise ReviewConflict("Profile revision is no longer active")
         profile = self.profiles._view(db, self.profiles._record(db, ref["profile_id"], ref["version"]))
         allowed = {s["ontology_id"]: s["version"] for s in session["scope"]}
-        if not profile["eligible"] or any(allowed.get(s["ontology_id"]) != s["version"]
+        if any(allowed.get(s["ontology_id"]) != s["version"]
                                            for s in profile["config"]["ontologies"]):
             raise ReviewConflict("Profile is outside review scope")
         return profile
@@ -208,6 +276,9 @@ class ReviewRegistry:
             reset_to_pending = 0
             for cid in effective_ids:
                 old_rec = self._record(db, old_session, cid)
+                if config["mode"] in ("full","subset","profile_default"):
+                    reset_to_pending += 1
+                    continue  # New workflow inherits layout only, not prior decisions.
                 if old_rec["state"] == "skipped":
                     rec = blank(cid)
                     rec.update(state="skipped", source_fingerprint=old_rec.get("source_fingerprint"),
@@ -251,12 +322,44 @@ class ReviewRegistry:
                               (document_id,)).fetchall()
             return [{**json.loads(r["session_json"]), "created_at": r["created_at"]} for r in rows]
 
+    def document_ids(self):
+        """All documents with persisted review data, including unfinished ones."""
+        with self.ontologies._connect() as db:
+            return [r[0] for r in db.execute("SELECT DISTINCT document_id FROM review_sessions")]
+
+    def delete_document_data(self, document_id, *, graph_only=False, track_id=None):
+        """Delete persisted facts, or cascade all document-owned data after native deletion.
+
+        Preserve shared ontology/profile definitions and identity rules. In-flight
+        workers cannot recreate removed records: their writes require existing
+        review/attempt/job IDs. Graph-only deletion refuses active work.
+        """
+        with self.ontologies._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            ids = [r[0] for r in db.execute("SELECT review_id FROM review_sessions WHERE document_id=?", (document_id,))]
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if graph_only:
+                for rid in ids:
+                    self._assert_idle(db,rid)
+            if not graph_only and "ontology_uploads" in tables:
+                db.execute("DELETE FROM ontology_uploads WHERE document_id=? OR track_id=?", (document_id,track_id))
+            children = ("extraction_attempts",) if graph_only else ("extraction_attempts", "review_jobs", "review_layout_edits", "review_chunk_derivations", "review_chunks")
+            for table in children:
+                if table in tables:
+                    db.execute(f"DELETE FROM {table} WHERE review_id IN (SELECT review_id FROM review_sessions WHERE document_id=?)", (document_id,))
+            if not graph_only:
+                db.execute("DELETE FROM review_sessions WHERE document_id=?", (document_id,))
+            return {"document_id":document_id,"reviews":len(ids),"graph_only":graph_only}
+
     def _record(self, db, session, chunk_id):
         if chunk_id not in session["chunk_ids"]:
             raise ReviewNotFound(chunk_id)
         row = db.execute("SELECT record_json FROM review_chunks WHERE review_id=? AND chunk_id=?",
                          (session["review_id"], chunk_id)).fetchone()
-        return json.loads(row["record_json"]) if row else blank(chunk_id)
+        record = json.loads(row["record_json"]) if row else blank(chunk_id)
+        # Retired persistent user locks never block historical records.
+        record["locked"] = False
+        return record
 
     def records(self, review_id, chunk_ids, *, expected_layout=None):
         with self.ontologies._connect() as db:
@@ -304,16 +407,18 @@ class ReviewRegistry:
             self._current_scope(db, session)
             return self._active_profile(db, session, ref)
 
-    def save(self, review_id, updates, *, expected_profiles=None, require_profiles=()):
+    def save(self, review_id, updates, *, expected_profiles=None, require_profiles=(), require_idle=False):
         """Atomic optimistic write; all rows succeed or none do. Never replace a locked row."""
         with self.ontologies._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             session = self._session(db, review_id)
             self._current_scope(db, session)
+            if require_idle:
+                self._assert_idle(db,review_id)
             if expected_profiles is not None:
                 # Reuse M3 eligibility in the same transaction: detect additions,
                 # updates and deactivations between vector search and commit.
-                _, active = self.profiles._eligible_snapshot(db, [s["ontology_id"] for s in session["scope"]])
+                active = self._scope_profiles(db, session)
                 if refs(active) != expected_profiles:
                     raise ReviewConflict("Eligible profiles changed during matching; retry")
             for ref in require_profiles:
@@ -329,9 +434,8 @@ class ReviewRegistry:
                 old = self._record(db, session, cid)
                 if old["revision"] != expected:
                     raise ReviewConflict(f"Chunk {cid} changed; reload")
-                if old["locked"] and not unlock:
-                    raise ReviewConflict(f"Chunk {cid} is locked")
                 record = deepcopy(record)
+                record["locked"] = False
                 if not unlock:
                     self._validate_record_profile(db,record,profile_cache)
                 # Lock/unlock alone does not change facts. Once a decision or

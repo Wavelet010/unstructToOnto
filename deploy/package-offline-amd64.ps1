@@ -1,8 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$BaseImage = "lightrag-base:latest",
-    [string]$TargetImage = "unstruct-to-onto:b16ac4e-amd64",
-    [string]$BundleName = "unstruct-to-onto-b16ac4e-linux-amd64-offline-v2",
+    [string]$TargetImage = "unstruct-to-onto:23b1d3f-amd64",
+    [string]$BundleName = "unstruct-to-onto-23b1d3f-linux-amd64-offline-v2",
     [string]$OutputRoot = "",
     [switch]$SkipBuild
 )
@@ -187,7 +187,7 @@ $imageInfo = @(
     "image=$TargetImage"
     "image_id=$imageId"
     "platform=$platform"
-    "source_revision=b16ac4e5ffe41f1d1695aa73196fdd9f6c69056f"
+    "source_revision=23b1d3f3c9bf88642a31040ba829cd8d3ed3101b"
     "offline_network_none_verified=true"
     "archive_bytes=$archiveSize"
     "archive_sha256=$archiveHash"

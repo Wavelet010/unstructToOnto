@@ -1,0 +1,8 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+@@ -170,4 +170,3 @@
+     </details>
+-    <p className="text-xs text-muted-foreground">证据区间以解析后文本块为基准，不等于原文件页码或字节偏移。</p>
+   </section>
+ }

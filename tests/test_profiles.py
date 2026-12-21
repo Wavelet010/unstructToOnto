@@ -219,7 +219,7 @@ def test_inherited_domain_and_multiontology_scope(rag):
         save(client, cfg)
         preview = client.get("/ontology/profiles/inspection/preview").json()
         assert [a["uri"] for a in preview["selected_schema"][0]["ancestor_context"]] == [
-            URI+"Device", URI+"Zone"]
+            URI+"Device", URI+"Sensor"]
 
 
 def test_ontology_platform_shared_property_is_valid_for_each_direct_domain(rag):
@@ -234,7 +234,7 @@ def test_ontology_platform_shared_property_is_valid_for_each_direct_domain(rag):
         saved = save(client, cfg)
         assert saved["eligible"]
         assert client.post("/ontology/profiles/match", json={
-            "text": "camera", "ontology_ids": ["devices"]}).json()["eligible_count"] == 0
+            "text": "camera", "ontology_ids": ["devices"]}).json()["eligible_count"] == 1
 
 
 def test_datatype_lexical_validation():
@@ -270,7 +270,7 @@ def test_migrate_draft_reports_diff_and_keeps_valid_uris(rag):
     with client_for(rag) as client:
         v1=upload(client)["version"]
         cfg=config(v1)
-        v2=upload(client,ttl=SECOND,expected=v1)["version"]
+        v2=upload(client,ttl=TTL+b'\nex:Device rdfs:comment "Updated description" .',expected=v1)["version"]
         res=client.post("/ontology/profiles/migrate-draft",json=cfg)
         assert res.status_code==200,res.text
         body=res.json()
@@ -278,3 +278,21 @@ def test_migrate_draft_reports_diff_and_keeps_valid_uris(rag):
         assert body["report"]["upgraded"][0]["old_version"]==v1
         assert body["report"]["upgraded"][0]["new_version"]==v2
         assert client.get("/ontology/profiles").json()==[]
+
+
+def test_more_than_128_eligible_presets_are_ranked(rag):
+    pytest.importorskip("faiss")
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        cfg=config(v)
+        cfg["examples"]=[]
+        for i in range(129):
+            save(client,cfg,profile_id=f"preset-{i:03d}")
+        from test_reviews import start, url, items, ok
+        # The default rag fixture has one prepared chunk.
+        status=rag.doc_status.get_by_id.return_value
+        cid=status["chunks_list"][0]
+        s=start(client,mode="profile_default",profile_top_k=3)
+        result=ok(client.post(url(s,"/match"),json={"chunks":items((cid,0))}))[0]
+        assert result["candidates"]["profiles"]["eligible_count"]==129
+        assert len(result["candidates"]["profiles"]["candidates"])==3

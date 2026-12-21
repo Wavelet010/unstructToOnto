@@ -103,7 +103,39 @@ def test_cross_chunk_merge_export_and_provenance(two_chunks):
         body={"identity_rules":rules,"expected_snapshot_id":result["snapshot_id"]}
         response=client.post(url(s,"/export"),json=body)
         assert response.status_code==200,response.text
-        assert response.json()==result
+        exported = response.json()
+        from lightrag_import_contract import ImportPayload
+        validated = ImportPayload.model_validate(exported)
+        assert len(validated.entities) == 2
+        assert len(validated.relations) == 3
+        assert len(validated.evidence) == 2
+        assert "a.json" in response.headers["content-disposition"]
+        assert exported["schemaVersion"] == "2.0"
+        assert exported["source"]["system"] == "lightrag-edp"
+        assert exported["source"]["format"] == "LIGHTRAG_ONTOLOGY_CANDIDATES_JSON"
+        assert exported["ontology"] is None
+        assert exported["rawAttributes"]["complete"]
+        assert exported["rawAttributes"]["nativeSnapshotId"] == result["snapshot_id"]
+        assert {x["sourceEntityId"] for x in exported["entities"]} == {x["id"] for x in result["entities"]}
+        candidate = next(x for x in exported["entities"] if x["sourceEntityId"] == device["id"])
+        assert candidate["sourceType"] == "device"
+        assert candidate["ontologyClassUri"] == URI+"Device"
+        claims = candidate["assertions"]
+        assert {x["properties"]["temperature"] for x in claims if "temperature" in x["properties"]} == {31.5, 32.5}
+        assert len([x for x in claims if "deviceId" in x["properties"]]) == 2
+        assert all(x["confidence"] is None for x in claims)
+        assert {x["chunkId"]: x["content"] for x in exported["evidence"]} == {"c1": A, "c2": B}
+        assert len(exported["relations"]) == 3
+        assert len({x["sourceRelationId"] for x in exported["relations"]}) == 3
+        assert all(x["sourceEntityId"] == device["id"] for x in exported["relations"])
+        ids = {x["sourceEntityId"] for x in exported["entities"]}
+        chunks = {x["chunkId"]: x["content"] for x in exported["evidence"]}
+        for x in [*exported["relations"], *claims]:
+            assert set(x["sourceChunkIds"]) <= set(chunks)
+            assert all(x["evidenceQuote"] in chunks[c] for c in x["sourceChunkIds"])
+        assert all(x["targetEntityId"] in ids for x in exported["relations"])
+        assert client.post(url(s,"/export"),json=body).json() == exported
+        assert client.post(url(s,"/export?format=native"),json=body).json() == result
         assert "attachment" in response.headers["content-disposition"]
         ttl=client.post(url(s,"/export?format=ttl"),json=body)
         assert ttl.status_code==200,ttl.text
@@ -219,7 +251,8 @@ def test_source_changes_and_active_ontology_changes_block(two_chunks):
         response=client.post("/ontology/schemas",data={"ontology_id":"devices","expected_version":v},
             files={"file":("new.ttl",SECOND,"text/turtle")})
         assert response.status_code==200
-        preview(client,s,rules,409)
+        assert preview(client,s,rules)["complete"]
+        assert client.post(url(s,"/export"),json={"identity_rules":rules}).status_code==200
 
 
 def test_change_during_export_detected(two_chunks,monkeypatch):
@@ -323,6 +356,16 @@ def test_graph_projection_api_preserves_predicates_and_evidence(two_chunks):
         assert graph["snapshot_id"]==result["snapshot_id"] and not graph["is_truncated"]
         assert {n["id"] for n in graph["nodes"]}=={e["id"] for e in result["entities"]}
         assert len(graph["edges"])==2
+        # Structured graph attributes preserve every extracted value, unit,
+        # original URI and evidence, with additional display metadata only.
+        for node in graph["nodes"]:
+            entity=next(e for e in result["entities"] if e["id"]==node["id"])
+            attrs=node["properties"]["attributes"]
+            assert [{k:v for k,v in a.items() if k not in ("property_key","display_name")} for a in attrs]==entity["attributes"]
+        device=next(n for n in graph["nodes"] if n["properties"]["class_uri"]==URI+"Device")
+        temp=next(a for a in device["properties"]["attributes"] if a["property_key"]=="temperature")
+        assert {v["value"] for v in temp["values"]}=={31.5,32.5}
+        assert all(v["unit"]=="℃" and v["evidence"] for v in temp["values"])
         for edge in graph["edges"]:
             r=next(r for r in result["relations"] if r["id"]==edge["id"])
             assert (edge["source"],edge["type"],edge["target"])==(r["source"],r["uri"],r["target"])
@@ -349,9 +392,10 @@ def test_graph_projection_preserves_self_loops_and_reverse_edges():
 
 def test_persisted_identity_rules_and_graph_latest(two_chunks):
     rag,data=two_chunks
-    mock_model(rag)
+    llm=mock_model(rag)
     with client_for(rag) as client:
-        s,v,rules=ready_review(client,rag,data)
+        s,v,rules=prepare(client,rag,data)
+        run_two(client,s,llm)
         ok(client.put("/ontology/fusion/identity-rules",json={"ontology_id":"devices","version":v,"rules":rules}))
         queried=ok(client.post("/ontology/fusion/identity-rules/query",json={"scopes":[{"ontology_id":"devices","version":v}]}))
         assert queried==rules
@@ -360,3 +404,155 @@ def test_persisted_identity_rules_and_graph_latest(two_chunks):
         graph=ok(client.post(url(s,"/graph-latest")))
         assert graph["directed"] and graph["multi"] and graph["read_only"]
         assert graph["review_id"]==s["review_id"]
+
+
+def test_partial_export_explicit_and_provenance(two_chunks):
+    rag, data = two_chunks
+    llm = mock_model(rag)
+    with client_for(rag) as client:
+        s, _, rules = prepare(client, rag, data)
+        llm.return_value = encode(records("摄像机 D-001", 31.5)[:-1])
+        attempt = extract(client, s, ("c1", 2))[0]
+        assert attempt["state"] == "succeeded" and not attempt["result"]["complete"]
+        preview(client, s, rules, 409)
+        result = preview(client, s, rules, allow_partial=True)
+        assert not result["complete"]
+        assert result["coverage"]["partial_chunks"] == 1
+        assert result["coverage"]["missing_chunks"] == 1
+        assert len(result["entities"]) == 2
+        assert result["extraction_diagnostics"]
+        body = {"identity_rules": rules, "allow_partial": True, "expected_snapshot_id": result["snapshot_id"]}
+        exchange = ok(client.post(url(s, "/export"), json=body))
+        from lightrag_import_contract import ImportPayload
+        ImportPayload.model_validate(exchange)
+        assert exchange["schemaVersion"] == "2.0"
+        assert exchange["rawAttributes"]["complete"] is False
+        assert exchange["rawAttributes"]["coverage"]["missing_chunks"] == 1
+        assert exchange["rawAttributes"]["extractionDiagnostics"]
+        assert [e["chunkId"] for e in exchange["evidence"]] == ["c1"]
+        assert ok(client.post(url(s, "/export?format=native"), json=body)) == result
+        ttl = client.post(url(s, "/export?format=ttl"), json=body)
+        assert ttl.status_code == 200
+        assert list(Graph().parse(data=ttl.text, format="turtle").objects(None, URIRef("urn:unstruct:vocab:complete"))) == [Literal(False)]
+        llm.return_value = encode(records("摄像机 D-001", 31.5))
+        retry = extract(client, s, ("c1", 2))[0]
+        assert retry["attempt_id"] != attempt["attempt_id"] and retry["result"].get("complete", True)
+
+
+def test_partial_review_available_in_graph_catalog(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data)
+        llm.return_value=encode(records("摄像机 D-001",31.5)[:-1])
+        extract(client,s,("c1",2))
+        reviews=ok(client.get("/ontology/completed-reviews"))
+        assert reviews[0]["review_id"]==s["review_id"] and not reviews[0]["complete"]
+        assert reviews[0]["current_partial"]==1
+        graph=ok(client.post(url(s,"/graph-latest")))
+        assert not graph["complete"] and graph["nodes"]
+
+
+def test_skip_without_attempt_counts_as_complete_snapshot(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data,skip=True)
+        llm.return_value=encode(records("摄像机 D-001",31.5))
+        extract(client,s,("c1",2))
+        assert ok(client.get(url(s,"/extraction-status")))["current_complete"]==2
+        assert ok(client.get("/ontology/completed-reviews"))[0]["complete"]
+        assert preview(client,s,rules)["complete"]
+
+
+def test_unparseable_date_retained_as_string_across_exports(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    text="3月7日10时45分"
+    data["c1"]["content"]="设备 D-001 于"+text+"记录。"
+    with client_for(rag) as client:
+        v=upload(client,raw=TTL+b"ex:observedAt a owl:DatatypeProperty ; rdfs:domain ex:Device ; rdfs:range xsd:dateTime .")["version"]
+        s=start(client)
+        selection=[{"ontology_id":"devices","version":v,"classes":[{"uri":URI+"Device","attributes":[URI+"observedAt"]}],"relations":[]}]
+        action(client,s,"c1",0,"custom",selections=selection)
+        action(client,s,"c1",1,"confirm")
+        action(client,s,"c2",0,"skip")
+        entity={"type":"entity","ontology_id":"devices","id":"d","entity":"D-001","entity_type":"Device","evidence":"设备 D-001"}
+        attr={"type":"attribute","ontology_id":"devices","entity_id":"d","entity":"D-001","entity_type":"Device","attribute":"observedAt","value":text,"evidence":text}
+        llm.return_value=encode([entity,attr,{"type":"end"}])
+        out=extract(client,s,("c1",2))[0]
+        assert out["state"]=="succeeded",out
+        assert out["result"].get("complete",True)
+        value=out["result"]["entities"][0]["attributes"][0]
+        assert value["value"]==text and value["datatype_uri"]==str(XSD.string)
+        assert value["declared_datatype_uris"]==[str(XSD.dateTime)]
+        merged=preview(client,s)
+        body={"expected_snapshot_id":merged["snapshot_id"]}
+        exchange=ok(client.post(url(s,"/export"),json=body))
+        claim=next(a for e in exchange["entities"] for a in e["assertions"] if a["properties"])
+        assert claim["properties"]["observedAt"]==text and claim["schemaConforms"] is False
+        assert claim["rawAttributes"]["datatypeUri"]==str(XSD.string)
+        ttl=client.post(url(s,"/export?format=ttl"),json=body)
+        assert ttl.status_code==200,ttl.text
+        g=Graph().parse(data=ttl.text,format="turtle")
+        assert (None,RDF.object,Literal(text,datatype=XSD.string)) in g
+        assert not list(g.triples((None,URIRef(URI+"observedAt"),None)))
+        from unstruct_to_onto.extraction_result import normalize_literal
+        definition={"range_uris":[str(XSD.dateTime)]}
+        assert normalize_literal("2026年3月7日10时45分",definition)=="2026-03-07T10:45:00"
+
+
+def test_export_class_choices_and_filter_use_current_results(two_chunks):
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data,skip=True)
+        assert ok(client.get(url(s,"/extracted-classes")))==[]
+        llm.return_value=encode(records("摄像机 D-001",31.5))
+        extract(client,s,("c1",2))
+        choices=ok(client.get(url(s,"/extracted-classes")))
+        assert {(r["class_uri"],r["count"]) for r in choices}=={(URI+"Device",1),(URI+"Zone",1)}
+        chosen=[{"ontology_id":"devices","class_uri":URI+"Device"}]
+        result=preview(client,s,rules,selected_classes=chosen)
+        assert len(result["entities"])==1 and result["relations"]==[]
+        body={"identity_rules":rules,"selected_classes":chosen,"expected_snapshot_id":result["snapshot_id"]}
+        exchange=ok(client.post(url(s,"/export"),json=body))
+        assert len(exchange["entities"])==1 and exchange["relations"]==[]
+        assert exchange["rawAttributes"]["selectedClasses"]==chosen
+        ok(client.post(url(s,"/fusion"),json={"selected_classes":[{"ontology_id":"devices","class_uri":URI+"Missing"}]}),422)
+        llm.return_value=encode([records("摄像机 D-001",31.5)[0],{"type":"end"}])
+        extract(client,s,("c1",2),force=True)
+        assert [x["class_uri"] for x in ok(client.get(url(s,"/extracted-classes")))]==[URI+"Device"]
+        assert client.post(url(s,"/export"),json=body).status_code==409
+
+
+@pytest.mark.parametrize("complete", [False, True])
+def test_direct_full_export_without_preview_or_selection(two_chunks, complete):
+    from lightrag_import_contract import ImportPayload
+    rag,data=two_chunks
+    llm=mock_model(rag)
+    with client_for(rag) as client:
+        s,v,rules=prepare(client,rag,data)
+        llm.return_value=encode(records("摄像机 D-001",31.5))
+        extract(client,s,("c1",2))
+        if complete:
+            llm.return_value=encode(records("东门摄像机 D-001",32.5,extra=True))
+            extract(client,s,("c2",2))
+        before=llm.await_count
+        body={"identity_rules":[],"selected_classes":None,"allow_partial":True}
+        response=client.post(url(s,"/export?format=json"),json=body)
+        full=ok(response)
+        ImportPayload.model_validate(full)
+        assert full["schemaVersion"]=="2.0"
+        assert full["source"]["format"]=="LIGHTRAG_ONTOLOGY_CANDIDATES_JSON"
+        assert full["rawAttributes"]["complete"]==complete
+        assert len(full["entities"])==(4 if complete else 2)
+        assert {e["ontologyClassUri"] for e in full["entities"]}=={URI+"Device",URI+"Zone"}
+        assert len(full["relations"])==(3 if complete else 1)
+        assert {e["chunkId"] for e in full["evidence"]}==({"c1","c2"} if complete else {"c1"})
+        assert "a.json" in response.headers["content-disposition"]
+        selected=[{"ontology_id":"devices","class_uri":URI+"Device"}]
+        filtered=ok(client.post(url(s,"/export"),json={"allow_partial":True,"selected_classes":selected}))
+        assert len(filtered["entities"])==(2 if complete else 1) and not filtered["relations"]
+        assert ok(client.post(url(s,"/export"),json=body))==full
+        assert llm.await_count==before

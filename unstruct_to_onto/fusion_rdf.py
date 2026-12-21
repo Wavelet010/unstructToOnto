@@ -105,6 +105,9 @@ def to_turtle(result,schemas):
     g.add((snapshot,U.reviewId,Literal(result["review_id"])))
     g.add((snapshot,U.identityRules,Literal(canonical(result["identity_rules"]))))
     g.add((snapshot,U.coverage,Literal(canonical(result["coverage"]))))
+    g.add((snapshot,U.complete,Literal(result["complete"])))
+    if result.get("extraction_diagnostics"):
+        g.add((snapshot,U.extractionDiagnostics,Literal(canonical(result["extraction_diagnostics"]))))
     g.add((snapshot,U.conflicts,Literal(canonical(result["conflicts"]))))
     g.add((snapshot,U.disambiguationCandidates,Literal(canonical(result["disambiguation_candidates"]))))
     for ref in result["ontology_scope"]:
@@ -188,9 +191,20 @@ def to_turtle(result,schemas):
         for attribute in entity["attributes"]:
             uri = attribute["uri"]
             for value in attribute["values"]:
-                base = triple_tuple(conv.convert_attribute(Attribute(eid,cls,uri,str(value["value"]))))
-                triple = (base[0],base[1],typed_literal(value["value"],attrs[oid][uri]))
-                fact(triple,value["evidence"],"attribute",[eid,uri,type(value["value"]).__name__,value["value"],value["unit"]],value["unit"])
+                fallback = value.get("datatype_fallback")
+                if fallback:
+                    # Retain the candidate statement and its evidence without asserting
+                    # a triple that contradicts the ontology's declared date range.
+                    triple = (URIRef(eid), URIRef(uri), Literal(value["value"],datatype=XSD.string))
+                else:
+                    base = triple_tuple(conv.convert_attribute(Attribute(eid,cls,uri,str(value["value"]))))
+                    triple = (base[0],base[1],typed_literal(value["value"],attrs[oid][uri]))
+                node = fact(triple,value["evidence"],"attribute",[eid,uri,type(value["value"]).__name__,value["value"],value["unit"]],value["unit"],
+                            assert_direct=not fallback)
+                if fallback:
+                    g.add((node,U.datatypeFallback,Literal(fallback)))
+                    for declared in value["declared_datatype_uris"]:
+                        g.add((node,U.declaredDatatype,URIRef(declared)))
     for relation in result["relations"]:
         source,target = entities[relation["source"]],entities[relation["target"]]
         conv = converters[relation["ontology_id"]]

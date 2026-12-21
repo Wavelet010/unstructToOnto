@@ -2,8 +2,8 @@
 import asyncio
 import logging
 from starlette.concurrency import run_in_threadpool
-from .chunks import DocumentNotReady
-from .review_registry import ReviewConflict, fingerprint
+from .chunks import DocumentNotReady, DocumentNotFound
+from .review_registry import ReviewConflict, ReviewNotFound, fingerprint
 from .extraction_prompt import compile_prompt, ExtractionInputError
 from .extraction_result import parse_result, InvalidExtraction
 
@@ -34,8 +34,17 @@ class ExtractionService:
             raise ModelUnavailable("Configure LightRAG extract role LLM")
         return func
 
-    def prompt(self, chunk, assignment, candidates=None):
-        return compile_prompt(chunk,assignment,candidates,getattr(self.rag,"tokenizer",None))
+    def prompt(self, chunk, assignment, candidates=None, *, preview=False):
+        cfg = self.rag.get_llm_role_config("extract") if hasattr(self.rag,"get_llm_role_config") else {}
+        options = (cfg.get("metadata") or {}).get("provider_options") or {}
+        context = options.get("num_ctx") if cfg.get("binding") == "ollama" else None
+        output = options.get("num_predict")
+        budget = None
+        if type(context) is int and context > 0:
+            reserve = output if type(output) is int and output > 0 else min(4096, max(256, context // 4))
+            budget = max(1, context - reserve - min(256, context // 16))
+        return compile_prompt(chunk,assignment,candidates,getattr(self.rag,"tokenizer",None),
+                              preview=preview,context_budget=budget)
 
     async def invoke_model(self, func, prompt, chunk, assignment):
         try:
@@ -54,7 +63,7 @@ class ExtractionService:
         if record["state"] not in ("draft","confirmed") or not record["assignment"]:
             raise ReviewConflict("Select a nonempty assignment before preview")
         await self.reviews.call("validate_record_profile",review_id,chunk_id,record["revision"])
-        prompt = self.prompt(rows[0],record["assignment"],record["candidates"])
+        prompt = self.prompt(rows[0],record["assignment"],record["candidates"],preview=True)
         return {"review_id":review_id,"chunk_id":chunk_id,"review_revision":record["revision"],
                 "model":self.model_config(),**prompt}
 
@@ -95,7 +104,7 @@ class ExtractionService:
             response["result"] = await self.invoke_model(self.model(), prompt, chunk, assignment)
         return response
 
-    async def run(self, review_id, request):
+    async def prepare_run(self, review_id, request, *, independent=False):
         ids = [item.chunk_id for item in request.chunks]
         session, rows, records = await self.reviews.load(review_id,ids)
         await self.reviews.scope(session)
@@ -110,11 +119,15 @@ class ExtractionService:
             if record["state"] not in ("confirmed","skipped"):
                 raise ReviewConflict("Chunk not confirmed or skipped")
             prompt = None
+            preparation_error = None
             if record["state"] == "confirmed":
-                if func is None:
-                    func = self.model()
-                prompt = self.prompt(chunk,record["assignment"],record["candidates"])
-                prompts[item.chunk_id] = prompt
+                try:
+                    if func is None:
+                        func = self.model()
+                    prompt = self.prompt(chunk,record["assignment"],record["candidates"])
+                    prompts[item.chunk_id] = prompt
+                except (ExtractionInputError, ModelUnavailable) as exc:
+                    preparation_error = str(exc)[:4000]
             details = {"document_id":session["document_id"],"source_revision":session["source_revision"],
                        "source_fingerprint":record["source_fingerprint"],
                        "source":{"file_path":chunk.get("file_path"),"chunk_order_index":chunk.get("chunk_order_index"),
@@ -124,7 +137,9 @@ class ExtractionService:
                        "ontology_scope":session["scope"],"model":model if prompt else None,
                        "prompt_hash":prompt["prompt_hash"] if prompt else None,
                        "example_ids":prompt["example_ids"] if prompt else [],
-                       "result":None,"error":None}
+                       "result":None,"error":preparation_error,
+                       "reextract_mode":getattr(request,"reextract_mode",None),
+                       "phase":"failed" if preparation_error else ("queued" if prompt else "skipped")}
             for key in ("parsed_source_span","section_id","parent_section_id","chunking_strategy","event_part","event_parts","source_segments"):
                 if key in chunk:
                     details["source"][key]=chunk[key]
@@ -132,7 +147,39 @@ class ExtractionService:
                                                      "contract":"m5-evidence-jsonl-v1"})
             prepared.append((record,details))
         await self.reviews.assert_source(session,rows)
-        reserved = await self.call("begin",review_id,prepared,request.force,request.allow_partial)
+        reserved = await self.call("begin",review_id,prepared,request.force or getattr(request,"reextract_mode",None) is not None,request.allow_partial,independent)
+        return session,rows,records,model,func,prompts,reserved
+
+    async def prepare_queue(self,review_id,request,*,independent=True):
+        from .review_models import MatchBatch, ReviewBatchAction, ChunkRevision
+        ids=[item.chunk_id for item in request.chunks]
+        session,_,records=await self.reviews.load(review_id,ids)
+        for item,record in zip(request.chunks,records):
+            if item.expected_revision!=record["revision"]:
+                raise ReviewConflict("Chunk revision changed; refresh")
+            if record["state"]=="pending" and session["config"]["mode"]!="full":
+                raise ReviewConflict("Match or manually choose a strategy for pending chunks first")
+        pending=[ChunkRevision(chunk_id=r["chunk_id"],expected_revision=r["revision"]) for r in records if r["state"]=="pending"]
+        # Use exactly the revisions acknowledged by the request or our own CAS writes.
+        # Never silently adopt another user's concurrent changes.
+        selected={r["chunk_id"]:r for r in records}
+        if pending:
+            matched=await self.reviews.match(review_id,MatchBatch(chunks=pending))
+            selected.update({r["chunk_id"]:r for r in matched})
+        drafts=[ChunkRevision(chunk_id=r["chunk_id"],expected_revision=r["revision"]) for r in selected.values() if r["state"]=="draft"]
+        if drafts:
+            confirmed=await self.reviews.batch_action(review_id,ReviewBatchAction(chunks=drafts,action="confirm"))
+            selected.update({r["chunk_id"]:r for r in confirmed})
+        records=[selected[cid] for cid in ids]
+        request=request.model_copy(update={"allow_partial":True,"chunks":[ChunkRevision(chunk_id=r["chunk_id"],
+            expected_revision=r["revision"]) for r in records]})
+        return await self.prepare_run(review_id,request,independent=independent)
+
+    async def run(self,review_id,request):
+        return await self.execute_prepared(review_id,await self.prepare_run(review_id,request))
+
+    async def execute_prepared(self,review_id,context):
+        session,rows,records,model,func,prompts,reserved=context
 
         async def one(pair, chunk, record):
             attempt, execute = pair
@@ -146,17 +193,26 @@ class ExtractionService:
                     raise ReviewConflict("Review changed before model call")
                 if self.model() is not func or self.model_config() != model:
                     raise ReviewConflict("Extract role changed before model call")
+                if not await self.call("mark_submitted",review_id,aid):
+                    return await self.call("detail",review_id,aid)
                 result = await self.invoke_model(func,prompts[chunk["chunk_id"]],chunk,record["assignment"])
                 await self.reviews.assert_source(session,[chunk])
                 if self.model() is not func or self.model_config() != model:
                     raise ReviewConflict("Extract role changed during model call")
                 return await self.call("finish",review_id,aid,"succeeded",result=result)
-            except (DocumentNotReady,ReviewConflict) as exc:
-                return await self.call("finish",review_id,aid,"stale",error=str(exc))
+            except ReviewNotFound:
+                return {**attempt,"state":"stale","error":"Document or extraction source was deleted"}
+            except (DocumentNotReady,DocumentNotFound,ReviewConflict) as exc:
+                try:
+                    return await self.call("finish",review_id,aid,"stale",error=str(exc))
+                except ReviewNotFound:
+                    return {**attempt,"state":"stale","error":"Document or extraction source was deleted"}
             except asyncio.CancelledError:
                 await asyncio.shield(self.call("finish",review_id,aid,"failed",error="Request cancelled"))
                 raise
-            except (ModelUnavailable,InvalidExtraction,ExtractionInputError) as exc:
+            except InvalidExtraction as exc:
+                return await self.call("finish",review_id,aid,"failed",error=str(exc)[:4000],diagnostics=exc.diagnostics)
+            except (ModelUnavailable,ExtractionInputError) as exc:
                 return await self.call("finish",review_id,aid,"failed",error=str(exc)[:4000])
             except Exception as exc:
                 logger.exception("Unexpected extraction failure")

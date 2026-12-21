@@ -1,0 +1,314 @@
+diff --git a/fixed-pkg/lightrag/lightrag/pipeline.py b/fixed-pkg/lightrag/lightrag/pipeline.py
+--- a/fixed-pkg/lightrag/lightrag/pipeline.py
++++ b/fixed-pkg/lightrag/lightrag/pipeline.py
+@@ -1837,6 +1837,18 @@
+                 # q_process now carry only lightweight metadata (blocks_path,
+                 # parse_format, flags). process_single_document re-reads the
+                 # body from full_docs by doc_id.
++                if (status_doc_w.track_id or "").startswith("workbench_"):
++                    # This upload uses the review's selected chunking strategy.
++                    # The native parser has already persisted its text in full_docs.
++                    await self._upsert_doc_status_transition(
++                        doc_id=doc_id_w,
++                        status=DocStatus.PROCESSED,
++                        status_doc=status_doc_w,
++                        file_path=file_path_w,
++                        extra_fields={"chunks_count": 0, "chunks_list": []},
++                        metadata_extra={"skip_kg": True},
++                    )
++                    continue
+                 parsed_data_w.pop("content", None)
+                 await ctx.q_analyze.put((doc_id_w, status_doc_w, parsed_data_w))
+             except PipelineCancelledException:
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -1185,7 +1185,7 @@
+ 
+   // Batch-load ontology workflow progress badges for visible skip_kg documents
+   const visibleOntologyDocIds = useMemo(
+-    () => (filteredAndSortedDocs ?? []).filter(d => d.status === 'processed' && d.metadata?.skip_kg === true).map(d => d.id),
++    () => (filteredAndSortedDocs ?? []).filter(d => d.metadata?.awaiting_workbench || (d.status === 'processed' && d.metadata?.skip_kg === true)).map(d => d.id),
+     [filteredAndSortedDocs]
+   )
+   const visibleOntologyKey = visibleOntologyDocIds.join(',')
+@@ -1350,10 +1350,10 @@
+                             <TableCell>
+                               <div className="flex items-center">
+                                 {(() => {
+-                                  const statusDisplay = getStatusDisplay(doc.status)
++                                  const statusDisplay = getStatusDisplay(doc.metadata?.awaiting_workbench ? 'processed' : doc.status)
+                                   return (
+                                     <span className={statusDisplay.className}>
+-                                      {doc.metadata?.awaiting_workbench ? '待分块' : t(statusDisplay.labelKey)}
++                                      {t(statusDisplay.labelKey)}
+                                     </span>
+                                   )
+                                 })()}
+@@ -1363,8 +1363,8 @@
+                                   <div className="ml-2 inline-flex items-center gap-1.5 flex-wrap">
+                                     {(() => {
+                                       const sum = ontologySummaries[doc.id]
+-                                      if (sum === undefined) return null
+-                                      if (sum === null) return <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">待建审核</span>
++                                      if (sum === undefined && !doc.metadata?.awaiting_workbench) return null
++                                      if (!sum) return <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">待建审核</span>
+                                       if (sum.scope_stale) return <span className="rounded bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">本体版本已变更</span>
+                                       if (sum.active_job || sum.running_attempts > 0) return <span className="rounded bg-blue-100 dark:bg-blue-900/40 px-1.5 py-0.5 text-xs text-blue-700 dark:text-blue-300">任务执行中</span>
+                                       if (!sum.ready) return <span className="rounded bg-amber-100 dark:bg-amber-900/40 px-1.5 py-0.5 text-xs text-amber-800 dark:text-amber-300">待审 {sum.remaining}/{sum.total}</span>
+@@ -1375,8 +1375,6 @@
+                                     <OntologyReviewDialog
+                                       docId={doc.id}
+                                       fileName={getDisplayFileName(doc, Infinity)}
+-                                      preparationTrackId={doc.track_id?.startsWith('workbench_') ? doc.track_id : undefined}
+-                                      documentPrepared={doc.status === 'processed'}
+                                       onClosed={() => {
+                                         setSummaryRefreshNonce(n => n + 1)
+                                         refreshDocumentsThrottled()
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyDocumentLayoutPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyDocumentLayoutPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyDocumentLayoutPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyDocumentLayoutPanel.tsx
+@@ -2,10 +2,11 @@
+ import Button from '@/components/ui/Button'
+ import Textarea from '@/components/ui/Textarea'
+ import {Select,SelectContent,SelectItem,SelectTrigger,SelectValue} from '@/components/ui/Select'
+-import {ontologyReviewRequest as request} from '@/api/lightrag'
++import {getTrackStatus, ontologyReviewRequest as request, prepareUploadedDocument} from '@/api/lightrag'
+ import {formatOntologyError as errorMessage} from '@/utils/ontologyErrors'
+ type Strategy={strategy:string;chunk_token_size:number;overlap:number}
+-type Source={text:string;source_hash:string;layout_revision:number}
++type ParsedSource={text:string;source_hash:string;layout_revision:number;requires_preparation?:false}
++type Source=ParsedSource|{requires_preparation:true;layout_revision:number}
+ type Edit={offset:number;total:number;replacement_chunk_ids:string[]}
+ type Current={chunk:{chunk_id:string;content:string;parsed_source_span?:{start:number;end:number}};revision:number;locked:boolean}
+ const options=[['F','固定 Token'],['R','递归字符'],['V','语义向量'],['P','段落语义'],['S','结构感知'],['H','层次化事件']]
+@@ -19,8 +20,8 @@
+   if(pos===utf16)return chars.length
+   throw new Error('无法定位选区，请重新拖选')
+ }
+-export default function OntologyDocumentLayoutPanel({reviewId,layoutRevision,initialStrategy,current,disabled,chunkList,onApplied}:{
+-  reviewId:string;layoutRevision:number;initialStrategy?:Strategy;current?:Current;disabled:boolean;chunkList:ReactNode;onApplied:(edit:Edit)=>Promise<void>
++export default function OntologyDocumentLayoutPanel({reviewId,docId,chunkCount,layoutRevision,initialStrategy,current,disabled,chunkList,onApplied}:{
++  reviewId:string;docId:string;chunkCount:number;layoutRevision:number;initialStrategy?:Strategy;current?:Current;disabled:boolean;chunkList:ReactNode;onApplied:(edit:Edit)=>Promise<void>
+ }){
+   const [source,setSource]=useState<Source|null>(null)
+   const [strategy,setStrategy]=useState(initialStrategy?.strategy??'H')
+@@ -40,7 +41,7 @@
+     return()=>{active=false}
+   },[path,layoutRevision])
+   useEffect(()=>{
+-    if(editing==='replace'&&target?.chunk.parsed_source_span&&source&&textarea.current){
++    if(editing==='replace'&&target?.chunk.parsed_source_span&&source&&!source.requires_preparation&&textarea.current){
+       const chars=Array.from(source.text),span=target.chunk.parsed_source_span
+       const normalized=(n:number)=>chars.slice(0,n).join('').replace(/\r\n?/g,'\n').length
+       textarea.current.focus();textarea.current.setSelectionRange(normalized(span.start),normalized(span.end))
+@@ -52,12 +53,34 @@
+     try{await fn()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
+   }
+   async function apply(){
+-    if(!source||!window.confirm('重新分块会替换布局并使旧抽取结果退出当前导出；原始文档及历史仍保留。继续？'))return
+-    await run(async()=>onApplied(await request<Edit>('POST',path+'/rechunk',{expected_layout_revision:layoutRevision,source_hash:source.source_hash,strategy,chunk_token_size:size,overlap})))
++    if (!source) return
++    if (chunkCount && !window.confirm('重新分块会替换布局并使旧抽取结果退出当前导出；原始文档及历史仍保留。继续？')) return
++    await run(async () => {
++      let parsed = source
++      if (parsed.requires_preparation) {
++        const {track_id} = await prepareUploadedDocument(docId)
++        if (!track_id) throw new Error('未收到文档处理编号')
++        for (let attempt = 0; attempt < 600; attempt++) {
++          const result = await getTrackStatus(track_id)
++          const doc = result.documents.find(row => row.id === docId)
++          if (!doc) throw new Error('文档不存在')
++          if (doc.status === 'failed') throw new Error(doc.error_msg || '文档解析失败')
++          if (doc.status === 'processed') break
++          if (attempt === 599) throw new Error('文档仍在解析，稍后可重新应用分块策略')
++          await new Promise(resolve => setTimeout(resolve, 1500))
++        }
++        parsed = await request<Source>('GET', path + '/source')
++      }
++      if (parsed.requires_preparation) throw new Error('文档尚未解析完成')
++      await onApplied(await request<Edit>('POST', path + '/rechunk', {
++        expected_layout_revision:layoutRevision, source_hash:parsed.source_hash,
++        strategy, chunk_token_size:size, overlap,
++      }))
++    })
+   }
+   function begin(mode:'add'|'replace'){setTarget(current);setEditing(mode);setError('')}
+   async function saveRange(){
+-    if(!source||!textarea.current||!editing)return
++    if(!source||source.requires_preparation||!textarea.current||!editing)return
+     await run(async()=>{
+       const start=codepointOffset(source.text,textarea.current!.selectionStart),end=codepointOffset(source.text,textarea.current!.selectionEnd)
+       if(start===end)throw new Error('请在全文中拖动选择一段非空文本')
+@@ -67,7 +90,7 @@
+     })
+   }
+   async function remove(){
+-    if(!source||!current||!window.confirm('从当前抽取布局移除此块？未被其他块覆盖的文本将不参与抽取，原文及历史保留。'))return
++    if(!source||source.requires_preparation||!current||!window.confirm('从当前抽取布局移除此块？未被其他块覆盖的文本将不参与抽取，原文及历史保留。'))return
+     await run(async()=>onApplied(await request<Edit>('POST',path+'/source-range',{expected_layout_revision:layoutRevision,source_hash:source.source_hash,operation:'remove',chunk:{chunk_id:current.chunk.chunk_id,expected_revision:current.revision}})))
+   }
+   return <section className="space-y-3">
+@@ -76,17 +99,17 @@
+       <label className="text-sm">块大小（Token） <input type="number" className="border rounded w-24 p-1 bg-background" min={32} max={32000} value={size} onChange={e=>setSize(Number(e.target.value))}/></label>
+       <label className="text-sm">重叠 <input type="number" className="border rounded w-20 p-1 bg-background" min={0} max={4096} value={overlap} disabled={blocked||strategy==='V'} onChange={e=>setOverlap(Number(e.target.value))}/></label>
+       <Button disabled={blocked||!source||size<32||size>32000||overlap<0||overlap>=size} onClick={()=>void apply()}>应用分块策略</Button>
+-      <span className="text-xs text-muted-foreground">布局版本 {layoutRevision}；当前已应用 {initialStrategy?.strategy??'上传时原生策略'}</span>
++      <span className="text-xs text-muted-foreground">布局版本 {layoutRevision}；当前已应用 {initialStrategy?.strategy??(chunkCount?'上传时原生策略':'无')}</span>
+     </div>
+     {error&&<p role="alert" className="text-destructive text-sm">{error}</p>}
+     {busy&&<p role="status">正在应用分块或保存选区…</p>}
+     <div className="grid gap-3 xl:grid-cols-[minmax(280px,1fr)_minmax(0,2fr)]">
+-      <div className="min-w-0 space-y-2"><div className="flex gap-2"><Button size="sm" disabled={blocked||!source||!!current?.locked} onClick={()=>begin('add')}>＋ 增加块</Button><Button size="sm" variant="outline" disabled={blocked||!source||!current||current.locked} onClick={()=>void remove()}>－ 删除当前块</Button></div>{chunkList}</div>
++      <div className="min-w-0 space-y-2"><div className="flex gap-2"><Button size="sm" disabled={blocked||!source||source.requires_preparation||!!current?.locked} onClick={()=>begin('add')}>＋ 增加块</Button><Button size="sm" variant="outline" disabled={blocked||!source||!current||current.locked} onClick={()=>void remove()}>－ 删除当前块</Button></div>{chunkList}</div>
+       <div className="min-w-0 space-y-2 rounded border p-3">
+         {!editing?<><div className="flex items-center justify-between"><h3 className="font-medium">当前块内容</h3><Button size="sm" variant="outline" disabled={blocked||!source||!current||current.locked} onClick={()=>begin('replace')}>修改：全文拖选</Button></div><pre className="whitespace-pre-wrap break-words text-sm max-h-[60vh] overflow-auto">{current?.chunk.content??'请选择左侧文本块'}</pre></>:<>
+           <h3 className="font-medium">{editing==='add'?'新增块：在全文拖选':'修改当前块：在全文重新拖选'}</h3>
+           <p className="text-xs text-muted-foreground">拖动鼠标选择原文内容，再保存。新增块插入当前块之后，无当前块则追加。</p>
+-          <Textarea ref={textarea} readOnly value={source?.text??''} className="h-[52vh] whitespace-pre-wrap font-mono" aria-label="全文原文选区"/>
++          <Textarea ref={textarea} readOnly value={source&&!source.requires_preparation?source.text:''} className="h-[52vh] whitespace-pre-wrap font-mono" aria-label="全文原文选区"/>
+           <div className="flex gap-2"><Button disabled={blocked} onClick={()=>void saveRange()}>保存选中内容</Button><Button variant="outline" disabled={busy} onClick={()=>setEditing(null)}>取消</Button></div>
+         </>}
+       </div>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -5,7 +5,7 @@
+ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog'
+ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+-import { getTrackStatus, ontologyReviewRequest as request, prepareUploadedDocument } from '@/api/lightrag'
++import { ontologyReviewRequest as request } from '@/api/lightrag'
+ import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ import OntologyExtractionPanel, { type ExtractionStatus, type Span } from './OntologyExtractionPanel'
+ import OntologyFusionPanel from './OntologyFusionPanel'
+@@ -72,17 +72,14 @@
+ 
+ // 4-step guided ontology workbench reusing original LightRAG Dialog/Table/Checkbox/Button/Select/Pagination.
+ export default function OntologyReviewDialog({
+-  docId, fileName, onClosed, preparationTrackId, documentPrepared, externalOpen, onExternalOpenChange, hideTrigger = false
++  docId, fileName, onClosed, externalOpen, onExternalOpenChange, hideTrigger = false
+ }: {
+   docId: string; fileName: string; onClosed?: () => void
+-  preparationTrackId?: string; documentPrepared?: boolean; externalOpen?: boolean; onExternalOpenChange?: (v: boolean) => void; hideTrigger?: boolean
++  externalOpen?: boolean; onExternalOpenChange?: (v: boolean) => void; hideTrigger?: boolean
+ }) {
+   const [internalOpen, setInternalOpen] = useState(false)
+   const open = externalOpen ?? internalOpen
+   const setOpenState = (v: boolean) => { setInternalOpen(v); onExternalOpenChange?.(v) }
+-  const [preparedTrackId, setPreparedTrackId] = useState('')
+-  const [preparing, setPreparing] = useState(false)
+-  const needsPreparation = Boolean(preparationTrackId && !documentPrepared && preparedTrackId !== preparationTrackId)
+   const [step, setStep] = useState<Step>('review')
+   const [busy, setBusy] = useState(false)
+   const running = useRef(false)
+@@ -158,13 +155,14 @@
+       Promise.all(s.scope.map(o => request<Schema>('GET', '/ontology/schemas/' + enc(o.ontology_id) + '?version=' + enc(o.version)))),
+       refreshExtStatus(s)
+     ])
+-    await loadPage(s, 1, pageSize)
++    const loadedPage = await loadPage(s, 1, pageSize)
+     setSchemas(defs); setSession(s); setViewPreset(false); setDefaultPrompt(s.config.default_prompt||DEFAULT_PROMPT)
+     setMode(modes.some(m=>m.value===s.config.mode)?s.config.mode as Mode:'full')
+     setWholePreset(s.config.fixed_profile??null)
+     setOntologyThreshold(s.config.ontology_threshold??0.3);setProfileThreshold(s.config.profile_threshold??0.3);setUseHeadingContext(s.config.use_heading_context??true)
+     // Smart default step based on actual progress
+-    if (st && st.ready && st.current_missing === 0 && st.total > 0) setStep('export')
++    if (!loadedPage.total) setStep('prepare')
++    else if (st && st.ready && st.current_missing === 0 && st.total > 0) setStep('export')
+     else if (st && st.ready) setStep('extract')
+     else setStep('prepare')
+   }
+@@ -176,41 +174,13 @@
+     })
+   }
+   useEffect(() => {
+-    if (!open || !preparing || !preparationTrackId) return
+-    let live = true
+-    let timer: ReturnType<typeof setTimeout>
+-    const poll = async () => {
+-      try {
+-        const result = await getTrackStatus(preparationTrackId)
+-        if (!live) return
+-        const doc = result.documents.find(row => row.id === docId)
+-        if (!doc) throw new Error('文档不存在')
+-        if (doc.status === 'processed') {
+-          setPreparing(false)
+-          setPreparedTrackId(preparationTrackId)
+-          initializeOnOpen()
+-          return
+-        }
+-        if (doc.status === 'failed') throw new Error(doc.error_msg || '分块失败')
+-        timer = setTimeout(poll, 1500)
+-      } catch (err) {
+-        if (!live) return
+-        setPreparing(false)
+-        setError(errorMessage(err))
+-      }
+-    }
+-    timer = setTimeout(poll, 500)
+-    return () => { live = false; clearTimeout(timer) }
+-  }, [open, preparing, preparationTrackId, docId])
+-
+-  useEffect(() => {
+-    if (externalOpen && !needsPreparation) initializeOnOpen()
++    if (externalOpen) initializeOnOpen()
+   }, [externalOpen, docId])
+   function changeOpen(next: boolean) {
+     if (busy) return
+     setOpenState(next)
+     if (!next) { onClosed?.(); return }
+-    if (externalOpen === undefined && !needsPreparation && !preparing) initializeOnOpen()
++    if (externalOpen === undefined) initializeOnOpen()
+   }
+   async function create() {
+     const s = await request<Session>('POST', docPath, {
+@@ -417,12 +387,6 @@
+       <DialogHeader><DialogTitle>文档本体抽取工作台</DialogTitle><DialogDescription>{fileName} · {docId}</DialogDescription></DialogHeader>
+       {error && <p role="alert" className="whitespace-pre-wrap break-all text-destructive text-sm">{error}</p>}
+       {notice && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
+-      {needsPreparation || preparing ? (
+-        <Button disabled={busy || preparing} onClick={() => void run(async () => {
+-          await prepareUploadedDocument(docId)
+-          setPreparing(true)
+-        })}>{preparing ? '正在分块…' : '开始分块'}</Button>
+-      ) : <>
+       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b">
+         <div className="flex flex-wrap items-center gap-2">
+           <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
+@@ -433,7 +397,7 @@
+       </div>
+ 
+       {!session ? <section className="space-y-3 rounded border p-4">
+-        <h3 className="font-medium">初始化文档工作台：选择本次可用本体（分块后再选择抽取策略）</h3>
++        <h3 className="font-medium">初始化文档工作台：选择本次可用本体</h3>
+         {catalog.filter(s => s.matchable).map(s => <label key={s.ontology_id} className="flex gap-2 items-center text-sm"><Checkbox disabled={busy} checked={scopeIds.includes(s.ontology_id)} onCheckedChange={v => { setScopeIds(toggle(scopeIds, s.ontology_id, v === true)) }} />{s.ontology_id} · {s.version.slice(0,10)}</label>)}
+         {!catalog.some(s => s.matchable) && <p className="text-sm text-amber-600 dark:text-amber-400">没有可用本体，请先在文档工具栏的「本体管理」上传 TTL。</p>}
+         {sessions.length > 0 && <div className="space-y-1 max-w-xl">
+@@ -456,6 +420,7 @@
+             <button
+               key={item.key}
+               type="button"
++              disabled={!page.total && item.key !== 'prepare'}
+               onClick={() => {setDraft(null);setViewPreset(false);setStep(item.key)}}
+               className={`flex items-center justify-between rounded-md border px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
+                 step === item.key
+@@ -471,8 +436,8 @@
+ 
+         {/* STEP 1: Document Jobs & Chunk Layout */}
+         {step === 'prepare' && <div className="space-y-3">
+-          <OntologyDocumentLayoutPanel key={session.review_id} reviewId={session.review_id} layoutRevision={page.layout_revision??0} initialStrategy={session.chunk_strategy} current={current?{chunk:current.chunk,revision:current.review.revision,locked:current.review.locked}:undefined} disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} chunkList={chunkTable} onApplied={async edit=>{const n=Math.min(Math.floor(edit.offset/pageSize)+1,Math.max(1,Math.ceil(edit.total/pageSize)));await loadPage(session,n,pageSize,edit.replacement_chunk_ids[0]??'');setSession(await request<Session>('GET',path(session)));await refreshExtStatus(session)}}/>
+-          <Button size="sm" onClick={()=>setStep('review')}>分块完成：选择抽取策略 →</Button>
++          <OntologyDocumentLayoutPanel key={session.review_id} reviewId={session.review_id} docId={docId} chunkCount={page.total} layoutRevision={page.layout_revision??0} initialStrategy={session.chunk_strategy} current={current?{chunk:current.chunk,revision:current.review.revision,locked:current.review.locked}:undefined} disabled={busy||jobActive||Object.values(progress).some(p=>p.state==='running')} chunkList={chunkTable} onApplied={async edit=>{const n=Math.min(Math.floor(edit.offset/pageSize)+1,Math.max(1,Math.ceil(edit.total/pageSize)));await loadPage(session,n,pageSize,edit.replacement_chunk_ids[0]??'');setSession(await request<Session>('GET',path(session)));await refreshExtStatus(session)}}/>
++          <Button size="sm" disabled={!page.total} onClick={()=>setStep('review')}>分块完成：选择抽取策略 →</Button>
+         </div>}
+ 
+         {/* STEP 2: Matching & Review */}
+@@ -590,7 +555,6 @@
+           onOpenGraph={()=>setOpenState(false)}
+         />}
+       </>}
+-      </>}
+     </DialogContent>
+   </Dialog>
+ }

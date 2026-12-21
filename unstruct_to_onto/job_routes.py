@@ -7,7 +7,7 @@ from .chunks import DocumentNotFound, DocumentNotReady
 
 
 class JobRequest(StrictModel):
-    operation: Literal["match","extract","auto"]
+    operation: Literal["match","extract","auto","retry_failed","extract_missing"]
 
 
 def create_job_routes(runtime):

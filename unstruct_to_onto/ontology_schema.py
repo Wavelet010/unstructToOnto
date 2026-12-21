@@ -1,7 +1,7 @@
 """TTL ingress and explicit compatibility checks for the upstream parser."""
 from dataclasses import fields
 from urllib.parse import quote
-from rdflib import Graph, RDF, RDFS, OWL, URIRef
+from rdflib import Graph, RDF, RDFS, OWL, URIRef, Literal
 from .trustgraph_core.parser import OntologyParser, OntologyElement, ParsedOntology, to_jsonld
 
 
@@ -9,7 +9,8 @@ class InvalidOntology(ValueError):
     pass
 
 
-SCHEMA_SEMANTICS = "ontology-platform-v1"
+SCHEMA_SEMANTICS = "ontology-platform-v3"
+PLATFORM_PROPERTY_KEY = URIRef("http://platform.local/ontology/runtime#propertyKey")
 
 
 def parse_ttl(ontology_id: str, raw: bytes):
@@ -33,6 +34,7 @@ def parse_ttl(ontology_id: str, raw: bytes):
     declared = set()
     names = {}
     issues = set()
+    warnings = set()
     for kind, elements in categories:
         for node in graph.subjects(RDF.type, kind):
             if not isinstance(node, URIRef):
@@ -61,14 +63,15 @@ def parse_ttl(ontology_id: str, raw: bytes):
             # Its runtime treats those lists as alternatives/full inheritance,
             # so preserve every URI instead of forcing TG's scalar fields here.
             if any(not isinstance(v, URIRef) for v in values):
-                issues.add(f"Unsupported anonymous {OntologyParser.local_name(predicate)} on {node}")
+                target = warnings if node in classes and predicate in (RDFS.subClassOf, OWL.equivalentClass) else issues
+                target.add(f"Unsupported anonymous {OntologyParser.local_name(predicate)} on {node}")
             if predicate == OWL.inverseOf and len(values) > 1:
                 issues.add(f"Unsupported multiple inverseOf on {node}")
             if predicate in (RDFS.subClassOf, RDFS.domain) or (predicate == RDFS.range and node in obj_props):
-                for value in values - classes:
+                for value in {v for v in values if isinstance(v, URIRef)} - classes:
                     issues.add(f"Unresolved class reference {value} on {node}")
             if predicate == OWL.equivalentClass:
-                for value in values - classes:
+                for value in {v for v in values if isinstance(v, URIRef)} - classes:
                     issues.add(f"Unresolved class reference {value} on {node}")
             if predicate == OWL.inverseOf:
                 for value in values - obj_props:
@@ -78,16 +81,16 @@ def parse_ttl(ontology_id: str, raw: bytes):
                  OWL.equivalentProperty, OWL.propertyChainAxiom, OWL.oneOf,
                  OWL.hasKey, OWL.propertyDisjointWith, OWL.onDatatype, OWL.withRestrictions):
         if any(graph.triples((None, pred, None))):
-            issues.add("Unsupported axiom: " + OntologyParser.local_name(pred))
+            warnings.add("Unsupported axiom: " + OntologyParser.local_name(pred))
     if any(graph.subjects(RDF.type, OWL.Restriction)):
-        issues.add("OWL restrictions require a separate constraint implementation")
+        warnings.add("OWL restrictions require a separate constraint implementation")
     # Upstream exposes functional object properties but not other property characteristics.
     for kind in (OWL.TransitiveProperty, OWL.SymmetricProperty, OWL.InverseFunctionalProperty,
                  OWL.AsymmetricProperty, OWL.ReflexiveProperty, OWL.IrreflexiveProperty):
         if any(graph.subjects(RDF.type, kind)):
-            issues.add("Unsupported property characteristic: " + OntologyParser.local_name(kind))
+            warnings.add("Unsupported property characteristic: " + OntologyParser.local_name(kind))
     if any(n not in obj_props for n in graph.subjects(RDF.type, OWL.FunctionalProperty)):
-        issues.add("Functional datatype/undeclared property is not preserved by upstream")
+        warnings.add("Functional datatype/undeclared property is not preserved by upstream")
     parent_graph = {node: {p for p in graph.objects(node, RDFS.subClassOf)
                            if isinstance(p, URIRef) and p in classes}
                     for node in classes}
@@ -111,15 +114,41 @@ def parse_ttl(ontology_id: str, raw: bytes):
     full_refs = {}
     for node in declared:
         full_refs[str(node)] = {
-            key: [str(v) for v in sorted(graph.objects(node, pred), key=str)]
+            key: [str(v) for v in sorted(graph.objects(node, pred), key=str) if isinstance(v, URIRef)]
             for key, pred in (("parent_uris", RDFS.subClassOf), ("domain_uris", RDFS.domain),
                               ("range_uris", RDFS.range), ("inverse_uris", OWL.inverseOf),
                               ("equivalent_uris", OWL.equivalentClass))
         }
+    # Receiver uses this exact business key, which can differ from the IRI
+    # local name. Keep it out of model instructions and retain the original IRI.
+    for node in graph.subjects(RDF.type, OWL.DatatypeProperty):
+        if str(node) not in full_refs:
+            continue
+        keys = {str(value) for value in graph.objects(node, PLATFORM_PROPERTY_KEY)
+                if isinstance(value, Literal) and str(value).strip()}
+        if len(keys) == 1:
+            full_refs[str(node)]["property_key"] = next(iter(keys))
+        elif len(keys) > 1:
+            warnings.add("Conflicting onto:propertyKey annotations on " + str(node))
+    # Preserve explicit extraction guidance and units alongside the existing TG
+    # definitions. Do not treat arbitrary application metadata as model instructions.
+    annotation_names = {"unit", "units", "unitlabel", "unitofmeasure", "measurementunit",
+                        "extractionprompt", "extractioninstruction", "extractioninstructions",
+                        "extractionhint", "extractionguidance", "prompt"}
+    for node in declared:
+        annotations = {}
+        for predicate, value in graph.predicate_objects(node):
+            local = OntologyParser.local_name(predicate)
+            name = "".join(c for c in local.lower() if c.isalnum())
+            if name in annotation_names and isinstance(value, (Literal, URIRef)) and str(value).strip():
+                annotations.setdefault(local, set()).add(str(value))
+        if annotations:
+            full_refs[str(node)]["prompt_annotations"] = {
+                key: sorted(values) for key, values in sorted(annotations.items())}
     schema = {
         "ontology_id": ontology_id, "namespace": parsed.namespace,
         "classes": {}, "object_properties": {}, "datatype_properties": {},
-        "issues": sorted(issues), "matchable": not issues,
+        "issues": sorted(issues | warnings), "warnings": sorted(warnings), "matchable": not issues,
         "schema_semantics": SCHEMA_SEMANTICS,
     }
     for name in ("classes", "object_properties", "datatype_properties"):

@@ -1,0 +1,75 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyScopeEditor.tsx
+@@ -49,7 +49,7 @@
+ }
+ 
+ // Reused by the document review and profile editor; backend remains authoritative.
+-export default function OntologyScopeEditor({schemas,value,onChange,disabled=false}:{schemas:SchemaLike[];value:Selection[];onChange:(v:Selection[])=>void;disabled?:boolean}) {
++export default function OntologyScopeEditor({schemas,value,onChange,disabled=false,autoSelectMembers=false}:{schemas:SchemaLike[];value:Selection[];onChange:(v:Selection[])=>void;disabled?:boolean;autoSelectMembers?:boolean}) {
+   function change(schema:SchemaLike,fn:(s:Selection)=>Selection) {
+     const previous=value.find(s=>s.ontology_id===schema.ontology_id&&s.version===schema.version)
+     const next=fn(previous??{ontology_id:schema.ontology_id,version:schema.version,classes:[],relations:[]})
+@@ -62,8 +62,12 @@
+         {Object.values(schema.classes).map(c=>{const item=sel?.classes.find(x=>x.uri===c.uri)
+           return <div key={c.uri} className="mt-2">
+             <label className="flex items-center gap-2"><Checkbox disabled={disabled||stale} checked={!!item} onCheckedChange={v=>change(schema,s=>{
+-              const classes=v===true?[...s.classes,{uri:c.uri,attributes:[]}]:s.classes.filter(x=>x.uri!==c.uri)
+-              return {...s,classes,relations:s.relations.filter(uri=>{const rel=Object.values(schema.object_properties).find(r=>r.uri===uri);return !!rel&&validRelation(schema,rel,classes.map(x=>x.uri))})}
++              const selected=v===true
++              const classes=selected?(s.classes.some(x=>x.uri===c.uri)?s.classes:[...s.classes,{uri:c.uri,attributes:autoSelectMembers?validAttributes(schema,c).map(a=>a.uri):[]}]):s.classes.filter(x=>x.uri!==c.uri)
++              const previousClasses=s.classes.map(x=>x.uri)
++              const selectedClasses=classes.map(x=>x.uri)
++              const relations=Object.values(schema.object_properties).filter(r=>validRelation(schema,r,selectedClasses)&&(s.relations.includes(r.uri)||(autoSelectMembers&&selected&&!validRelation(schema,r,previousClasses)))).map(r=>r.uri)
++              return {...s,classes,relations}
+             })}/>{label(c)} <span className="text-xs break-all">{c.uri}</span></label>
+             {item&&<div className="pl-6">{validAttributes(schema,c).map(a=><label key={a.uri} className="flex items-center gap-2 text-sm"><Checkbox disabled={disabled||stale} checked={item.attributes.includes(a.uri)} onCheckedChange={v=>change(schema,s=>({...s,classes:s.classes.map(x=>x.uri===c.uri?{...x,attributes:toggle(x.attributes,a.uri,v===true)}:x)}))}/>{label(a)} <span className="text-xs break-all">{a.uri}</span></label>)}</div>}
+           </div>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyProfileDialog.tsx
+@@ -231,6 +231,6 @@
+           {!!migrationReport.dropped_relations.length && <div className="text-destructive">新版本不兼容的关系：{migrationReport.dropped_relations.map(x=>x.uri.split(/[#/]/).pop()).join('、')}</div>}
+           {!!migrationReport.invalid_examples.length && <div className="text-amber-700 dark:text-amber-300">需检查/调整的示例：{migrationReport.invalid_examples.map(x=>`${x.id}（${x.reason}）`).join('；')}</div>}
+         </div>}
+-        <OntologyScopeEditor schemas={schemas} value={config.ontologies} onChange={v=>edit('ontologies',v)} disabled={busy}/>
++        <OntologyScopeEditor schemas={schemas} value={config.ontologies} onChange={v=>edit('ontologies',v)} disabled={busy} autoSelectMembers/>
+ 
+         <div className="rounded border p-3 space-y-2 bg-muted/20">
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -18,7 +18,6 @@
+ import OntologyReviewDialog from '@/components/documents/OntologyReviewDialog'
+ import OntologyCatalogDialog from '@/components/documents/OntologyCatalogDialog'
+ import OntologyProfileDialog from '@/components/documents/OntologyProfileDialog'
+-import OntologyUploadStatusDialog from '@/components/documents/OntologyUploadStatusDialog'
+ import ClearDocumentsDialog from '@/components/documents/ClearDocumentsDialog'
+ import DeleteDocumentsDialog from '@/components/documents/DeleteDocumentsDialog'
+ import PaginationControls from '@/components/ui/PaginationControls'
+@@ -468,7 +467,6 @@
+   } | null
+   const [ontologySummaries, setOntologySummaries] = useState<Record<string, OntologyDocSummary>>({})
+   const [summaryRefreshNonce, setSummaryRefreshNonce] = useState(0)
+-  const [jumpReviewTarget, setJumpReviewTarget] = useState<{ docId: string; fileName: string } | null>(null)
+ 
+   // Add refs to track previous pipelineActive state and current interval
+   const prevPipelineActiveRef = useRef<boolean | undefined>(undefined);
+@@ -1482,17 +1480,6 @@
+             ) : null}
+             <OntologyCatalogDialog />
+             <OntologyProfileDialog />
+-            <OntologyUploadStatusDialog onOpenReview={(docId, fileName) => setJumpReviewTarget({ docId, fileName })} />
+-            {jumpReviewTarget && (
+-              <OntologyReviewDialog
+-                docId={jumpReviewTarget.docId}
+-                fileName={jumpReviewTarget.fileName}
+-                externalOpen={true}
+-                hideTrigger
+-                onExternalOpenChange={(open) => { if (!open) setJumpReviewTarget(null) }}
+-                onClosed={() => { setJumpReviewTarget(null); setSummaryRefreshNonce(n => n + 1) }}
+-              />
+-            )}
+             <UploadDocumentsDialog
+               onUploadBatchAccepted={() => startActivityProbe('upload')}
+               onDocumentsUploaded={async () => { refreshDocumentsThrottled() }}

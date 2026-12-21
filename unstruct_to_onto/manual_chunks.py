@@ -82,6 +82,8 @@ def row_for(cid, recipe, native, fingerprint_fn, tokenizer=None):
     for key in ("heading","heading_breadcrumb","section_id","parent_section_id"):
         if all(r.get(key)==first.get(key) for r in rows) and first.get(key) is not None:
             row[key]=first[key]
+    if len(recipe)==1 and recipe[0].get("chunk_meta"):
+        row.update(recipe[0]["chunk_meta"])
     if tokenizer is not None:
         row["tokens"]=len(tokenizer.encode(content))
     if all("document_start" in m for m in mappings) and all(
@@ -187,6 +189,8 @@ def evidence_native_spans(mappings, spans):
                 break
             item={"native_chunk_id":m["native_chunk_id"],"source_fingerprint":m["source_fingerprint"],
                   "start":m["start"]+a-m["chunk_start"],"end":m["start"]+b-m["chunk_start"]}
+            if m.get("source_kind") or m["native_chunk_id"].startswith("parsed-document:"):
+                item["source_kind"]="parsed_document"
             if "document_start" in m:
                 item.update(document_start=m["document_start"]+a-m["chunk_start"],
                             document_end=m["document_start"]+b-m["chunk_start"])

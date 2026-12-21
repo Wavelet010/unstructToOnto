@@ -1,0 +1,159 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -16,7 +16,7 @@
+ type Ref = { profile_id: string; version: string }
+ type SchemaSummary = Scope & { matchable: boolean }
+ type Schema = Scope & { classes: Record<string, Definition>; datatype_properties: Record<string, Definition>; object_properties: Record<string, Definition> }
+-type Profile = Ref & { eligible: boolean; config: { name: string; ontologies: Selection[]; extraction_instruction: string; scope_policy: string } }
++type Profile = Ref & { eligible: boolean; active?:boolean; config: { name: string; ontologies: Selection[]; extraction_instruction: string; scope_policy: string } }
+ type Session = { review_id: string; scope: Scope[]; strategy_revision?: number; chunk_strategy?: { strategy: string; chunk_token_size: number; overlap: number }; config: { mode: string; default_prompt?: string; ontology_threshold?: number; profile_threshold?: number; use_heading_context?: boolean }; created_at: string; clone_summary?: { layout_cloned: boolean; skipped_cloned: number; draft_cloned: number; reset_to_pending: number } }
+ type Candidate = { rank: number; uri: string; ontology_id: string; element_type: string; score: number; above_threshold: boolean; embedding_text: string }
+ type ProfileCandidate = Ref & { name: string; rank: number; score: number; above_threshold: boolean; components: Record<string, number | null> }
+@@ -35,7 +35,7 @@
+ 
+ const local = (uri: string) => uri.split(/[#/]/).pop() || uri
+ const ref = (p: Profile): Ref => ({ profile_id: p.profile_id, version: p.version })
+-const eligible = (p: Profile, scope: Scope[]) => p.eligible && p.config.ontologies.every(o => scope.some(s => s.ontology_id === o.ontology_id && s.version === o.version))
++const eligible = (p: Profile, scope: Scope[]) => (p.active??p.eligible) && p.config.ontologies.every(o => scope.some(s => s.ontology_id === o.ontology_id && s.version === o.version))
+ 
+ function HighlightedSource({ content, spans, activeLabel }: { content: string; spans: Span[]; activeLabel: string }) {
+   const chars = Array.from(content)
+@@ -260,12 +260,10 @@
+     try{
+       await allPages(next,async rows=>{
+         if(mode==='full'){
+-          const missing=rows.filter(r=>r.review.assignment?.origin!=='automatic_full'||r.review.state==='skipped')
++          const missing=rows.filter(r=>r.review.state!=='skipped'&&r.review.assignment?.origin!=='automatic_full')
+           for(let i=0;i<missing.length;i+=20){
+             await request('POST',path(next)+'/match',{replace_existing:true,chunks:missing.slice(i,i+20).map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))})
+           }
+-        }else if(rows.some(r=>!r.review.assignment||r.review.state==='skipped')){
+-          throw new Error('仍有未匹配的文本块，请选择抽取范围后再应用')
+         }
+       })
+       // Apply is the only user approval. Freeze all chosen assignments now
+@@ -278,14 +276,15 @@
+     setStep('extract')
+   }
+   const canQueue=(r:Row)=>progress[r.chunk.chunk_id]?.state!=='running' && (r.review.state==='draft'||r.review.state==='confirmed'||(r.review.state==='pending'&&session?.config.mode==='full'))
+-  async function enqueueRows(rows:Row[],force=false){
++  async function enqueueRows(rows:Row[],force=false,reextract_mode?:'supplement'|'replace'){
+     if(!session||!rows.length)return
+     if(jobActive)throw new Error('文档后台任务正在运行')
+-    if(!rows.every(canQueue))throw new Error('选中块中有正在运行、未匹配或已跳过的块')
++    rows=rows.filter(canQueue)
++    if(!rows.length)throw new Error('没有可抽取的文本块')
+     try{
+       for(let i=0;i<rows.length;i+=8){
+         const chunks=rows.slice(i,i+8).map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))
+-        await request('POST',path(session)+'/extract-queue',{chunks,force,allow_partial:true})
++        await request('POST',path(session)+'/extract-queue',{chunks,force,allow_partial:true,reextract_mode})
+       }
+     }finally{
+       // Queue preparation may persist a match or confirmation before a later
+@@ -446,7 +445,7 @@
+           <div className="flex flex-wrap items-center justify-between gap-2">
+             <p className="text-xs text-muted-foreground">在右侧点击任意抽取出的实体、属性或关系卡片，左侧原文将自动高亮其精确证据区间。可独立提交多个文本块，原生模型队列负责并发控制。</p>
+             <div className="flex gap-2">
+-              <Button size="sm" disabled={busy||!chosenRows.length||chosenRows.some(r=>!canQueue(r))} onClick={()=>void run(()=>enqueueRows(chosenRows))}>抽取选中块 ({chosenRows.length})</Button>
++              <Button size="sm" disabled={busy||!chosenRows.some(canQueue)} onClick={()=>void run(()=>enqueueRows(chosenRows))}>抽取选中就绪块 ({chosenRows.filter(canQueue).length}/{chosenRows.length})</Button>
+               <Button size="sm" onClick={() => setStep('export')}>下一步：归并与导出 →</Button>
+             </div>
+           </div>
+@@ -474,7 +473,7 @@
+                 batch={chosenRows.filter(canQueue).map(r=>({chunk_id:r.chunk.chunk_id,expected_revision:r.review.revision}))}
+                 direct={session.config.mode==='full'}
+                 currentProgress={progress[current.chunk.chunk_id]?.state}
+-                onEnqueue={async (chunks,force)=>{await run(()=>enqueueRows(page.chunks.filter(r=>chunks.some(c=>c.chunk_id===r.chunk.chunk_id)),force))}}
++                onEnqueue={async (chunks,force,reextractMode)=>{await run(()=>enqueueRows(page.chunks.filter(r=>chunks.some(c=>c.chunk_id===r.chunk.chunk_id)),force,reextractMode))}}
+                 onHighlightSpans={(spans, lbl) => { setHighlightSpans(spans); setHighlightLabel(lbl) }}
+                 onStatusLoaded={setExtStatus}
+               />
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyExtractionPanel.tsx
+@@ -6,7 +6,8 @@
+ 
+ type ChunkRevision = { chunk_id: string; expected_revision: number }
+ export type Span = { start: number; end: number }
+-type Evidence = { quote: string; spans: Span[]; ambiguous: boolean; offset_basis: string }
++type Evidence = { quote: string; spans: Span[]; ambiguous: boolean; offset_basis: string; fragments?: Evidence[] }
++const evidenceSpans=(e:Evidence):Span[]=>e.fragments?.flatMap(p=>p.spans)??e.spans
+ type FactResult = {
+   complete?: boolean; diagnostics?: { rejected_or_incomplete: number; records: { line?: number | null; reason: string; record: string }[] }
+   entities: { id: string; ontology_id: string; class_uri: string; name: string; evidence: Evidence; attributes: { uri: string; value: string | number | boolean; unit?: string | null; evidence: Evidence }[] }[]
+@@ -25,14 +26,14 @@
+   onStatusLoaded?: (status: ExtractionStatus) => void
+   direct?:boolean
+   currentProgress?:string
+-  onEnqueue?:(chunks:ChunkRevision[],force:boolean)=>Promise<void>
++  onEnqueue?:(chunks:ChunkRevision[],force:boolean,reextractMode?:'supplement'|'replace')=>Promise<void>
+ }
+ const labels: Record<string, string> = { running: '抽取中', succeeded: '成功', skipped: '已跳过', failed: '失败', stale: '配置已变化', abandoned: '已放弃' }
+ const local = (s: string) => s.split(/[#/]/).pop() || s
+ 
+ function Quote({ evidence }: { evidence: Evidence }) {
+   return <div className="whitespace-pre-wrap break-words text-xs text-muted-foreground">
+-    证据：{evidence.quote} · 块内字符区间 {evidence.spans.map(s => '[' + s.start + ', ' + s.end + ')').join('、')}{evidence.ambiguous ? '（多处匹配）' : ''}
++    {(evidence.fragments??[evidence]).map((part,i)=><div key={i}>证据：{part.quote} · 块内字符区间 {part.spans.map(s => '[' + s.start + ', ' + s.end + ')').join('、')}{part.ambiguous ? '（多处匹配）' : ''}</div>)}
+   </div>
+ }
+ 
+@@ -50,8 +51,8 @@
+         <div
+           role={onSelect ? 'button' : undefined}
+           tabIndex={onSelect ? 0 : undefined}
+-          onClick={() => onSelect?.(eKey, e.evidence.spans, `实体：${e.name}`)}
+-          onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(eKey, e.evidence.spans, `实体：${e.name}`) }}
++          onClick={() => onSelect?.(eKey, evidenceSpans(e.evidence), `实体：${e.name}`)}
++          onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(eKey, evidenceSpans(e.evidence), `实体：${e.name}`) }}
+           className={`rounded p-1 transition-colors ${onSelect ? 'cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/40' : ''} ${activeKey === eKey ? 'bg-amber-100/80 dark:bg-amber-900/40 ring-1 ring-amber-400' : ''}`}
+         >
+           <div className="font-medium text-sm break-all">{e.name} <span className="text-xs font-normal text-muted-foreground">· {e.ontology_id} / {local(e.class_uri)}</span></div>
+@@ -63,8 +64,8 @@
+             key={a.uri+':'+i}
+             role={onSelect ? 'button' : undefined}
+             tabIndex={onSelect ? 0 : undefined}
+-            onClick={() => onSelect?.(aKey, a.evidence.spans, `属性：${e.name}.${local(a.uri)}`)}
+-            onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(aKey, a.evidence.spans, `属性：${e.name}.${local(a.uri)}`) }}
++            onClick={() => onSelect?.(aKey, evidenceSpans(a.evidence), `属性：${e.name}.${local(a.uri)}`)}
++            onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(aKey, evidenceSpans(a.evidence), `属性：${e.name}.${local(a.uri)}`) }}
+             className={`ml-3 border-l pl-2 py-0.5 rounded text-sm transition-colors ${onSelect ? 'cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/40' : ''} ${activeKey === aKey ? 'bg-amber-100/80 dark:bg-amber-900/40 ring-1 ring-amber-400' : ''}`}
+           >
+             <div className="break-all">{local(a.uri)}：{String(a.value)} {a.unit ?? ''}</div>
+@@ -80,8 +81,8 @@
+         key={r.uri+':'+i}
+         role={onSelect ? 'button' : undefined}
+         tabIndex={onSelect ? 0 : undefined}
+-        onClick={() => onSelect?.(rKey, r.evidence.spans, `关系：${text}`)}
+-        onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(rKey, r.evidence.spans, `关系：${text}`) }}
++        onClick={() => onSelect?.(rKey, evidenceSpans(r.evidence), `关系：${text}`)}
++        onKeyDown={ev => { if (ev.key === 'Enter' || ev.key === ' ') onSelect?.(rKey, evidenceSpans(r.evidence), `关系：${text}`) }}
+         className={`rounded border p-2 text-sm transition-colors ${onSelect ? 'cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/40' : ''} ${activeKey === rKey ? 'bg-amber-100/80 dark:bg-amber-900/40 ring-1 ring-amber-400' : ''}`}
+       >
+         <div className="break-all">{text}</div>
+@@ -129,10 +130,10 @@
+     setBusy(true);setError('')
+     try{await fn()}catch(e){setError(errorMessage(e))}finally{setBusy(false)}
+   }
+-  async function execute(chunks:ChunkRevision[],force:boolean) {
++  async function execute(chunks:ChunkRevision[],force:boolean,reextract_mode?:'supplement'|'replace') {
+     setNotice('');setView(null);setActiveKey('');onHighlightSpans?.([], '')
+-    if(onEnqueue){await onEnqueue(chunks,force);return}
+-    const attempts=await request<Attempt[]>('POST',root+'/extract-queue',{chunks,force,allow_partial:true})
++    if(onEnqueue){await onEnqueue(chunks,force,reextract_mode);return}
++    const attempts=await request<Attempt[]>('POST',root+'/extract-queue',{chunks,force,allow_partial:true,reextract_mode})
+     setNotice(attempts.map(a=>a.chunk_id+'：'+(labels[a.state]??a.state)).join('；'))
+     await read()
+   }
+@@ -151,7 +152,8 @@
+       <Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(read)}>刷新状态</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!['draft','confirmed'].includes(state)} onClick={()=>void run(async()=>setPrompt(await request<Prompt>('GET',chunk+'/prompt')))}>查看实际提示词</Button>
+       <Button size="sm" disabled={disabled||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],false))}>{ready?'抽取当前块':'先行抽取当前块'}</Button>
+-      <Button size="sm" variant="outline" disabled={disabled||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],true))}>强制重抽当前块</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],true,'supplement'))}>补充抽取当前块</Button>
++      <Button size="sm" variant="outline" disabled={disabled||!completed} onClick={()=>void run(()=>execute([{chunk_id:chunkId,expected_revision:revision}],true,'replace'))}>覆盖抽取当前块</Button>
+       <Button size="sm" variant="outline" disabled={disabled||!batch.length||batch.length>8} onClick={()=>void run(()=>execute(batch,false))}>{ready?'抽取已选就绪块':'先行抽取已选块'} ({batch.length}/8)</Button>
+     </div>
+     {busy&&<p className="text-sm">请求处理中；原模型队列负责并发与超时。</p>}

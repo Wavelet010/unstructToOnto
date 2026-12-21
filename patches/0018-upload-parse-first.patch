@@ -1,0 +1,32 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+@@ -45,10 +45,8 @@
+   const [availableProfiles, setAvailableProfiles] = useState<string[]>([])
+   const [profilesLoading, setProfilesLoading] = useState(false)
+   const [chunkingParamsJson, setChunkingParamsJson] = useState('')
+-  const [skipGraph, setSkipGraph] = useState(false)
++  const [skipGraph, setSkipGraph] = useState(true)
+-  const [ontologyEnabled, setOntologyEnabled] = useState<boolean>(() => {
+-    try { return localStorage.getItem('unstruct_upload_ontology_enabled') !== 'false' } catch { return true }
+-  })
++  const [ontologyEnabled, setOntologyEnabled] = useState(false)
+   const [ontologyPlan, setOntologyPlan] = useState<UploadPlan|null>(null)
+ 
+   const handleRejectedFiles = useCallback(
+@@ -307,13 +305,13 @@
+               }}
+               className="h-4 w-4"
+             />
+-            按本体抽取（推荐，自动跳过原生开放图谱）
++            高级：上传时直接创建匹配任务（可选）
+           </label>
+           {ontologyEnabled ? (
+             <OntologyUploadSelector onChange={setOntologyPlan} disabled={isUploading} />
+           ) : (
+             <p className="text-xs text-amber-600 dark:text-amber-400">
+-              当前未开启本体模式：若也未勾选下方「跳过图谱」，文档将走原生开放图谱流程，无法在文档列表中进入「本体匹配审核」。
++              默认先上传、解析和初始分块；完成后打开文档本体工作台，再选择分块及抽取策略。请保留下方「跳过图谱」。
+             </p>
+           )}
+         </div>

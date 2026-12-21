@@ -1,0 +1,285 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/OntologyNodeAttributes.test.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/OntologyNodeAttributes.test.tsx
+new file mode 100644
+index 0000000..658f171
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/OntologyNodeAttributes.test.tsx
+@@ -0,0 +1,48 @@
++import { describe, expect, test } from 'bun:test'
++import { renderToStaticMarkup } from 'react-dom/server'
++import OntologyNodeAttributes from './OntologyNodeAttributes'
++
++describe('OntologyNodeAttributes', () => {
++  test('renders named properties, every value, unit and evidence as text', () => {
++    const markup = renderToStaticMarkup(<OntologyNodeAttributes attributes={[
++      {
++        uri: 'urn:ontology:property:Device_temperature',
++        property_key: 'temperature',
++        display_name: '温度',
++        values: [
++          { value: 0, unit: '℃', evidence: [{ quote: '温度0℃', chunk_id: 'c1' }] },
++          { value: 31.5, unit: '℃', evidence: [{ quote: '温度31.5℃', chunk_id: 'c2' }] },
++        ]
++      },
++      { uri: 'urn:ontology:property:active', property_key: 'active', values: [{ value: false }] },
++      { uri: 'urn:ontology:property:note', property_key: 'note', values: [{ value: '<文本>', evidence: [{ quote: '原文<文本>' }] }] },
++    ]} />)
++    expect(markup).toContain('抽取属性')
++    expect(markup).toContain('温度')
++    expect(markup).toContain('temperature')
++    expect(markup).toContain('2 个值')
++    expect(markup).toContain('>0<span')
++    expect(markup).toContain('>31.5<span')
++    expect(markup).toContain('℃')
++    expect(markup).toContain('>false</div>')
++    expect(markup).toContain('温度0℃')
++    expect(markup).toContain('温度31.5℃')
++    expect(markup).toContain('c1')
++    expect(markup).toContain('c2')
++    expect(markup).toContain('&lt;文本&gt;')
++    expect(markup).not.toContain('<文本>')
++    expect(markup).not.toContain('&quot;values&quot;')
++  })
++
++  test('reports an attribute-free node and renders empty strings distinctly', () => {
++    expect(renderToStaticMarkup(<OntologyNodeAttributes attributes={[]} />)).toContain('该节点暂无抽取属性')
++    const markup = renderToStaticMarkup(<OntologyNodeAttributes attributes={[
++      { uri: 'empty', values: [] },
++      { uri: 'string', values: [{ value: '' }] },
++      { uri: 'null', values: [{ value: null }] }
++    ]} />)
++    expect(markup).toContain('暂无值')
++    expect(markup).toContain('空字符串')
++    expect(markup).toContain('空值')
++  })
++})
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/OntologyNodeAttributes.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/OntologyNodeAttributes.tsx
+new file mode 100644
+index 0000000..54cb684
+--- /dev/null
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/OntologyNodeAttributes.tsx
+@@ -0,0 +1,74 @@
++import { Fragment } from 'react'
++
++type ExtractedValue = {
++  value: string | number | boolean | null
++  unit?: string | null
++  evidence?: { quote: string; chunk_id?: string; attempt_id?: string }[]
++}
++
++export type ExtractedAttribute = {
++  uri: string
++  property_key?: string
++  display_name?: string
++  values: ExtractedValue[]
++}
++
++const readableValue = (value: ExtractedValue['value']) =>
++  value === null ? '（空值）' : value === '' ? '（空字符串）' : String(value)
++
++/** Structured display of the actual fused values; never edit or infer facts. */
++export default function OntologyNodeAttributes({ attributes }: { attributes: ExtractedAttribute[] }) {
++  return (
++    <section aria-label="抽取属性" className="min-w-0">
++      <div className="mb-2 flex items-center justify-between gap-2">
++        <h3 className="text-sm font-semibold">抽取属性</h3>
++        <span className="text-muted-foreground">{attributes.length} 项</span>
++      </div>
++      {attributes.length === 0 ? (
++        <p className="rounded border border-dashed p-3 text-muted-foreground">该节点暂无抽取属性。</p>
++      ) : (
++        <dl className="divide-y rounded border">
++          {attributes.map(attribute => {
++            const key = attribute.property_key || attribute.uri
++            const name = attribute.display_name || key
++            return (
++              <div key={attribute.uri} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-2 px-2 py-2.5">
++                <dt className="min-w-0 break-all font-medium" title={attribute.uri}>
++                  {name}
++                  {name !== key && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{key}</span>}
++                  {attribute.values.length > 1 && <span className="mt-1 block text-xs font-normal text-muted-foreground">{attribute.values.length} 个值</span>}
++                </dt>
++                <dd className="min-w-0">
++                  {attribute.values.length === 0 ? <span className="text-muted-foreground">暂无值</span> : (
++                    <ul className="space-y-2">
++                      {attribute.values.map((value, index) => (
++                        <li key={index} className="min-w-0">
++                          <div className="whitespace-pre-wrap break-words select-text">
++                            {readableValue(value.value)}{value.unit && <span className="ml-1 text-muted-foreground">{value.unit}</span>}
++                          </div>
++                          {!!value.evidence?.length && (
++                            <details className="mt-1 rounded bg-muted/50 px-1.5 py-1">
++                              <summary className="cursor-pointer text-muted-foreground">原文证据（{value.evidence.length}）</summary>
++                              <div className="mt-1 space-y-1.5">
++                                {value.evidence.map((evidence, evidenceIndex) => (
++                                  <Fragment key={evidenceIndex}>
++                                    <blockquote className="whitespace-pre-wrap break-words border-l-2 pl-1.5">{evidence.quote}</blockquote>
++                                    {evidence.chunk_id && <p className="break-all text-[10px] text-muted-foreground">文本块：{evidence.chunk_id}</p>}
++                                  </Fragment>
++                                ))}
++                              </div>
++                            </details>
++                          )}
++                        </li>
++                      ))}
++                    </ul>
++                  )}
++                </dd>
++              </div>
++            )
++          })}
++        </dl>
++      )}
++    </section>
++  )
++}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx
+index bd73ea0..9ff8f77 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/graph/PropertiesView.tsx
+@@ -6,6 +6,7 @@ import Button from '@/components/ui/Button'
+ import { useTranslation } from 'react-i18next'
+ import { GitBranchPlus, Scissors, Lock } from 'lucide-react'
+ import EditablePropertyRow from './EditablePropertyRow'
++import OntologyNodeAttributes, { type ExtractedAttribute } from './OntologyNodeAttributes'
+ 
+ /**
+  * Component that view properties of elements in graph.
+@@ -24,13 +25,15 @@ const PropertiesView = ({readOnly=false}:{readOnly?:boolean}) => {
+   const { currentElement, currentType } = useMemo(() => {
+     let type: 'node' | 'edge' | null = null
+     let element: RawNodeType | RawEdgeType | null = null
+-    if (focusedNode) {
++    // On read-only extraction graphs only display a clicked/selected element.
++    // Hovering over other nodes must not replace the open attribute details.
++    if (!readOnly && focusedNode) {
+       type = 'node'
+       element = getNode?.(focusedNode) ?? null
+     } else if (selectedNode) {
+       type = 'node'
+       element = getNode?.(selectedNode) ?? null
+-    } else if (focusedEdge) {
++    } else if (!readOnly && focusedEdge) {
+       type = 'edge'
+       element = getEdge?.(focusedEdge, true) ?? null
+     } else if (selectedEdge) {
+@@ -54,7 +57,9 @@ const PropertiesView = ({readOnly=false}:{readOnly?:boolean}) => {
+     return <></>
+   }
+   return (
+-    <div className="bg-background/80 max-w-xs rounded-lg border-2 p-2 text-xs backdrop-blur-lg">
++    <div className={readOnly
++      ? "bg-background w-80 sm:w-96 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain rounded-lg border-2 p-3 text-xs shadow-lg"
++      : "bg-background/80 max-w-xs rounded-lg border-2 p-2 text-xs backdrop-blur-lg"}>
+       {currentType == 'node' ? (
+         <NodePropertiesView node={currentElement as any} pipelineBusy={pipelineBusy} readOnly={readOnly} />
+       ) : (
+@@ -269,12 +274,53 @@ const NodePropertiesView = ({ node, pipelineBusy, readOnly }: { node: NodeType;
+     useGraphStore.getState().triggerNodePrune(node.id)
+   }
+ 
++  const attributes = Array.isArray(node.properties.attributes)
++    ? node.properties.attributes as ExtractedAttribute[]
++    : []
++  const metadata = (
++    <>
++      <div className="bg-primary/5 max-h-96 overflow-auto rounded p-1">
++        <PropertyRow name={t('graphPanel.propertiesView.node.id')} value={String(node.id)} />
++        <PropertyRow
++          name={t('graphPanel.propertiesView.node.labels')}
++          value={node.labels.join(', ')}
++          onClick={() => {
++            useGraphStore.getState().setSelectedNode(node.id, true)
++          }}
++        />
++        <PropertyRow name={t('graphPanel.propertiesView.node.degree')} value={node.degree} />
++      </div>
++      <h3 className="text-md pl-1 font-bold tracking-wide text-amber-700">{t('graphPanel.propertiesView.node.properties')}</h3>
++      <div className="bg-primary/5 max-h-96 overflow-auto rounded p-1">
++        {Object.keys(node.properties)
++          .sort()
++          .map((name) => {
++            if (name === 'created_at' || name === 'truncate' || (readOnly && name === 'attributes')) return null;
++            return (
++              <PropertyRow
++                key={name}
++                name={name}
++                value={node.properties[name]}
++                nodeId={String(node.id)}
++                entityId={node.properties['entity_id']}
++                entityType="node"
++                isEditable={!readOnly && (name === 'description' || name === 'entity_id' || name === 'entity_type')}
++                truncate={node.properties['truncate']}
++                pipelineBusy={pipelineBusy}
++              />
++            )
++          })}
++      </div>
++    </>
++  )
++
+   return (
+     <div className="flex flex-col gap-2">
+       <div className="flex justify-between items-center">
+         <h3 className="text-md pl-1 font-bold tracking-wide text-blue-700">{t('graphPanel.propertiesView.node.title')}</h3>
+         <div className="flex gap-3">
+-          {pipelineBusy && (
++          {readOnly && <Button size="sm" variant="ghost" onClick={() => useGraphStore.getState().clearSelection()}>关闭</Button>}
++          {!readOnly && pipelineBusy && (
+             <Button
+               type="button"
+               size="icon"
+@@ -308,38 +354,22 @@ const NodePropertiesView = ({ node, pipelineBusy, readOnly }: { node: NodeType;
+           </Button></>}
+         </div>
+       </div>
+-      <div className="bg-primary/5 max-h-96 overflow-auto rounded p-1">
+-        <PropertyRow name={t('graphPanel.propertiesView.node.id')} value={String(node.id)} />
+-        <PropertyRow
+-          name={t('graphPanel.propertiesView.node.labels')}
+-          value={node.labels.join(', ')}
+-          onClick={() => {
+-            useGraphStore.getState().setSelectedNode(node.id, true)
+-          }}
+-        />
+-        <PropertyRow name={t('graphPanel.propertiesView.node.degree')} value={node.degree} />
+-      </div>
+-      <h3 className="text-md pl-1 font-bold tracking-wide text-amber-700">{t('graphPanel.propertiesView.node.properties')}</h3>
+-      <div className="bg-primary/5 max-h-96 overflow-auto rounded p-1">
+-        {Object.keys(node.properties)
+-          .sort()
+-          .map((name) => {
+-            if (name === 'created_at' || name === 'truncate') return null; // Hide created_at and truncate properties
+-            return (
+-              <PropertyRow
+-                key={name}
+-                name={name}
+-                value={node.properties[name]}
+-                nodeId={String(node.id)}
+-                entityId={node.properties['entity_id']}
+-                entityType="node"
+-                isEditable={!readOnly && (name === 'description' || name === 'entity_id' || name === 'entity_type')}
+-                truncate={node.properties['truncate']}
+-                pipelineBusy={pipelineBusy}
+-              />
+-            )
+-          })}
+-      </div>
++      {readOnly ? (
++        <>
++          <div className="min-w-0 rounded bg-muted/50 p-2.5">
++            <p className="break-words text-base font-semibold">{String(node.properties.entity_id ?? node.labels.join(', '))}</p>
++            {node.properties.class_uri && <p className="mt-1 break-all text-muted-foreground" title={String(node.properties.class_uri)}>
++              {String(node.properties.class_uri).split(/[#/:]/).pop()}
++            </p>}
++            {node.properties.document_name && <p className="mt-1 break-words text-muted-foreground">来源：{String(node.properties.document_name)}</p>}
++          </div>
++          <OntologyNodeAttributes attributes={attributes} />
++          <details className="rounded border p-2">
++            <summary className="cursor-pointer text-muted-foreground">节点元数据</summary>
++            <div className="mt-2 space-y-2">{metadata}</div>
++          </details>
++        </>
++      ) : metadata}
+       {node.relationships.length > 0 && (
+         <>
+           <h3 className="text-md pl-1 font-bold tracking-wide text-emerald-700">

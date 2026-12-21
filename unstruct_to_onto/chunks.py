@@ -30,6 +30,24 @@ async def prepared_snapshot(rag, doc_id):
     return status, _snapshot(status)
 
 
+def is_workbench_upload(status):
+    return (status.get("track_id") or "").startswith("workbench_")
+
+
+async def review_document_snapshot(rag, doc_id, *, source_revision_hint=None):
+    status = await rag.doc_status.get_by_id(doc_id)
+    if status is None:
+        raise DocumentNotFound(doc_id)
+    if is_workbench_upload(status) and (
+        status.get("status") != "processed"
+        or status.get("chunks_count") == 0
+        or source_revision_hint == status["track_id"]
+    ):
+        # The same upload backs the review before and after its first parse.
+        return status, (status["track_id"], None, ())
+    return status, _snapshot(status)
+
+
 def source_revision(snapshot):
     return {"updated_at": snapshot[0], "content_hash": snapshot[1]}
 

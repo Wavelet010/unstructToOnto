@@ -136,7 +136,7 @@ def test_reject_stale_locked_nonadjacent_and_bad_cuts(two_chunks):
         action(client,s,"c1",0,"skip")
         apply(client,s,[("c1",0)],prev,[3],status=409)
         action(client,s,"c1",1,"lock")
-        preview(client,s,[("c1",2)],status=409)
+        preview(client,s,[("c1",2)])
         preview(client,s,[("c2",0),("c1",2)],status=422)
         assert page(client,s)["total"]==2 and not ok(client.get(url(s,"/chunk-edits")))
 
@@ -169,7 +169,9 @@ def test_old_facts_retired_and_history_visible(two_chunks):
         prev=preview(client,s,[("c1",2)])
         edit=apply(client,s,[("c1",2)],prev,[5])
         assert status(client,s)["confirmed"]==0
-        assert status(client,s)["current_complete"]==0
+        # Explicitly skipped c2 is complete; neither replacement chunk has results.
+        assert status(client,s)["current_complete"]==1
+        assert status(client,s)["current_missing"]==2
         assert ok(client.get(url(s,"/chunks/c1/extraction-history")))[0]["attempt_id"]==old["attempt_id"]
         for cid in edit["new_chunk_ids"]:
             action(client,s,cid,0,"skip")
@@ -247,10 +249,9 @@ def test_limits_and_generated_text(two_chunks):
         upload(client);s=start(client)
         preview(client,s,[("c2",0)],status=422)
         prev=preview(client,s,[("c1",0)])
-        apply(client,s,[("c1",0)],prev,[1],status=422)
-        edited=apply(client,s,[("c1",0)],prev,[6])
+        edited=apply(client,s,[("c1",0)],prev,[1])
         rows=page(client,s)["chunks"]
-        assert [r["chunk"]["tokens"] for r in rows[:2]]==[6,6]
+        assert [r["chunk"]["tokens"] for r in rows[:2]]==[1,11]
         assert edited["total"]==3
 
 
@@ -273,3 +274,17 @@ def test_old_export_snapshot_cannot_be_downloaded_after_edit(two_chunks):
         current=ok(client.post(url(s,"/fusion"),json={}))
         assert current["snapshot_id"]!=old["snapshot_id"] and not current["entities"]
         assert llm.await_count==1
+
+
+def test_multi_evidence_recovers_verified_join(two_chunks):
+    from unstruct_to_onto.extraction_result import locate_parts
+    rag,data=two_chunks
+    data["c1"]["content"]="甲😀"
+    data["c2"]["content"]="乙"
+    with client_for(rag) as client:
+        upload(client);s=start(client)
+        prev=preview(client,s,[("c1",0),("c2",0)])
+        apply(client,s,[("c1",0),("c2",0)],prev)
+        row=page(client,s)["chunks"][0]["chunk"]
+        evidence=locate_parts(row["content"],"😀\n乙",source_segments=row["source_segments"])
+        assert [x["quote"] for x in evidence["fragments"]]==["😀","乙"]

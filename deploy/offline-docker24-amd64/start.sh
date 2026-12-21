@@ -2,7 +2,7 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-IMAGE_REF="unstruct-to-onto:b16ac4e-amd64"
+IMAGE_REF="unstruct-to-onto:23b1d3f-amd64"
 IMAGE_ARCHIVE="$SCRIPT_DIR/image.tar.gz"
 CONFIG_FILE="$SCRIPT_DIR/config.env"
 CONTAINER_NAME="${CONTAINER_NAME:-unstruct-to-onto}"
@@ -64,6 +64,8 @@ docker run -d \
     --pull never \
     --add-host host.docker.internal:host-gateway \
     --env-file "$CONFIG_FILE" \
+    -e AUTH_ACCOUNTS= \
+    -e LIGHTRAG_API_KEY= \
     -e HOST=0.0.0.0 \
     -e PORT=9621 \
     -e WORKING_DIR=/app/data/rag_storage \

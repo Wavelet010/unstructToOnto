@@ -1,0 +1,1694 @@
+diff --git a/fixed-pkg/lightrag/lightrag/pipeline.py b/fixed-pkg/lightrag/lightrag/pipeline.py
+--- a/fixed-pkg/lightrag/lightrag/pipeline.py
++++ b/fixed-pkg/lightrag/lightrag/pipeline.py
+@@ -617,6 +617,8 @@
+                 _extra_val = content_data.get(_extra_key)
+                 if _extra_val:
+                     metadata[_extra_key] = _extra_val
++            if content_data.get("awaiting_workbench"):
++                metadata["awaiting_workbench"] = True
+             if metadata:
+                 base["metadata"] = metadata
+             return base
+@@ -941,6 +943,13 @@
+                     f"File processing error: - ID: {doc_id} {error_doc['file_path']}"
+                 )
+ 
++    async def _queued_documents(self) -> dict[str, DocProcessingStatus]:
++        documents = await self.doc_status.get_docs_by_statuses(list(_INFLIGHT_DOC_STATUSES))
++        return {
++            doc_id: status for doc_id, status in documents.items()
++            if not (status.metadata or {}).get("awaiting_workbench")
++        }
++
+     async def apipeline_process_enqueue_documents(self) -> None:
+         """
+         Process pending documents by splitting them into chunks, processing
+@@ -965,9 +974,7 @@
+             if not pipeline_status.get("busy", False):
+                 to_process_docs: dict[
+                     str, DocProcessingStatus
+-                ] = await self.doc_status.get_docs_by_statuses(
+-                    list(_INFLIGHT_DOC_STATUSES)
+-                )
++                ] = await self._queued_documents()
+ 
+                 if not to_process_docs:
+                     logger.info("No documents to process")
+@@ -1054,9 +1061,7 @@
+                     ):
+                         busy_released_in_loop = True
+                         break
+-                    to_process_docs = await self.doc_status.get_docs_by_statuses(
+-                        list(_INFLIGHT_DOC_STATUSES)
+-                    )
++                    to_process_docs = await self._queued_documents()
+                     continue
+ 
+                 # Validate document data consistency and fix any issues
+@@ -1076,9 +1081,7 @@
+                     ):
+                         busy_released_in_loop = True
+                         break
+-                    to_process_docs = await self.doc_status.get_docs_by_statuses(
+-                        list(_INFLIGHT_DOC_STATUSES)
+-                    )
++                    to_process_docs = await self._queued_documents()
+                     continue
+ 
+                 log_message = f"Processing {len(to_process_docs)} document(s)"
+@@ -1112,9 +1115,7 @@
+                 pipeline_status["history_messages"].append(log_message)
+ 
+                 # Check for pending documents again
+-                to_process_docs = await self.doc_status.get_docs_by_statuses(
+-                    list(_INFLIGHT_DOC_STATUSES)
+-                )
++                to_process_docs = await self._queued_documents()
+ 
+         finally:
+             stopped_message = "Enqueued document processing pipeline stopped"
+diff --git a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+--- a/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
++++ b/fixed-pkg/lightrag/lightrag/api/routers/document_routes.py
+@@ -2636,6 +2636,7 @@
+         profile: Optional[str] = Form(None),
+         skip_graph: bool = Form(False),
+         ontology_plan: Optional[str] = Form(None),
++        defer_processing: bool = Form(False),
+     ):
+         """
+         Upload a file to the input directory and index it.
+@@ -2718,7 +2719,7 @@
+                 flight, 413 file too large, 500 other errors.
+         """
+         from unstruct_to_onto.native_upload import validate_upload_plan, reserve_upload_plan, complete_upload_plan
+-        plan = await validate_upload_plan(rag, ontology_plan)
++        plan = None if defer_processing else await validate_upload_plan(rag, ontology_plan)
+         if plan is not None:
+             skip_graph = True
+         slot_reserved = False
+@@ -2753,7 +2754,7 @@
+ 
+             # Parse optional chunking strategy from JSON form field
+             parsed_chunking: Optional[TextChunkingConfig] = None
+-            if chunking:
++            if chunking and not defer_processing:
+                 try:
+                     parsed_chunking = TextChunkingConfig.model_validate_json(chunking)
+                 except Exception as exc:
+@@ -2872,6 +2873,18 @@
+                     detail=f"File too large. Maximum size: {global_args.max_upload_size / 1024 / 1024:.1f}MB, uploaded: {bytes_written / 1024 / 1024:.1f}MB",
+                 )
+ 
++            if defer_processing:
++                track_id = generate_track_id("workbench")
++                accepted, _ = await pipeline_enqueue_file(
++                    rag, file_path, track_id, skip_graph=True,
++                    extra_metadata={"awaiting_workbench": True},
++                )
++                if not accepted:
++                    raise HTTPException(422, "无法登记上传文档")
++                return InsertResponse(
++                    status="success", message=f"已上传 {safe_filename}", track_id=track_id,
++                )
++
+             track_id = generate_track_id("upload")
+             if plan is not None:
+                 try:
+@@ -2933,6 +2946,39 @@
+             # failure), release here.  No drain coordination needed —
+             # any sibling bg task triggers its own processing pass.
+             if slot_reserved:
++                await _release_enqueue_slot(rag)
++
++    @router.post(
++        "/{doc_id}/prepare", response_model=InsertResponse, dependencies=[Depends(combined_auth)]
++    )
++    async def prepare_uploaded_document(doc_id: str, background_tasks: BackgroundTasks):
++        from lightrag.kg.shared_storage import get_namespace_lock
++
++        reserved = await _reserve_enqueue_slot(rag)
++        try:
++            lock = get_namespace_lock("pipeline_status", workspace=rag.workspace)
++            async with lock:
++                status = await rag.doc_status.get_by_id(doc_id)
++                if status is None:
++                    raise HTTPException(404, "文档不存在")
++                track_id = status.get("track_id") or ""
++                if not track_id.startswith("workbench_"):
++                    raise HTTPException(409, "该文档不属于待分块上传")
++                metadata = dict(status.get("metadata") or {})
++                deferred = metadata.pop("awaiting_workbench", False)
++                phase = get_doc_status_value(status)
++                if deferred or phase == DocStatus.FAILED.value:
++                    if await rag.full_docs.get_by_id(doc_id) is None:
++                        raise HTTPException(409, "文档没有可处理的原始文件记录")
++                    await rag.doc_status.upsert({doc_id: {
++                        **status, "status": DocStatus.PENDING, "metadata": metadata,
++                        "updated_at": datetime.now(timezone.utc).isoformat(),
++                    }})
++                if deferred or phase in (DocStatus.PENDING.value, DocStatus.FAILED.value):
++                    background_tasks.add_task(rag.apipeline_process_enqueue_documents)
++                return InsertResponse(status="success", message="已提交分块", track_id=track_id)
++        finally:
++            if reserved:
+                 await _release_enqueue_slot(rag)
+ 
+     @router.post(
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/App.tsx
+@@ -1,29 +1,25 @@
+ import { useState, useCallback, useEffect, useRef } from 'react'
+-import ThemeProvider from '@/components/ThemeProvider'
+ import TabVisibilityProvider from '@/contexts/TabVisibilityProvider'
+ import ApiKeyAlert from '@/components/ApiKeyAlert'
+ import StatusIndicator from '@/components/status/StatusIndicator'
+-import { SiteInfo, webuiPrefix } from '@/lib/constants'
+ import { useBackendState, useAuthStore } from '@/stores/state'
+ import { useSettingsStore } from '@/stores/settings'
+ import { getAuthStatus } from '@/api/lightrag'
+-import SiteHeader from '@/features/SiteHeader'
+ import { InvalidApiKeyError, RequireApiKeError } from '@/api/lightrag'
+-import { ZapIcon } from 'lucide-react'
+ 
+ import GraphViewer from '@/features/GraphViewer'
+ import DocumentManager from '@/features/DocumentManager'
+-import RetrievalView from '@/features/RetrievalView'
+-import ApiSite from '@/features/ApiSite'
+ 
+ import { Tabs, TabsContent } from '@/components/ui/Tabs'
+ 
+ function App() {
+   const message = useBackendState.use.message()
+   const enableHealthCheck = useSettingsStore.use.enableHealthCheck()
+-  const { webuiTitle } = useAuthStore()
+-  const currentTab = useSettingsStore.use.currentTab()
+-  useEffect(() => { if (currentTab === 'ontology') useSettingsStore.getState().setCurrentTab('documents') }, [currentTab])
++  const storedTab = useSettingsStore.use.currentTab()
++  const currentTab = storedTab === 'knowledge-graph' ? storedTab : 'documents'
++  useEffect(() => {
++    if (storedTab !== currentTab) useSettingsStore.getState().setCurrentTab(currentTab)
++  }, [storedTab, currentTab])
+   const [apiKeyAlertOpen, setApiKeyAlertOpen] = useState(false)
+   const [initializing, setInitializing] = useState(true) // Add initializing state
+   const versionCheckRef = useRef(false); // Prevent duplicate calls in Vite dev mode
+@@ -152,7 +148,7 @@
+   }, []); // Empty dependency array ensures it only runs once on mount
+ 
+   const handleTabChange = useCallback(
+-    (tab: string) => useSettingsStore.getState().setCurrentTab(tab as any),
++    (tab: string) => useSettingsStore.getState().setCurrentTab(tab === 'knowledge-graph' ? tab : 'documents'),
+     []
+   )
+ 
+@@ -167,67 +163,38 @@
+   }
+ 
+   return (
+-    <ThemeProvider>
+-      <TabVisibilityProvider>
+-        {initializing ? (
+-          // Loading state while initializing with simplified header
+-          <div className="flex h-screen w-screen flex-col">
+-            {/* Simplified header during initialization - matches SiteHeader structure */}
+-            <header className="border-border/40 bg-background/95 supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50 flex h-10 w-full border-b px-4 backdrop-blur">
+-              <div className="min-w-[200px] w-auto flex items-center">
+-                <a href={webuiPrefix} className="flex items-center gap-2">
+-                  <ZapIcon className="size-4 text-emerald-400" aria-hidden="true" />
+-                  <span className="font-bold md:inline-block">{webuiTitle || SiteInfo.name}</span>
+-                </a>
+-              </div>
+-
+-              {/* Empty middle section to maintain layout */}
+-              <div className="flex h-10 flex-1 items-center justify-center">
+-              </div>
+-
+-              {/* Empty right section to maintain layout */}
+-              <nav className="w-[200px] flex items-center justify-end">
+-              </nav>
+-            </header>
+-
+-            {/* Loading indicator in content area */}
+-            <div className="flex flex-1 items-center justify-center">
+-              <div className="text-center">
+-                <div className="mb-2 h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent mx-auto"></div>
+-                <p>Initializing...</p>
+-              </div>
++    <TabVisibilityProvider>
++      {initializing ? (
++        <div className="flex h-screen w-screen flex-col">
++          <div className="flex flex-1 items-center justify-center">
++            <div className="text-center">
++              <div className="mb-2 h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent mx-auto"></div>
++              <p>正在加载…</p>
+             </div>
+           </div>
+-        ) : (
+-          // Main content after initialization
+-          <main className="flex h-screen w-screen overflow-hidden">
+-            <Tabs
+-              value={currentTab === 'ontology' ? 'documents' : currentTab}
+-              className="!m-0 flex grow flex-col !p-0 overflow-hidden"
+-              onValueChange={handleTabChange}
+-            >
+-              <SiteHeader />
+-              <div className="relative grow">
+-                <TabsContent value="documents" className="absolute top-0 right-0 bottom-0 left-0 overflow-auto">
+-                  <DocumentManager />
+-                </TabsContent>
+-                <TabsContent value="knowledge-graph" className="absolute top-0 right-0 bottom-0 left-0 overflow-hidden">
+-                  <GraphViewer />
+-                </TabsContent>
+-                <TabsContent value="retrieval" className="absolute top-0 right-0 bottom-0 left-0 overflow-hidden">
+-                  <RetrievalView />
+-                </TabsContent>
+-                <TabsContent value="api" className="absolute top-0 right-0 bottom-0 left-0 overflow-hidden">
+-                  <ApiSite />
+-                </TabsContent>
+-              </div>
+-            </Tabs>
+-            {enableHealthCheck && <StatusIndicator />}
+-            <ApiKeyAlert open={apiKeyAlertOpen} onOpenChange={handleApiKeyAlertOpenChange} />
+-          </main>
+-        )}
+-      </TabVisibilityProvider>
+-    </ThemeProvider>
++        </div>
++      ) : (
++        // Main content after initialization
++        <main className="flex h-screen w-screen overflow-hidden">
++          <Tabs
++            value={currentTab}
++            className="!m-0 flex grow flex-col !p-0 overflow-hidden"
++            onValueChange={handleTabChange}
++          >
++            <div className="relative grow">
++              <TabsContent value="documents" className="absolute top-0 right-0 bottom-0 left-0 overflow-auto">
++                <DocumentManager />
++              </TabsContent>
++              <TabsContent value="knowledge-graph" className="absolute top-0 right-0 bottom-0 left-0 overflow-hidden">
++                <GraphViewer />
++              </TabsContent>
++            </div>
++          </Tabs>
++          {enableHealthCheck && <StatusIndicator />}
++          <ApiKeyAlert open={apiKeyAlertOpen} onOpenChange={handleApiKeyAlertOpenChange} />
++        </main>
++      )}
++    </TabVisibilityProvider>
+   )
+ }
+ 
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+@@ -1,113 +1,12 @@
+-import Button from '@/components/ui/Button'
+-import { SiteInfo, webuiPrefix } from '@/lib/constants'
+-import AppSettings from '@/components/AppSettings'
+ import { TabsList, TabsTrigger } from '@/components/ui/Tabs'
+-import { useSettingsStore } from '@/stores/settings'
+-import { useAuthStore } from '@/stores/state'
+-import { cn } from '@/lib/utils'
+ import { useTranslation } from 'react-i18next'
+-import { ZapIcon } from 'lucide-react'
+-import GithubIcon from '@/components/icons/GithubIcon'
+-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/Tooltip'
+ 
+-interface NavigationTabProps {
+-  value: string
+-  currentTab: string
+-  children: React.ReactNode
+-}
+-
+-function NavigationTab({ value, currentTab, children }: NavigationTabProps) {
++export default function DocumentNavigation() {
++  const { t } = useTranslation()
+   return (
+-    <TabsTrigger
+-      value={value}
+-      className={cn(
+-        'cursor-pointer px-2 py-1 transition-all',
+-        currentTab === value ? '!bg-emerald-400 !text-zinc-50' : 'hover:bg-background/60'
+-      )}
+-    >
+-      {children}
+-    </TabsTrigger>
++    <TabsList className="h-8">
++      <TabsTrigger value="documents">{t('header.documents')}</TabsTrigger>
++      <TabsTrigger value="knowledge-graph">{t('header.knowledgeGraph')}</TabsTrigger>
++    </TabsList>
+   )
+ }
+-
+-function TabsNavigation() {
+-  const currentTab = useSettingsStore.use.currentTab()
+-  const { t } = useTranslation()
+-
+-  return (
+-    <div className="flex h-8 self-center">
+-      <TabsList className="h-full gap-2">
+-        <NavigationTab value="documents" currentTab={currentTab}>
+-          {t('header.documents')}
+-        </NavigationTab>
+-        <NavigationTab value="knowledge-graph" currentTab={currentTab}>
+-          {t('header.knowledgeGraph')}
+-        </NavigationTab>
+-        <NavigationTab value="api" currentTab={currentTab}>
+-          {t('header.api')}
+-        </NavigationTab>
+-      </TabsList>
+-    </div>
+-  )
+-}
+-
+-export default function SiteHeader() {
+-  const { t } = useTranslation()
+-  const { isGuestMode, webuiTitle, webuiDescription } = useAuthStore()
+-
+-  // 浏览器标签页标题
+-  const pageTitle = webuiTitle || SiteInfo.name
+-  document.title = pageTitle
+-
+-  return (
+-    <header className="border-border/40 bg-background/95 supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50 flex h-10 w-full border-b px-4 backdrop-blur">
+-      <div className="min-w-[200px] w-auto flex items-center">
+-        <a href={webuiPrefix} className="flex items-center gap-2">
+-          <ZapIcon className="size-4 text-emerald-400" aria-hidden="true" />
+-          <span className="font-bold md:inline-block">{webuiTitle || SiteInfo.name}</span>
+-        </a>
+-        {webuiDescription && (
+-          <div className="flex items-center">
+-            <span className="mx-1 text-xs text-gray-500 dark:text-gray-400">|</span>
+-            <TooltipProvider>
+-              <Tooltip>
+-                <TooltipTrigger asChild>
+-                  <span className="font-medium text-sm cursor-default">
+-                    {webuiDescription}
+-                  </span>
+-                </TooltipTrigger>
+-                {webuiDescription && (
+-                  <TooltipContent side="bottom">
+-                    {webuiDescription}
+-                  </TooltipContent>
+-                )}
+-              </Tooltip>
+-            </TooltipProvider>
+-          </div>
+-        )}
+-      </div>
+-
+-      <div className="flex h-10 flex-1 items-center justify-center">
+-        <TabsNavigation />
+-        {isGuestMode && (
+-          <div className="ml-2 self-center px-2 py-1 text-xs bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200 rounded-md">
+-            {t('login.guestMode', 'Guest Mode')}
+-          </div>
+-        )}
+-      </div>
+-
+-      <nav className="w-[200px] flex items-center justify-end">
+-        <div className="flex items-center gap-2">
+-          {SiteInfo.github && (
+-            <Button variant="ghost" size="icon" side="bottom" tooltip={t('header.projectRepository')}>
+-              <a href={SiteInfo.github} target="_blank" rel="noopener noreferrer">
+-                <GithubIcon className="size-4" />
+-              </a>
+-            </Button>
+-          )}
+-          <AppSettings />
+-        </div>
+-      </nav>
+-    </header>
+-  )
+-}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/DocumentManager.tsx
+@@ -2,7 +2,6 @@
+ import { useTranslation } from 'react-i18next'
+ import { useSettingsStore } from '@/stores/settings'
+ import Button from '@/components/ui/Button'
+-import { cn } from '@/lib/utils'
+ import {
+   Table,
+   TableBody,
+@@ -32,7 +31,6 @@
+ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/Tooltip'
+ 
+ import {
+-  scanNewDocuments,
+   getDocumentsPaginatedWithTimeout,
+   ontologyReviewRequest,
+   DocsStatusesResponse,
+@@ -46,8 +44,8 @@
+ import { useBackendState } from '@/stores/state'
+ import { copyToClipboard } from '@/utils/clipboard'
+ 
+-import { RefreshCwIcon, ActivityIcon, ArrowUpIcon, ArrowDownIcon, RotateCcwIcon, CheckSquareIcon, XIcon, AlertTriangle, Info, CopyIcon } from 'lucide-react'
+-import PipelineStatusDialog from '@/components/documents/PipelineStatusDialog'
++import { ArrowUpIcon, ArrowDownIcon, CheckSquareIcon, XIcon, AlertTriangle, Info, CopyIcon } from 'lucide-react'
++import DocumentNavigation from '@/features/SiteHeader'
+ import {
+   getStatusBucket,
+   getStatusRequestFilters,
+@@ -79,7 +77,6 @@
+ 
+ const hasActiveDocumentsStatus = (counts: Record<string, number>): boolean =>
+   getAggregateCount(counts, 'PROCESSING', 'processing', 'PARSING', 'parsing', 'ANALYZING', 'analyzing') > 0 ||
+-  getCountValue(counts, 'PENDING', 'pending') > 0 ||
+   getCountValue(counts, 'PREPROCESSED', 'preprocessed') > 0
+ 
+ const buildLegacyDocs = (documents: DocStatusResponse[]): DocsStatusesResponse => {
+@@ -395,8 +392,7 @@
+     };
+   }, []);
+ 
+-  const [showPipelineStatus, setShowPipelineStatus] = useState(false)
+-  const { t, i18n } = useTranslation()
++  const { t } = useTranslation()
+   const health = useBackendState.use.health()
+   const pipelineActive = useBackendState.use.pipelineActive()
+ 
+@@ -432,17 +428,7 @@
+   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
+ 
+   // State for document status filter
+-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
+-
+-  // State to store page number for each status filter
+-  const [pageByStatus, setPageByStatus] = useState<Record<StatusFilter, number>>({
+-    all: 1,
+-    completed: 1,
+-    parse: 1,
+-    analyze: 1,
+-    process: 1,
+-    failed: 1,
+-  });
++  const statusFilter = 'all' as const;
+ 
+   // State for document selection
+   const [selectedDocIds, setSelectedDocIds] = useState<string[]>([])
+@@ -476,12 +462,6 @@
+   // refreshDocumentsThrottled() to enforce a minimum 2s wall-clock interval.
+   const lastPaginatedAtRef = useRef(0);
+   const pendingPaginatedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+-  // Activity probe: exponential-backoff burst of /health calls that stops once
+-  // pipelineActive flips true. Holds the pending setTimeout ids so re-entry can
+-  // reset the schedule to t=0.
+-  const probeTimersRef = useRef<ReturnType<typeof setTimeout>[] | null>(null);
+-  const probeActiveRef = useRef(false);
+-
+   // Add retry mechanism state (read by circuit breaker via setRetryState only).
+   const [, setRetryState] = useState({
+     count: 0,
+@@ -528,15 +508,6 @@
+     // Reset page to 1 when sorting changes
+     setPagination(prev => ({ ...prev, page: 1 }));
+ 
+-    // Reset all status filters' page memory since sorting affects all
+-    setPageByStatus({
+-      all: 1,
+-      completed: 1,
+-      parse: 1,
+-      analyze: 1,
+-      process: 1,
+-      failed: 1,
+-    });
+   };
+ 
+   // Sort documents based on current sort field and direction
+@@ -697,26 +668,6 @@
+     }
+   }, [hasCurrentPageSelection, isCurrentPageFullySelected, currentPageDocIds.length, handleSelectCurrentPage, handleDeselectAll, t])
+ 
+-  // Calculate document counts for each status
+-  const documentCounts = useMemo(() => {
+-    if (!docs) return { all: 0 } as Record<string, number>;
+-
+-    const counts: Record<string, number> = { all: 0 };
+-
+-    Object.entries(docs.statuses).forEach(([status, documents]) => {
+-      counts[status] = documents.length;
+-      counts.all += documents.length;
+-    });
+-
+-    return counts;
+-  }, [docs]);
+-
+-  const completedCount = getCountValue(statusCounts, 'PROCESSED', 'processed') || documentCounts.completed || 0;
+-  const parseCount = getCountValue(statusCounts, 'PARSING', 'parsing') || documentCounts.parse || 0;
+-  const analyzeCount = getCountValue(statusCounts, 'ANALYZING', 'analyzing') || documentCounts.analyze || 0;
+-  const processCount = getCountValue(statusCounts, 'PROCESSING', 'processing') || documentCounts.process || 0;
+-  const failedCount = getCountValue(statusCounts, 'FAILED', 'failed') || documentCounts.failed || 0;
+-
+   // Store previous status counts
+   // Fingerprint of per-bucket counts. Kept key-agnostic on purpose: `docs.statuses`
+   // may be keyed by raw DocStatus (backend) or by filter bucket (buildLegacyDocs),
+@@ -853,15 +804,6 @@
+     // Save the new page size to the store
+     setDocumentsPageSize(newPageSize);
+ 
+-    // Reset all status filters to page 1 when page size changes
+-    setPageByStatus({
+-      all: 1,
+-      completed: 1,
+-      parse: 1,
+-      analyze: 1,
+-      process: 1,
+-      failed: 1,
+-    });
+ 
+     setPagination(prev => ({ ...prev, page: 1, page_size: newPageSize }));
+   }, [pagination.page_size, setDocumentsPageSize]);
+@@ -925,17 +867,11 @@
+ 
+             if (!isMountedRef.current || isStaleRequest()) return;
+ 
+-            setPageByStatus(prev => ({ ...prev, [query.statusFilter]: lastPage }));
+             updateComponentState(lastPageResponse);
+             return;
+           }
+         }
+ 
+-        setPageByStatus(prev => (
+-          prev[query.statusFilter] === pageToFetch
+-            ? prev
+-            : { ...prev, [query.statusFilter]: pageToFetch }
+-        ));
+         updateComponentState(response);
+       }
+ 
+@@ -1045,72 +981,6 @@
+     }, 2000 - gap)
+   }, [handleIntelligentRefresh]);
+ 
+-  // Activity probe: short exponential-backoff burst of /health checks fired
+-  // after scan/upload triggers. Stops as soon as pipelineActive flips true so
+-  // we can hand off to the existing 5s active polling cadence. Re-entry
+-  // (e.g. another scan while a probe is mid-flight) cancels the current
+-  // schedule and restarts at t=0 so the latest action gets a fresh observation
+-  // window.
+-  const startActivityProbe = useCallback((reason: string) => {
+-    if (probeTimersRef.current) {
+-      probeTimersRef.current.forEach((id) => clearTimeout(id))
+-      probeTimersRef.current = null
+-    }
+-    probeActiveRef.current = true
+-    const timers: ReturnType<typeof setTimeout>[] = []
+-    const probeSchedule = [0, 1000, 2000, 4000, 8000, 16000] as const
+-    const refreshAt = new Set<number>([0, 2000, 4000, 8000, 16000])
+-    const cleanup = () => {
+-      timers.forEach((id) => clearTimeout(id))
+-      if (probeTimersRef.current === timers) {
+-        probeTimersRef.current = null
+-        probeActiveRef.current = false
+-      }
+-    }
+-    probeSchedule.forEach((delay, index) => {
+-      const id = setTimeout(async () => {
+-        if (!isMountedRef.current) {
+-          cleanup()
+-          return
+-        }
+-        try {
+-          await useBackendState.getState().check()
+-        } catch (err) {
+-          console.error(`Activity probe (${reason}) check failed:`, err)
+-        }
+-        if (!isMountedRef.current) {
+-          cleanup()
+-          return
+-        }
+-        if (refreshAt.has(delay)) {
+-          refreshDocumentsThrottled()
+-        }
+-        // Exit conditions (in priority order):
+-        //  - pipelineActive=true AND the document list has caught up: the 5s
+-        //    active polling cadence will take over from here.
+-        //  - pipelineActive=false after the first tick: the scan/upload didn't
+-        //    actually start any work (e.g. scan found nothing new, upload was
+-        //    rejected) — no point continuing to burst /health.
+-        //  - last tick: time budget exhausted, hand off to the polling loop.
+-        // Note: NOT stopping on bare `pipelineActive=true` is intentional.
+-        // /health flips to active on scanning/pending_enqueues before the new
+-        // doc rows are visible in /documents/paginated, so a premature exit
+-        // would strand the UI in 30s idle polling while classification is
+-        // still running.
+-        const active = useBackendState.getState().pipelineActive
+-        const docsActive = hasActiveDocumentsStatus(statusCountsRef.current)
+-        const isLast = index === probeSchedule.length - 1
+-        const stop = (active && docsActive) || (!active && index > 0) || isLast
+-        if (stop) {
+-          cleanup()
+-        }
+-      }, delay)
+-      timers.push(id)
+-    })
+-    probeTimersRef.current = timers
+-  }, [refreshDocumentsThrottled]);
+-
+-  // New paginated data fetching function
+   const fetchPaginatedDocuments = useCallback(async (
+     page: number,
+     pageSize: number,
+@@ -1158,44 +1028,6 @@
+     }, intervalMs);
+   }, [refreshDocumentsThrottled, clearPollingInterval, isCircuitBreakerOpen, recordSuccess]);
+ 
+-  const scanDocuments = useCallback(async () => {
+-    try {
+-      if (!isMountedRef.current) return;
+-
+-      const { status, message } = await scanNewDocuments();
+-
+-      if (!isMountedRef.current) return;
+-
+-      toast.message(message || status);
+-
+-      if (status === 'scanning_started') {
+-        // Activity probe drives /health bursts + throttled document refreshes.
+-        // It exits as soon as pipelineActive flips true, after which the
+-        // standard 5s polling cadence (driven by hasActiveDocumentsStatus)
+-        // takes over.
+-        startActivityProbe('scan');
+-      } else {
+-        // scanning_skipped_pipeline_busy: a single check+refresh is enough,
+-        // no need to start the probe (pipeline is already active).
+-        useBackendState.getState().check().catch(() => undefined);
+-        refreshDocumentsThrottled();
+-      }
+-    } catch (err) {
+-      if (isMountedRef.current) {
+-        toast.error(t('documentPanel.documentManager.errors.scanFailed', { error: errorMessage(err) }));
+-      }
+-    }
+-  }, [t, startActivityProbe, refreshDocumentsThrottled])
+-
+-  // Handle manual refresh with pagination reset logic
+-  const handleManualRefresh = useCallback(async () => {
+-    await enqueueRefresh({
+-      type: 'manual',
+-      query: buildQuerySnapshot(),
+-      requestVersion: latestRefreshRequestVersionRef.current
+-    });
+-  }, [buildQuerySnapshot, enqueueRefresh]);
+-
+   useEffect(() => {
+     latestRefreshRequestVersionRef.current += 1
+   }, [pagination.page, pagination.page_size, statusFilter, sortField, sortDirection])
+@@ -1253,13 +1085,11 @@
+       .join('|')
+ 
+     // Trigger health check if any bucket count changed and component is still
+-    // mounted. Skip when the activity probe is running — the probe already drives
+-    // /health on its own schedule, and double-firing would burn cache and skew rate.
+-    if (fingerprint !== prevStatusFingerprint.current && isMountedRef.current && !probeActiveRef.current) {
++    // mounted.
++    if (fingerprint !== prevStatusFingerprint.current && isMountedRef.current) {
+       useBackendState.getState().check()
+     }
+ 
+-    // Always update the snapshot so the first post-probe transition still fires.
+     prevStatusFingerprint.current = fingerprint
+   }, [docs]);
+ 
+@@ -1267,25 +1097,8 @@
+   const handlePageChange = useCallback((newPage: number) => {
+     if (newPage === pagination.page) return;
+ 
+-    // Save the new page for current status filter
+-    setPageByStatus(prev => ({ ...prev, [statusFilter]: newPage }));
+     setPagination(prev => ({ ...prev, page: newPage }));
+   }, [pagination.page, statusFilter]);
+-
+-  // Handle status filter change - only update state
+-  const handleStatusFilterChange = useCallback((newStatusFilter: StatusFilter) => {
+-    if (newStatusFilter === statusFilter) return;
+-
+-    // Save current page for the current status filter
+-    setPageByStatus(prev => ({ ...prev, [statusFilter]: pagination.page }));
+-
+-    // Get the saved page for the new status filter
+-    const newPage = pageByStatus[newStatusFilter];
+-
+-    // Update status filter and restore the saved page
+-    setStatusFilter(newStatusFilter);
+-    setPagination(prev => ({ ...prev, page: newPage }));
+-  }, [statusFilter, pagination.page, pageByStatus]);
+ 
+   // Handle documents deleted callback
+   const handleDocumentsDeleted = useCallback(async () => {
+@@ -1394,29 +1207,7 @@
+       </CardHeader>
+       <CardContent className="flex-1 flex flex-col min-h-0 overflow-auto">
+         <div className="flex justify-between items-center gap-2 mb-2">
+-          <div className="flex gap-2">
+-            <Button
+-              variant="outline"
+-              onClick={scanDocuments}
+-              side="bottom"
+-              tooltip={t('documentPanel.documentManager.scanTooltip')}
+-              size="sm"
+-            >
+-              <RefreshCwIcon /> {t('documentPanel.documentManager.scanButton')}
+-            </Button>
+-            <Button
+-              variant="outline"
+-              onClick={() => setShowPipelineStatus(true)}
+-              side="bottom"
+-              tooltip={t('documentPanel.documentManager.pipelineStatusTooltip')}
+-              size="sm"
+-              className={cn(
+-                pipelineActive && 'pipeline-busy'
+-              )}
+-            >
+-              <ActivityIcon /> {t('documentPanel.documentManager.pipelineStatusButton')}
+-            </Button>
+-          </div>
++          <DocumentNavigation />
+ 
+           {/* Pagination Controls in the middle */}
+           {pagination.total_pages > 1 && (
+@@ -1461,107 +1252,13 @@
+             ) : null}
+             <OntologyCatalogDialog />
+             <OntologyProfileDialog />
+-            <UploadDocumentsDialog
+-              onUploadBatchAccepted={() => startActivityProbe('upload')}
+-              onDocumentsUploaded={async () => { refreshDocumentsThrottled() }}
+-            />
+-            <PipelineStatusDialog
+-              open={showPipelineStatus}
+-              onOpenChange={setShowPipelineStatus}
+-            />
++            <UploadDocumentsDialog onDocumentsUploaded={async () => { refreshDocumentsThrottled() }} />
+           </div>
+         </div>
+ 
+         <Card className="flex-1 flex flex-col border rounded-md min-h-0 mb-2">
+           <CardHeader className="flex-none py-2 px-4">
+-            <div className="flex justify-between items-center">
+-              <CardTitle>{t('documentPanel.documentManager.uploadedTitle')}</CardTitle>
+-              <div className="flex items-center gap-2">
+-                <div className="flex gap-1" dir={i18n.dir()}>
+-                  <Button
+-                    size="sm"
+-                    variant={statusFilter === 'all' ? 'secondary' : 'outline'}
+-                    onClick={() => handleStatusFilterChange('all')}
+-                    disabled={isRefreshing}
+-                    className={cn(
+-                      statusFilter === 'all' && 'bg-gray-100 dark:bg-gray-900 font-medium border border-gray-400 dark:border-gray-500 shadow-sm'
+-                    )}
+-                  >
+-                    {t('documentPanel.documentManager.filters.all')} ({statusCounts.all || documentCounts.all})
+-                  </Button>
+-                  <Button
+-                    size="sm"
+-                    variant={statusFilter === 'completed' ? 'secondary' : 'outline'}
+-                    onClick={() => handleStatusFilterChange('completed')}
+-                    disabled={isRefreshing}
+-                    className={cn(
+-                      completedCount > 0 ? 'text-green-600' : 'text-gray-500',
+-                      statusFilter === 'completed' && 'bg-green-100 dark:bg-green-900/30 font-medium border border-green-400 dark:border-green-600 shadow-sm'
+-                    )}
+-                  >
+-                    {t('documentPanel.documentManager.filters.completed')} ({completedCount})
+-                  </Button>
+-                  <Button
+-                    size="sm"
+-                    variant={statusFilter === 'parse' ? 'secondary' : 'outline'}
+-                    onClick={() => handleStatusFilterChange('parse')}
+-                    disabled={isRefreshing}
+-                    className={cn(
+-                      parseCount > 0 ? 'text-cyan-600' : 'text-gray-500',
+-                      statusFilter === 'parse' && 'bg-cyan-100 dark:bg-cyan-900/30 font-medium border border-cyan-400 dark:border-cyan-600 shadow-sm'
+-                    )}
+-                  >
+-                    {t('documentPanel.documentManager.filters.parse')} ({parseCount})
+-                  </Button>
+-                  <Button
+-                    size="sm"
+-                    variant={statusFilter === 'analyze' ? 'secondary' : 'outline'}
+-                    onClick={() => handleStatusFilterChange('analyze')}
+-                    disabled={isRefreshing}
+-                    className={cn(
+-                      analyzeCount > 0 ? 'text-indigo-600' : 'text-gray-500',
+-                      statusFilter === 'analyze' && 'bg-indigo-100 dark:bg-indigo-900/30 font-medium border border-indigo-400 dark:border-indigo-600 shadow-sm'
+-                    )}
+-                  >
+-                    {t('documentPanel.documentManager.filters.analyze')} ({analyzeCount})
+-                  </Button>
+-                  <Button
+-                    size="sm"
+-                    variant={statusFilter === 'process' ? 'secondary' : 'outline'}
+-                    onClick={() => handleStatusFilterChange('process')}
+-                    disabled={isRefreshing}
+-                    className={cn(
+-                      processCount > 0 ? 'text-blue-600' : 'text-gray-500',
+-                      statusFilter === 'process' && 'bg-blue-100 dark:bg-blue-900/30 font-medium border border-blue-400 dark:border-blue-600 shadow-sm'
+-                    )}
+-                  >
+-                    {t('documentPanel.documentManager.filters.process')} ({processCount})
+-                  </Button>
+-                  <Button
+-                    size="sm"
+-                    variant={statusFilter === 'failed' ? 'secondary' : 'outline'}
+-                    onClick={() => handleStatusFilterChange('failed')}
+-                    disabled={isRefreshing}
+-                    className={cn(
+-                      failedCount > 0 ? 'text-red-600' : 'text-gray-500',
+-                      statusFilter === 'failed' && 'bg-red-100 dark:bg-red-900/30 font-medium border border-red-400 dark:border-red-600 shadow-sm'
+-                    )}
+-                  >
+-                    {t('documentPanel.documentManager.filters.failed')} ({failedCount})
+-                  </Button>
+-                </div>
+-                <Button
+-                  variant="ghost"
+-                  size="sm"
+-                  onClick={handleManualRefresh}
+-                  disabled={isRefreshing}
+-                  side="bottom"
+-                  tooltip={t('documentPanel.documentManager.refreshTooltip')}
+-                >
+-                  <RotateCcwIcon className="h-4 w-4" />
+-                </Button>
+-              </div>
+-            </div>
++            <CardTitle>{t('documentPanel.documentManager.uploadedTitle')}</CardTitle>
+             <CardDescription aria-hidden="true" className="hidden">{t('documentPanel.documentManager.uploadedDescription')}</CardDescription>
+           </CardHeader>
+ 
+@@ -1656,13 +1353,13 @@
+                                   const statusDisplay = getStatusDisplay(doc.status)
+                                   return (
+                                     <span className={statusDisplay.className}>
+-                                      {t(statusDisplay.labelKey)}
++                                      {doc.metadata?.awaiting_workbench ? '待分块' : t(statusDisplay.labelKey)}
+                                     </span>
+                                   )
+                                 })()}
+ 
+                                 {hasDocumentDetails(doc) && <DocumentStatusDetailsDialog doc={doc} />}
+-                                {doc.status === 'processed' && doc.metadata?.skip_kg === true && (
++                                {((doc.status === 'processed' && doc.metadata?.skip_kg === true) || doc.track_id?.startsWith('workbench_')) && (
+                                   <div className="ml-2 inline-flex items-center gap-1.5 flex-wrap">
+                                     {(() => {
+                                       const sum = ontologySummaries[doc.id]
+@@ -1675,7 +1372,16 @@
+                                       if (sum.current_missing > 0) return <span className="rounded bg-indigo-100 dark:bg-indigo-900/40 px-1.5 py-0.5 text-xs text-indigo-700 dark:text-indigo-300">已抽取 {sum.current_complete}/{sum.total}</span>
+                                       return <span className="rounded bg-emerald-100 dark:bg-emerald-900/40 px-1.5 py-0.5 text-xs text-emerald-700 dark:text-emerald-300">可归并导出 ({sum.total})</span>
+                                     })()}
+-                                    <OntologyReviewDialog docId={doc.id} fileName={getDisplayFileName(doc, Infinity)} onClosed={() => setSummaryRefreshNonce(n => n + 1)} />
++                                    <OntologyReviewDialog
++                                      docId={doc.id}
++                                      fileName={getDisplayFileName(doc, Infinity)}
++                                      preparationTrackId={doc.track_id?.startsWith('workbench_') ? doc.track_id : undefined}
++                                      documentPrepared={doc.status === 'processed'}
++                                      onClosed={() => {
++                                        setSummaryRefreshNonce(n => n + 1)
++                                        refreshDocumentsThrottled()
++                                      }}
++                                    />
+                                   </div>
+                                 )}
+                                 {doc.status === 'processed' && doc.metadata?.skip_kg !== true && (
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx
+@@ -22,10 +22,9 @@
+ // import ThemeToggle from '@/components/ThemeToggle'
+ import ZoomControl from '@/components/graph/ZoomControl'
+ import FullScreenControl from '@/components/graph/FullScreenControl'
+-import Settings from '@/components/graph/Settings'
+ import GraphSearch from '@/components/graph/GraphSearch'
+-import GraphLabels from '@/components/graph/GraphLabels'
+ import PropertiesView from '@/components/graph/PropertiesView'
++import DocumentNavigation from '@/features/SiteHeader'
+ import SettingsDisplay from '@/components/graph/SettingsDisplay'
+ import Legend from '@/components/graph/Legend'
+ import LegendButton from '@/components/graph/LegendButton'
+@@ -149,7 +148,7 @@
+ 
+ const GraphViewer = () => {
+   // One owner of fetch/build even when the property panel is hidden.
+-  useLightragGraph()
++  useLightragGraph(false)
+   const ontologySource = useGraphStore.use.ontologySource()
+   const sigmaRef = useRef<any>(null)
+   const prevTheme = useRef<string>('')
+@@ -185,13 +184,11 @@
+   const [exporting,setExporting]=useState(false)
+   const [catalogLoading,setCatalogLoading]=useState(false)
+   const ALL = '__all_documents__'
+-  const restoredOnceRef = useRef(false)
+ 
+   const loadOntologyGraph = useCallback(async (reviewId: string) => {
+     setSnapshotLoading(true); setSnapshotError('')
+     try {
+       const projection = await ontologyReviewRequest<OntologyGraphProjection>('POST', reviewId === ALL ? '/ontology/graph-sources/global/graph' : '/ontology/reviews/' + encodeURIComponent(reviewId) + '/graph-latest')
+-      try { sessionStorage.setItem('unstruct_last_graph_review_id', reviewId) } catch {/* ignore */}
+       useGraphStore.getState().setOntologySource(projection)
+     } catch (err) {
+       setSnapshotError(formatOntologyError(err))
+@@ -212,7 +209,6 @@
+   }, [])
+ 
+   const clearOntologyGraph = useCallback(() => {
+-    try { sessionStorage.removeItem('unstruct_last_graph_review_id') } catch {/* ignore */}
+     useGraphStore.getState().setOntologySource(null)
+   }, [])
+ 
+@@ -222,23 +218,13 @@
+     refreshSources().then(list => {
+       if (!live) return
+       const selected = useGraphStore.getState().ontologySource
+-      if (selected) {
+-        // Refresh on tab entry, including a global selection. A removed source
+-        // must never remain visible merely because Sigma cached its projection.
+-        const source = list.find(r=>r.document_id===selected.document_id)
+-        if (selected.review_id===ALL) void loadOntologyGraph(ALL)
+-        else if (!source) clearOntologyGraph()
+-        else if (source.review_id!==selected.review_id) void loadOntologyGraph(source.review_id)
+-      } else if (!restoredOnceRef.current) {
+-        restoredOnceRef.current = true
+-        try {
+-          const lastId = sessionStorage.getItem('unstruct_last_graph_review_id')
+-          if (lastId && (lastId===ALL || list.some(r => r.review_id === lastId))) void loadOntologyGraph(lastId)
+-        } catch {/* ignore */}
+-      }
+-    }).catch(err => { if(live) setSnapshotError(formatOntologyError(err)) })
++      const source = list.find(r => r.document_id === selected?.document_id)
++      void loadOntologyGraph(source?.review_id ?? ALL)
++    }).catch(err => {
++      if (live) setSnapshotError(formatOntologyError(err))
++    })
+     return () => { live = false }
+-  }, [currentTab, loadOntologyGraph, refreshSources, clearOntologyGraph])
++  }, [currentTab, loadOntologyGraph, refreshSources])
+ 
+   async function removeSource(source:CompletedReview) {
+     if (!window.confirm(`删除「${source.document_name}」的全部已抽取图谱结果（含历史结果）？原文、分块和抽取配置将保留，可重新抽取。`)) return
+@@ -248,7 +234,7 @@
+       const selected=useGraphStore.getState().ontologySource
+       if(selected?.document_id===source.document_id || selected?.review_id===ALL) clearOntologyGraph()
+       await refreshSources()
+-      if(selected?.review_id===ALL) await loadOntologyGraph(ALL)
++      if (selected?.review_id === ALL || selected?.document_id === source.document_id) await loadOntologyGraph(ALL)
+     } catch(err) { setSnapshotError(formatOntologyError(err)) }
+     finally { setSnapshotLoading(false) }
+   }
+@@ -360,23 +346,15 @@
+ 
+         <div className="absolute top-2 left-2 flex items-start gap-2">
+           <div className="bg-background/90 border rounded p-2 max-w-sm space-y-1.5 backdrop-blur">
++            <DocumentNavigation />
+             <div className="flex items-center gap-2">
+               <span className="text-xs font-medium whitespace-nowrap">图谱源</span>
+               <select
+-                value={ontologySource?.review_id ?? ''}
++                value={ontologySource?.review_id ?? ALL}
+                 disabled={snapshotLoading||catalogLoading}
+-                onChange={(e) => {
+-                  const next = e.target.value
+-                  if (!next) {
+-                    try { sessionStorage.removeItem('unstruct_last_graph_review_id') } catch {/* ignore */}
+-                    useGraphStore.getState().setOntologySource(null)
+-                    return
+-                  }
+-                  void loadOntologyGraph(next)
+-                }}
++                onChange={(e) => void loadOntologyGraph(e.target.value)}
+                 className="border-input bg-background h-7 max-w-[230px] rounded border px-2 text-xs"
+               >
+-                <option value="">原生普通图谱</option>
+                 <option value={ALL}>全局 · 所有文档</option>
+                 {completedReviews.map(r => (
+                   <option key={r.review_id} value={r.review_id}>
+@@ -407,9 +385,8 @@
+               <p className="text-xs">自环 {ontologySource.self_loop_count} 条（节点 ↻ 标记；点击节点后查看关系）</p>
+               <div className="flex gap-1.5">
+                 <Button size="sm" variant="outline" disabled={snapshotLoading} onClick={() => void loadOntologyGraph(ontologySource.review_id)}>刷新快照</Button>
+-                <Button size="sm" variant="ghost" onClick={() => { try { sessionStorage.removeItem('unstruct_last_graph_review_id') } catch {/* ignore */} useGraphStore.getState().setOntologySource(null) }}>返回普通图谱</Button>
+               </div>
+-            </> : <GraphLabels />}
++            </> : null}
+           </div>
+           {showNodeSearchBar && !isThemeSwitching && (
+             <GraphSearch
+@@ -425,7 +402,6 @@
+           <ZoomControl />
+           <FullScreenControl />
+           <LegendButton />
+-          {!ontologySource && <Settings />}
+           {/* <ThemeToggle /> */}
+         </div>
+ 
+@@ -445,7 +421,7 @@
+           <MiniMap width="100px" height="100px" />
+         </div> */}
+ 
+-        <SettingsDisplay />
++        {ontologySource && <SettingsDisplay />}
+       </SigmaContainer>
+ 
+       {/* Loading overlay - shown for data fetch, theme switch, or layout run. */}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+@@ -928,7 +928,8 @@
+   chunking?: string,
+   profile?: string,
+   skipGraph?: boolean,
+-  ontologyPlan?: string
++  ontologyPlan?: string,
++  deferProcessing = false
+ ): Promise<DocActionResponse> => {
+   const formData = new FormData()
+   formData.append('file', file)
+@@ -936,6 +937,7 @@
+   if (profile) formData.append('profile', profile)
+   if (skipGraph || ontologyPlan) formData.append('skip_graph', 'true')
+   if (ontologyPlan) formData.append('ontology_plan', ontologyPlan)
++  if (deferProcessing) formData.append('defer_processing', 'true')
+ 
+   const response = await axiosInstance.post('/documents/upload', formData, {
+     headers: {
+@@ -950,6 +952,11 @@
+         }
+         : undefined
+   })
++  return response.data
++}
++
++export const prepareUploadedDocument = async (docId: string): Promise<DocActionResponse> => {
++  const response = await axiosInstance.post('/documents/' + encodeURIComponent(docId) + '/prepare')
+   return response.data
+ }
+ 
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/i18n.ts b/fixed-pkg/lightrag/lightrag_webui/src/i18n.ts
+--- a/fixed-pkg/lightrag/lightrag_webui/src/i18n.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/i18n.ts
+@@ -1,6 +1,5 @@
+ import i18n from 'i18next'
+ import { initReactI18next } from 'react-i18next'
+-import { useSettingsStore } from '@/stores/settings'
+ 
+ import en from './locales/en.json'
+ import zh from './locales/zh.json'
+@@ -13,19 +12,6 @@
+ import uk from './locales/uk.json'
+ import ko from './locales/ko.json'
+ import vi from './locales/vi.json'
+-
+-const getStoredLanguage = () => {
+-  try {
+-    const settingsString = localStorage.getItem('settings-storage')
+-    if (settingsString) {
+-      const settings = JSON.parse(settingsString)
+-      return settings.state?.language || 'en'
+-    }
+-  } catch (e) {
+-    console.error('Failed to get stored language:', e)
+-  }
+-  return 'en'
+-}
+ 
+ i18n
+   .use(initReactI18next)
+@@ -43,8 +29,8 @@
+       ko: { translation: ko },
+       vi: { translation: vi }
+     },
+-    lng: getStoredLanguage(), // Use stored language settings
+-    fallbackLng: 'en',
++    lng: 'zh',
++    fallbackLng: 'zh',
+     interpolation: {
+       escapeValue: false
+     },
+@@ -53,12 +39,4 @@
+     returnNull: false,
+   })
+ 
+-// Subscribe to language changes
+-useSettingsStore.subscribe((state) => {
+-  const currentLanguage = state.language
+-  if (i18n.language !== currentLanguage) {
+-    i18n.changeLanguage(currentLanguage)
+-  }
+-})
+-
+ export default i18n
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/index.css b/fixed-pkg/lightrag/lightrag_webui/src/index.css
+--- a/fixed-pkg/lightrag/lightrag_webui/src/index.css
++++ b/fixed-pkg/lightrag/lightrag_webui/src/index.css
+@@ -45,37 +45,37 @@
+ }
+ 
+ .dark {
+-  --background: hsl(240 10% 3.9%);
+-  --foreground: hsl(0 0% 98%);
+-  --card: hsl(240 10% 3.9%);
+-  --card-foreground: hsl(0 0% 98%);
+-  --popover: hsl(240 10% 3.9%);
+-  --popover-foreground: hsl(0 0% 98%);
+-  --primary: hsl(0 0% 98%);
+-  --primary-foreground: hsl(240 5.9% 10%);
+-  --secondary: hsl(240 3.7% 15.9%);
+-  --secondary-foreground: hsl(0 0% 98%);
+-  --muted: hsl(240 3.7% 15.9%);
+-  --muted-foreground: hsl(240 5% 64.9%);
+-  --accent: hsl(240 3.7% 15.9%);
+-  --accent-foreground: hsl(0 0% 98%);
++  --background: #060e1d;
++  --foreground: #ebf5ff;
++  --card: #0d1d34;
++  --card-foreground: #ebf5ff;
++  --popover: #112744;
++  --popover-foreground: #ebf5ff;
++  --primary: #1964c4;
++  --primary-foreground: #fff;
++  --secondary: #112744;
++  --secondary-foreground: #ebf5ff;
++  --muted: #09162a;
++  --muted-foreground: #9ab3ce;
++  --accent: #153455;
++  --accent-foreground: #ebf5ff;
+   --destructive: hsl(0 62.8% 30.6%);
+   --destructive-foreground: hsl(0 0% 98%);
+-  --border: hsl(240 3.7% 15.9%);
+-  --input: hsl(240 3.7% 15.9%);
+-  --ring: hsl(240 4.9% 83.9%);
++  --border: #233d5d;
++  --input: #355779;
++  --ring: #6fdcff;
+   --chart-1: hsl(220 70% 50%);
+   --chart-2: hsl(160 60% 45%);
+   --chart-3: hsl(30 80% 55%);
+   --chart-4: hsl(280 65% 60%);
+   --chart-5: hsl(340 75% 55%);
+-  --sidebar-background: hsl(240 5.9% 10%);
+-  --sidebar-foreground: hsl(240 4.8% 95.9%);
++  --sidebar-background: #09162a;
++  --sidebar-foreground: #ebf5ff;
+   --sidebar-primary: hsl(224.3 76.3% 48%);
+   --sidebar-primary-foreground: hsl(0 0% 100%);
+-  --sidebar-accent: hsl(240 3.7% 15.9%);
+-  --sidebar-accent-foreground: hsl(240 4.8% 95.9%);
+-  --sidebar-border: hsl(240 3.7% 15.9%);
++  --sidebar-accent: #112744;
++  --sidebar-accent-foreground: #ebf5ff;
++  --sidebar-border: #233d5d;
+   --sidebar-ring: hsl(217.2 91.2% 59.8%);
+ }
+ 
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/ThemeProvider.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/ThemeProvider.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/ThemeProvider.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/ThemeProvider.tsx
+@@ -23,6 +23,19 @@
+ export default function ThemeProvider({ children, ...props }: ThemeProviderProps) {
+   const theme = useSettingsStore.use.theme()
+   const setTheme = useSettingsStore.use.setTheme()
++
++  useEffect(() => {
++    const applyParentTheme = (event: MessageEvent) => {
++      if (window.parent === window || event.source !== window.parent || event.origin !== location.origin) return
++      if (event.data?.type !== 'onto-theme') return
++      const next = event.data.theme
++      if (next === 'light' || next === 'dark') setTheme(next)
++    }
++    // The iframe can initialize after its parent's load callback (for example in development).
++    window.addEventListener('message', applyParentTheme)
++    if (window.parent !== window) window.parent.postMessage({ type: 'onto-theme-ready' }, location.origin)
++    return () => window.removeEventListener('message', applyParentTheme)
++  }, [setTheme])
+ 
+   useEffect(() => {
+     const root = window.document.documentElement
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/ui/FileUploader.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/ui/FileUploader.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/ui/FileUploader.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/ui/FileUploader.tsx
+@@ -107,6 +107,8 @@
+   disabled?: boolean
+ 
+   description?: string
++  hideInstructions?: boolean
++  fileListTitle?: string
+ }
+ 
+ function formatBytes(
+@@ -142,6 +144,8 @@
+     multiple = false,
+     disabled = false,
+     description,
++    hideInstructions,
++    fileListTitle,
+     className,
+     ...dropzoneProps
+   } = props
+@@ -329,7 +333,7 @@
+                 <div className="rounded-full border border-dashed p-3">
+                   <Upload className="text-muted-foreground size-7" aria-hidden="true" />
+                 </div>
+-                <div className="flex flex-col gap-px">
++                {!hideInstructions && <div className="flex flex-col gap-px">
+                   <p className="text-muted-foreground font-medium">
+                     {t('documentPanel.uploadDocuments.fileUploader.dragAndDrop')}
+                   </p>
+@@ -345,7 +349,7 @@
+                       {t('documentPanel.uploadDocuments.fileTypes')}
+                     </p>
+                   )}
+-                </div>
++                </div>}
+               </div>
+             )}
+           </div>
+@@ -354,6 +358,7 @@
+       {files?.length ? (
+         <ScrollArea className="h-fit w-full px-3">
+           <div className="flex max-h-48 flex-col gap-4">
++            {fileListTitle && <p className="text-sm font-medium">{fileListTitle}</p>}
+             {files?.map((file, index) => (
+               <FileCard
+                 key={index}
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/UploadDocumentsDialog.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useCallback, useEffect, useRef } from 'react'
++import { useState, useCallback } from 'react'
+ import { FileRejection } from 'react-dropzone'
+ import Button from '@/components/ui/Button'
+ import {
+@@ -10,45 +10,25 @@
+   DialogTrigger
+ } from '@/components/ui/Dialog'
+ import FileUploader from '@/components/ui/FileUploader'
+-import OntologyUploadSelector, { type UploadPlan } from './OntologyUploadSelector'
+ import { toast } from 'sonner'
+-import { errorMessage, cn } from '@/lib/utils'
+-import { uploadDocument, getProfiles } from '@/api/lightrag'
+-import type { TextChunkingStrategy } from '@/api/lightrag'
++import { errorMessage } from '@/lib/utils'
++import { uploadDocument } from '@/api/lightrag'
+ 
+ import { UploadIcon } from 'lucide-react'
+ import { useTranslation } from 'react-i18next'
+ 
+ interface UploadDocumentsDialogProps {
+   onDocumentsUploaded?: () => Promise<void>
+-  /**
+-   * Fired once per batch as soon as the first file is accepted by the server.
+-   * Lets the parent start its activity probe as early as possible (rather
+-   * than waiting for the whole sequential batch to finish).
+-   */
+-  onUploadBatchAccepted?: () => void
+ }
+ 
+ export default function UploadDocumentsDialog({
+-  onDocumentsUploaded,
+-  onUploadBatchAccepted
++  onDocumentsUploaded
+ }: UploadDocumentsDialogProps) {
+   const { t } = useTranslation()
+   const [open, setOpen] = useState(false)
+   const [isUploading, setIsUploading] = useState(false)
+   const [progresses, setProgresses] = useState<Record<string, number>>({})
+   const [fileErrors, setFileErrors] = useState<Record<string, string>>({})
+-  const [chunkingStrategy, setChunkingStrategy] = useState<TextChunkingStrategy>(() => {
+-    try { return (localStorage.getItem('unstruct_upload_chunk_strategy') as TextChunkingStrategy) || 'hierarchical_event' } catch { return 'hierarchical_event' }
+-  })
+-  const [profileName, setProfileName] = useState('')
+-  const [availableProfiles, setAvailableProfiles] = useState<string[]>([])
+-  const [profilesLoading, setProfilesLoading] = useState(false)
+-  const [chunkingParamsJson, setChunkingParamsJson] = useState('')
+-  const [skipGraph, setSkipGraph] = useState(true)
+-  const [ontologyEnabled, setOntologyEnabled] = useState(false)
+-  const [ontologyPlan, setOntologyPlan] = useState<UploadPlan|null>(null)
+-
+   const handleRejectedFiles = useCallback(
+     (rejectedFiles: FileRejection[]) => {
+       // Process rejected files and add them to fileErrors
+@@ -77,34 +57,8 @@
+     [setProgresses, setFileErrors, t]
+   )
+ 
+-  // Fetch profiles eagerly when dialog opens, or lazily when structure_aware is selected.
+-  // Uses a ref gate to prevent infinite re-fetch loops when the API call fails
+-  // (e.g. /documents/profiles endpoint unavailable in older backends).
+-  const profilesFetchingRef = useRef(false)
+-
+-  useEffect(() => {
+-    const shouldFetch = (open || chunkingStrategy === 'structure_aware') &&
+-      availableProfiles.length === 0 &&
+-      !profilesFetchingRef.current
+-    if (shouldFetch) {
+-      profilesFetchingRef.current = true
+-      setProfilesLoading(true)
+-      getProfiles()
+-        .then(setAvailableProfiles)
+-        .catch((err) => console.error('Failed to fetch profiles:', err))
+-        .finally(() => {
+-          setProfilesLoading(false)
+-          profilesFetchingRef.current = false
+-        })
+-    }
+-  }, [open, chunkingStrategy, availableProfiles.length])
+-
+   const handleDocumentsUpload = useCallback(
+     async (filesToUpload: File[]) => {
+-      if (ontologyEnabled && !ontologyPlan) {
+-        toast.error('请先选择有效本体及抽取模式')
+-        return
+-      }
+       setIsUploading(true)
+       let hasSuccessfulUpload = false
+ 
+@@ -123,7 +77,6 @@
+       try {
+         // Track errors locally to ensure we have the final state
+         const uploadErrors: Record<string, string> = {}
+-        let batchProbeTriggered = false
+ 
+         // Create a collator that supports Chinese sorting
+         const collator = new Intl.Collator(['zh-CN', 'en'], {
+@@ -133,21 +86,6 @@
+         const sortedFiles = [...filesToUpload].sort((a, b) =>
+           collator.compare(a.name, b.name)
+         );
+-
+-        // Build chunking config JSON — parse user-supplied params
+-        let chunkingParams: Record<string, any> = {}
+-        if (chunkingParamsJson.trim()) {
+-          try {
+-            chunkingParams = JSON.parse(chunkingParamsJson)
+-          } catch {
+-            toast.error(t('documentPanel.uploadDocuments.invalidParamsJson'))
+-            setIsUploading(false)
+-            return
+-          }
+-        }
+-        const chunkingConfig = { strategy: chunkingStrategy, params: chunkingParams }
+-        const chunkingJson = JSON.stringify(chunkingConfig)
+-        const effectiveProfile = ['structure_aware','hierarchical_event'].includes(chunkingStrategy) ? (profileName || undefined) : undefined
+ 
+         // Upload files in sequence, not parallel
+         for (const file of sortedFiles) {
+@@ -167,10 +105,7 @@
+                 [file.name]: percentCompleted
+               }))
+             },
+-              chunkingJson,
+-              effectiveProfile,
+-              skipGraph || ontologyEnabled,
+-              ontologyEnabled && ontologyPlan ? JSON.stringify(ontologyPlan) : undefined
++              undefined, undefined, undefined, undefined, true
+             )
+ 
+             if (result.status !== 'success') {
+@@ -182,10 +117,7 @@
+             } else {
+               // Mark that we had at least one successful upload
+               hasSuccessfulUpload = true
+-              if (!batchProbeTriggered) {
+-                batchProbeTriggered = true
+-                onUploadBatchAccepted?.()
+-              }
++              setProgresses(prev => ({ ...prev, [file.name]: 100 }))
+             }
+           } catch (err) {
+             console.error(`Upload failed for ${file.name}:`, err)
+@@ -260,7 +192,7 @@
+         setIsUploading(false)
+       }
+     },
+-    [setIsUploading, setProgresses, setFileErrors, t, onDocumentsUploaded, onUploadBatchAccepted, chunkingStrategy, profileName, chunkingParamsJson, skipGraph, ontologyEnabled, ontologyPlan]
++    [t, onDocumentsUploaded]
+   )
+ 
+   return (
+@@ -290,130 +222,16 @@
+           </DialogDescription>
+         </DialogHeader>
+ 
+-        {/* Ontology extraction first: default mode for unstructToOnto */}
+-        <div className="space-y-2 px-1">
+-          <label className="flex items-center gap-2 text-sm font-medium cursor-pointer select-none">
+-            <input
+-              type="checkbox"
+-              checked={ontologyEnabled}
+-              disabled={isUploading}
+-              onChange={(e) => {
+-                const next = e.target.checked
+-                setOntologyEnabled(next)
+-                try { localStorage.setItem('unstruct_upload_ontology_enabled', String(next)) } catch {/* ignore */}
+-                if (!next) setOntologyPlan(null)
+-              }}
+-              className="h-4 w-4"
+-            />
+-            高级：上传时直接创建匹配任务（可选）
+-          </label>
+-          {ontologyEnabled ? (
+-            <OntologyUploadSelector onChange={setOntologyPlan} disabled={isUploading} />
+-          ) : (
+-            <p className="text-xs text-amber-600 dark:text-amber-400">
+-              默认先上传、解析和初始分块；完成后打开文档本体工作台，再选择分块及抽取策略。请保留下方「跳过图谱」。
+-            </p>
+-          )}
+-        </div>
+-
+-        {/* Chunking strategy & profile selectors */}
+-        <div className="flex flex-col gap-3 px-1 pb-1">
+-          <div className="flex items-center gap-2">
+-            <label className="text-sm font-medium whitespace-nowrap">
+-              {t('documentPanel.uploadDocuments.chunkingStrategy')}
+-            </label>
+-            <select
+-              value={chunkingStrategy}
+-              onChange={(e) => {
+-                const next = e.target.value as TextChunkingStrategy
+-                setChunkingStrategy(next)
+-                try { localStorage.setItem('unstruct_upload_chunk_strategy', next) } catch {/* ignore */}
+-                setProfileName('')
+-                setChunkingParamsJson('')
+-              }}
+-              disabled={isUploading}
+-              className="border-input bg-background ring-offset-background focus:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+-            >
+-              <option value="hierarchical_event">H · 层次化事件分块（推荐）</option>
+-              <option value="fixed_token">{t('documentPanel.uploadDocuments.strategy.fixed_token')}</option>
+-              <option value="recursive_character">{t('documentPanel.uploadDocuments.strategy.recursive_character')}</option>
+-              <option value="semantic_vector">{t('documentPanel.uploadDocuments.strategy.semantic_vector')}</option>
+-              <option value="paragraph_semantic">{t('documentPanel.uploadDocuments.strategy.paragraph_semantic')}</option>
+-              <option value="structure_aware">{t('documentPanel.uploadDocuments.strategy.structure_aware')}</option>
+-            </select>
+-          </div>
+-
+-          <div className={cn(
+-            'flex items-center gap-2',
+-            (['recursive_character','semantic_vector','hierarchical_event'].includes(chunkingStrategy)) ? '' : 'hidden'
+-          )}>
+-            <label className="text-sm font-medium whitespace-nowrap">
+-              {t('documentPanel.uploadDocuments.chunkingParams')}
+-            </label>
+-            <input
+-              type="text"
+-              value={chunkingParamsJson}
+-              onChange={(e) => setChunkingParamsJson(e.target.value)}
+-              placeholder={t('documentPanel.uploadDocuments.chunkingParamsHint')}
+-              disabled={isUploading}
+-              className="border-input bg-background ring-offset-background focus:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+-            />
+-          </div>
+-
+-          <div className={cn(
+-            'flex items-center gap-2',
+-            ['structure_aware','hierarchical_event'].includes(chunkingStrategy) ? '' : 'hidden'
+-          )}>
+-            <label className="text-sm font-medium whitespace-nowrap">
+-              {t('documentPanel.uploadDocuments.parserProfile')}
+-            </label>
+-            <select
+-              value={profileName}
+-              onChange={(e) => setProfileName(e.target.value)}
+-              disabled={isUploading || profilesLoading}
+-              className="border-input bg-background ring-offset-background focus:ring-ring flex h-9 w-full rounded-md border px-3 py-1 text-sm focus:ring-2 focus:ring-offset-2 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+-            >
+-              {profilesLoading ? (
+-                <option value="">{t('documentPanel.uploadDocuments.profiles.loading')}</option>
+-              ) : availableProfiles.length === 0 ? (
+-                <option value="">{t('documentPanel.uploadDocuments.profiles.empty')}</option>
+-              ) : (
+-                <>
+-                  <option value="">{t('documentPanel.uploadDocuments.profiles.selectPlaceholder')}</option>
+-                  {availableProfiles.map((p) => (
+-                    <option key={p} value={p}>{p}</option>
+-                  ))}
+-                </>
+-              )}
+-            </select>
+-          </div>
+-
+-          {!ontologyEnabled && (
+-            <div className="flex items-center gap-2 px-1">
+-              <input
+-                type="checkbox"
+-                id="skip-graph-upload"
+-                checked={skipGraph}
+-                onChange={(e) => setSkipGraph(e.target.checked)}
+-                disabled={isUploading}
+-                className="h-4 w-4"
+-              />
+-              <label htmlFor="skip-graph-upload" className="text-sm cursor-pointer select-none">
+-                {t('documentPanel.uploadDocuments.skipGraph')}（仅分块，稍后手动创建本体审核）
+-              </label>
+-            </div>
+-          )}
+-        </div>
+-
+         <FileUploader
+           maxFileCount={Infinity}
+           maxSize={200 * 1024 * 1024}
+-          description={t('documentPanel.uploadDocuments.fileTypes')}
++          hideInstructions
++          fileListTitle="本轮上传文档"
+           onUpload={handleDocumentsUpload}
+           onReject={handleRejectedFiles}
+           progresses={progresses}
+           fileErrors={fileErrors}
+-          disabled={isUploading || (ontologyEnabled && !ontologyPlan)}
++          disabled={isUploading}
+         />
+       </DialogContent>
+     </Dialog>
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyReviewDialog.tsx
+@@ -5,7 +5,7 @@
+ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog'
+ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select'
+ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table'
+-import { ontologyReviewRequest as request } from '@/api/lightrag'
++import { getTrackStatus, ontologyReviewRequest as request, prepareUploadedDocument } from '@/api/lightrag'
+ import { formatOntologyError as errorMessage } from '@/utils/ontologyErrors'
+ import OntologyExtractionPanel, { type ExtractionStatus, type Span } from './OntologyExtractionPanel'
+ import OntologyFusionPanel from './OntologyFusionPanel'
+@@ -72,14 +72,17 @@
+ 
+ // 4-step guided ontology workbench reusing original LightRAG Dialog/Table/Checkbox/Button/Select/Pagination.
+ export default function OntologyReviewDialog({
+-  docId, fileName, onClosed, externalOpen, onExternalOpenChange, hideTrigger = false
++  docId, fileName, onClosed, preparationTrackId, documentPrepared, externalOpen, onExternalOpenChange, hideTrigger = false
+ }: {
+   docId: string; fileName: string; onClosed?: () => void
+-  externalOpen?: boolean; onExternalOpenChange?: (v: boolean) => void; hideTrigger?: boolean
++  preparationTrackId?: string; documentPrepared?: boolean; externalOpen?: boolean; onExternalOpenChange?: (v: boolean) => void; hideTrigger?: boolean
+ }) {
+   const [internalOpen, setInternalOpen] = useState(false)
+   const open = externalOpen ?? internalOpen
+   const setOpenState = (v: boolean) => { setInternalOpen(v); onExternalOpenChange?.(v) }
++  const [preparedTrackId, setPreparedTrackId] = useState('')
++  const [preparing, setPreparing] = useState(false)
++  const needsPreparation = Boolean(preparationTrackId && !documentPrepared && preparedTrackId !== preparationTrackId)
+   const [step, setStep] = useState<Step>('review')
+   const [busy, setBusy] = useState(false)
+   const running = useRef(false)
+@@ -173,13 +176,41 @@
+     })
+   }
+   useEffect(() => {
+-    if (externalOpen) initializeOnOpen()
++    if (!open || !preparing || !preparationTrackId) return
++    let live = true
++    let timer: ReturnType<typeof setTimeout>
++    const poll = async () => {
++      try {
++        const result = await getTrackStatus(preparationTrackId)
++        if (!live) return
++        const doc = result.documents.find(row => row.id === docId)
++        if (!doc) throw new Error('文档不存在')
++        if (doc.status === 'processed') {
++          setPreparing(false)
++          setPreparedTrackId(preparationTrackId)
++          initializeOnOpen()
++          return
++        }
++        if (doc.status === 'failed') throw new Error(doc.error_msg || '分块失败')
++        timer = setTimeout(poll, 1500)
++      } catch (err) {
++        if (!live) return
++        setPreparing(false)
++        setError(errorMessage(err))
++      }
++    }
++    timer = setTimeout(poll, 500)
++    return () => { live = false; clearTimeout(timer) }
++  }, [open, preparing, preparationTrackId, docId])
++
++  useEffect(() => {
++    if (externalOpen && !needsPreparation) initializeOnOpen()
+   }, [externalOpen, docId])
+   function changeOpen(next: boolean) {
+     if (busy) return
+     setOpenState(next)
+     if (!next) { onClosed?.(); return }
+-    if (externalOpen === undefined) initializeOnOpen()
++    if (externalOpen === undefined && !needsPreparation && !preparing) initializeOnOpen()
+   }
+   async function create() {
+     const s = await request<Session>('POST', docPath, {
+@@ -386,6 +417,12 @@
+       <DialogHeader><DialogTitle>文档本体抽取工作台</DialogTitle><DialogDescription>{fileName} · {docId}</DialogDescription></DialogHeader>
+       {error && <p role="alert" className="whitespace-pre-wrap break-all text-destructive text-sm">{error}</p>}
+       {notice && <p role="status" className="text-sm text-emerald-600 dark:text-emerald-400">{notice}</p>}
++      {needsPreparation || preparing ? (
++        <Button disabled={busy || preparing} onClick={() => void run(async () => {
++          await prepareUploadedDocument(docId)
++          setPreparing(true)
++        })}>{preparing ? '正在分块…' : '开始分块'}</Button>
++      ) : <>
+       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b">
+         <div className="flex flex-wrap items-center gap-2">
+           <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(reload)}>刷新数据</Button>
+@@ -553,6 +590,7 @@
+           onOpenGraph={()=>setOpenState(false)}
+         />}
+       </>}
++      </>}
+     </DialogContent>
+   </Dialog>
+ }
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx b/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/hooks/useLightragGraph.tsx
+@@ -376,7 +376,7 @@
+   return graph
+ }
+ 
+-const useLightrangeGraph = () => {
++const useLightrangeGraph = (allowNative = true) => {
+   const { t } = useTranslation()
+   const queryLabel = useSettingsStore.use.queryLabel()
+   const rawGraph = useGraphStore.use.rawGraph()
+@@ -448,6 +448,7 @@
+ 
+   // Graph data fetching logic
+   useEffect(() => {
++    if (!allowNative && !ontologySource) return
+     // A source change can occur before this effect is scheduled.
+     if (useGraphStore.getState().graphSourceEpoch!==sourceEpoch) return
+     // Skip if fetch is already in progress
+@@ -724,7 +725,7 @@
+           }
+         })
+     }
+-  }, [queryLabel, maxQueryDepth, maxNodes, isFetching, t, graphDataVersion, retryNonce, ontologySource, sourceEpoch])
++  }, [queryLabel, maxQueryDepth, maxNodes, isFetching, t, graphDataVersion, retryNonce, ontologySource, sourceEpoch, allowNative])
+ 
+   // Clean up any pending backoff retry timer on unmount.
+   useEffect(() => {

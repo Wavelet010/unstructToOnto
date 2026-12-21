@@ -1,0 +1,65 @@
+diff --git a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+--- a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
++++ b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+@@ -2122,13 +2122,14 @@
+     @app.get("/docs", include_in_schema=False)
+     async def custom_swagger_ui_html(request: Request):
+         """Custom Swagger UI HTML with local static files"""
++        root = request.scope.get("root_path", "").rstrip("/")
+         response = get_swagger_ui_html(
+-            openapi_url=app.openapi_url,
++            openapi_url=f"{root}{app.openapi_url}",
+             title=app.title + " - Swagger UI",
+-            oauth2_redirect_url="/docs/oauth2-redirect",
+-            swagger_js_url="/static/swagger-ui/swagger-ui-bundle.js",
+-            swagger_css_url="/static/swagger-ui/swagger-ui.css",
+-            swagger_favicon_url="/static/swagger-ui/favicon-32x32.png",
++            oauth2_redirect_url=f"{root}/docs/oauth2-redirect",
++            swagger_js_url=f"{root}/static/swagger-ui/swagger-ui-bundle.js",
++            swagger_css_url=f"{root}/static/swagger-ui/swagger-ui.css",
++            swagger_favicon_url=f"{root}/static/swagger-ui/favicon-32x32.png",
+             swagger_ui_parameters=app.swagger_ui_parameters,
+         )
+         html = response.body.decode("utf-8")
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/retrieval/ChatMessage.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/retrieval/ChatMessage.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/retrieval/ChatMessage.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/retrieval/ChatMessage.tsx
+@@ -2,8 +2,9 @@
+ import { Message } from '@/api/lightrag'
+ import useTheme from '@/hooks/useTheme'
+ import { cn } from '@/lib/utils'
++import { backendBaseUrl } from '@/lib/constants'
+ 
+-import ReactMarkdown from 'react-markdown'
++import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
+ import remarkGfm from 'remark-gfm'
+ import rehypeReact from 'rehype-react'
+ import rehypeRaw from 'rehype-raw'
+@@ -18,6 +19,11 @@
+ import { LoaderIcon, ChevronDownIcon } from 'lucide-react'
+ import { useTranslation } from 'react-i18next'
+ 
++// Native document image URLs are rooted at /assets. Keep them inside the
++// application's configured API prefix when the original UI is reverse proxied.
++const documentAssetUrl = (url: string) =>
++  defaultUrlTransform(url.startsWith('/assets/') ? backendBaseUrl + url : url)
++
+ // KaTeX configuration options interface
+ interface KaTeXOptions {
+   errorColor?: string;
+@@ -200,6 +206,7 @@
+                 </div>
+               )}
+               <ReactMarkdown
++                urlTransform={documentAssetUrl}
+                 remarkPlugins={[remarkGfm, remarkFootnotes, remarkMath]}
+                 rehypePlugins={[
+                   rehypeRaw,
+@@ -239,6 +246,7 @@
+               : '[&_.footnotes]:border-border [&_a[href^="#fn"]]:text-primary [&_a[href^="#fn"]]:no-underline [&_a[href^="#fn"]]:hover:underline [&_a[href^="#fnref"]]:text-primary [&_a[href^="#fnref"]]:no-underline [&_a[href^="#fnref"]]:hover:underline'
+           }`}>
+             <ReactMarkdown
++              urlTransform={documentAssetUrl}
+               remarkPlugins={[remarkGfm, remarkFootnotes, remarkMath]}
+               rehypePlugins={[
+                 rehypeRaw,

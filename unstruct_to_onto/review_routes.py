@@ -5,7 +5,7 @@ from .ontology_index import IncompatibleScope, IndexUnavailable
 from .ontology_registry import OntologyNotFound
 from .profile_validation import InvalidProfile
 from .profile_registry import ProfileNotFound, ProfileConflict
-from .review_models import ReviewCreate, MatchBatch, ReviewAction, ApplyProfileBatch, ReviewBatchAction, ChunkEditPreview, ChunkEdit
+from .review_models import ReviewCreate, MatchBatch, ReviewAction, ApplyProfileBatch, ReviewBatchAction, ChunkEditPreview, ChunkEdit, StrategyUpdate, SourceRangeEdit, RechunkRequest
 from .review_registry import ReviewConflict, ReviewNotFound
 
 
@@ -40,6 +40,22 @@ def create_review_routes(runtime):
     @router.get("/reviews/{review_id}/chunks")
     async def chunks(review_id: str, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100)):
         return await invoke("page", review_id, offset, limit)
+
+    @router.put("/reviews/{review_id}/strategy")
+    async def strategy(review_id:str,request:StrategyUpdate):
+        return await invoke("call","update_strategy",review_id,request)
+
+    @router.get("/reviews/{review_id}/source")
+    async def source(review_id:str):
+        return await invoke("document_source",review_id)
+
+    @router.post("/reviews/{review_id}/source-range")
+    async def source_range(review_id:str,request:SourceRangeEdit):
+        return await invoke("edit_source_range",review_id,request)
+
+    @router.post("/reviews/{review_id}/rechunk")
+    async def rechunk(review_id:str,request:RechunkRequest):
+        return await invoke("rechunk",review_id,request)
 
     @router.post("/reviews/{review_id}/chunk-edits/preview")
     async def preview_edit(review_id: str, request: ChunkEditPreview):

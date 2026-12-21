@@ -1,5 +1,6 @@
 """Deterministic projection of current M5 facts; no new extraction or graph storage."""
 import re
+import unicodedata
 from collections import defaultdict
 from copy import deepcopy
 from .review_registry import canonical, fingerprint
@@ -35,7 +36,9 @@ def literal_key(attribute):
 
 
 def key_in_quote(value, quote):
-    text = str(value)
+    # Do not case-fold or remove identifier punctuation.
+    text = unicodedata.normalize("NFKC", str(value)).strip()
+    quote = unicodedata.normalize("NFKC", quote)
     # An ASCII identifier must not be merely a prefix/suffix of another
     # identifier, e.g. D-001 inside D-001-A or 1 inside 100.
     left = r"(?<![A-Za-z0-9_.-])" if re.match(r"[A-Za-z0-9_.-]",text) else ""
@@ -49,7 +52,11 @@ def identity(entity, rules):
         return None,"no_identity_rule"
     values = []
     for uri in keys:
-        candidates = {literal_key(a):a for a in entity["attributes"] if a["uri"]==uri}
+        def normalized_identity(a):
+            value = a["value"]
+            return unicodedata.normalize("NFKC", value).strip() if isinstance(value, str) else value
+        candidates = {canonical([type(a["value"]).__name__,normalized_identity(a),a.get("unit")]):a
+                      for a in entity["attributes"] if a["uri"]==uri}
         if len(candidates)!=1:
             return None,"missing_or_conflicting_identity"
         attribute = next(iter(candidates.values()))
@@ -59,7 +66,7 @@ def identity(entity, rules):
             return None,"unsupported_identity_value"
         if not key_in_quote(value,attribute["evidence"]["quote"]):
             return None,"identity_value_not_verbatim"
-        values.append([uri,value,attribute.get("unit")])
+        values.append([uri,normalized_identity(attribute),attribute.get("unit")])
     return values,None
 
 
@@ -70,8 +77,17 @@ def evidence_ref(attempt, evidence):
 
 
 def add_evidence(target, evidence):
-    # Use a hash-indexed dictionary; retain different source chunks and attempts.
-    target.setdefault(fingerprint(evidence),evidence)
+    # Keep each original quote independently locatable. The composite
+    # evidence group remains in the raw result and on each reference.
+    if evidence.get("fragments"):
+        base = {k:v for k,v in evidence.items() if k not in (
+            "quote","spans","ambiguous","document_spans","document_offset_basis",
+            "native_source_spans","total_matches")}
+        for fragment in evidence["fragments"]:
+            ref = {**base, **fragment}
+            target.setdefault(fingerprint(ref), ref)
+    else:
+        target.setdefault(fingerprint(evidence),evidence)
 
 
 def assemble(session, attempts, manifest, rules, schemas):
@@ -105,6 +121,10 @@ def assemble(session, attempts, manifest, rules, schemas):
             ref = evidence_ref(attempt,entity["evidence"])
             add_evidence(item["evidence"],ref)
             add_evidence(item["names"].setdefault(entity["name"],{}),ref)
+            for alias in entity.get("aliases", []):
+                ref = evidence_ref(attempt, alias["evidence"])
+                add_evidence(item["evidence"],ref)
+                add_evidence(item["names"].setdefault(alias["name"],{}),ref)
             item["mentions"].append({"chunk_id":cid,"attempt_id":aid,"local_id":entity["id"]})
             names[(oid,cls,normalize_entity_name(entity["name"]))].add(eid)
             for a in entity["attributes"]:
@@ -112,6 +132,8 @@ def assemble(session, attempts, manifest, rules, schemas):
                 attr = item["attributes"].setdefault(a["uri"],{"uri":a["uri"],
                      "datatype_uri":next(iter(definition["range_uris"]),None),"values":{}})
                 value = attr["values"].setdefault(literal_key(a),{"value":a["value"],"unit":a.get("unit"),"evidence":{}})
+                if a.get("datatype_fallback"):
+                    value.update({k:a[k] for k in ("datatype_uri","declared_datatype_uris","datatype_fallback")})
                 add_evidence(value["evidence"],evidence_ref(attempt,a["evidence"]))
     # Map original local IDs to the chosen instance ID before merging directed relations.
     remap = {(m["attempt_id"],m["local_id"]):e["id"] for e in entities.values() for m in e["mentions"]}
@@ -129,8 +151,14 @@ def assemble(session, attempts, manifest, rules, schemas):
             add_evidence(edge["evidence"],evidence_ref(attempt,r["evidence"]))
     for (oid,cls,hint), ids in sorted(names.items()):
         if hint and len(ids)>1:
+            members = [entities[eid] for eid in sorted(ids)]
+            common = set.intersection(*(set(e["attributes"]) for e in members))
+            shared = [uri for uri in sorted(common) if len(set.intersection(
+                *(set(e["attributes"][uri]["values"]) for e in members))) > 0]
             unresolved.append({"ontology_id":oid,"class_uri":cls,"name_hint":hint,
-                               "candidate_ids":sorted(ids),"reason":"similar_name_not_identity"})
+                               "candidate_ids":sorted(ids),"reason":"similar_name_not_identity",
+                               "shared_attribute_uris":shared,
+                               "confidence_hint":"shared_attributes" if shared else "name_only"})
     conflicts = []
     for e in entities.values():
         e["evidence"] = list(e["evidence"].values())
@@ -162,11 +190,60 @@ def assemble(session, attempts, manifest, rules, schemas):
         rule["key_attributes"] = sorted(rule["key_attributes"])
     return {"schema_version":"unstruct-fusion-v1","review_id":session["review_id"],
             "document_id":session["document_id"],"source_revision":session["source_revision"],
-            "ontology_scope":session["scope"],"complete":True,
+            "ontology_scope":session["scope"],"complete":not any(m.get("extraction_status") for m in manifest),
+            **({"schema_warnings":{s["ontology_id"]:s["warnings"] for s in schemas if s.get("warnings")}}
+               if any(s.get("warnings") for s in schemas) else {}),
             "snapshot_id":fingerprint([session["review_id"],manifest,rule_data]),
             "identity_rules":rule_data,
-            "coverage":{"total_chunks":len(manifest),"extracted_chunks":sum(m["state"]=="confirmed" for m in manifest),
-                        "skipped_chunks":sum(m["state"]=="skipped" for m in manifest)},
+            "coverage":{"total_chunks":len(manifest),"extracted_chunks":sum(m["state"]=="confirmed" and m["attempt_id"] is not None for m in manifest),
+                        "skipped_chunks":sum(m["state"]=="skipped" for m in manifest),
+                        **({"partial_chunks":sum(m.get("extraction_status")=="partial" for m in manifest),
+                            "missing_chunks":sum(m.get("extraction_status")=="missing" for m in manifest)}
+                           if any(m.get("extraction_status") for m in manifest) else {})},
             "entities":list(entities.values()),"relations":list(edges.values()),
             "conflicts":conflicts,"disambiguation_candidates":unresolved,"sources":list(sources.values()),
-            "contributions":manifest}
+            "contributions":manifest,
+            **({"extraction_diagnostics":[{"chunk_id":a["chunk_id"],"attempt_id":a["attempt_id"],
+                                         **a["result"]["diagnostics"]} for a in attempts
+                                        if a and a.get("result") and a["result"].get("diagnostics")]}
+               if any(a and a.get("result") and a["result"].get("diagnostics") for a in attempts) else {})}
+
+
+def extracted_classes(result):
+    counts = defaultdict(int)
+    for entity in result["entities"]:
+        counts[(entity["ontology_id"], entity["class_uri"])] += 1
+    return [{"ontology_id": oid, "class_uri": uri, "count": count}
+            for (oid, uri), count in sorted(counts.items())]
+
+
+def select_result_classes(result, selection):
+    """Filter actual facts, never fabricate instances or leave dangling edges."""
+    if selection is None:
+        return result
+    available = {(e["ontology_id"], e["class_uri"]) for e in result["entities"]}
+    selected = {(r.ontology_id, r.class_uri) for r in selection}
+    if len(selected) != len(selection) or not selected <= available:
+        raise InvalidProfile("Export selection must contain only classes with current extraction results")
+    result["entities"] = [e for e in result["entities"] if (e["ontology_id"], e["class_uri"]) in selected]
+    ids = {e["id"] for e in result["entities"]}
+    result["relations"] = [r for r in result["relations"] if r["source"] in ids and r["target"] in ids]
+    rel_ids = {r["id"] for r in result["relations"]}
+    conflicts = []
+    for c in result["conflicts"]:
+        if c["entity_id"] not in ids:
+            continue
+        if "relation_ids" in c:
+            c = {**c, "relation_ids": [r for r in c["relation_ids"] if r in rel_ids]}
+            if len(c["relation_ids"]) < 2:
+                continue
+        conflicts.append(c)
+    result["conflicts"] = conflicts
+    disputed = {rid for c in conflicts for rid in c.get("relation_ids", [])}
+    for r in result["relations"]:
+        r["conflicted"] = r["id"] in disputed
+    result["disambiguation_candidates"] = [c for c in result["disambiguation_candidates"]
+                                           if (c["ontology_id"], c["class_uri"]) in selected]
+    result["selected_classes"] = [{"ontology_id": oid, "class_uri": uri} for oid, uri in sorted(selected)]
+    result["snapshot_id"] = fingerprint([result["snapshot_id"], result["selected_classes"]])
+    return result

@@ -70,16 +70,16 @@ def test_joint_match_review_lock_and_restart(two_chunks):
         frozen = deepcopy(first["assignment"])
         first = action(client, s, "c1", 2, "lock")
         ok(client.post(url(s, "/match"), json={"chunks": items(("c1", 3))}), 409)
-        action(client, s, "c1", 3, "skip", 409)
-        # Failed batch must leave the other chunk unchanged.
+        # A stale revision must still fail; the historical lock no longer does.
+        action(client, s, "c1", 2, "skip", 409)
         ok(client.post(url(s, "/apply-profile"), json={
-            "chunks": items(("c2", 1), ("c1", 3)), "profile": profile_ref(p)}), 409)
+            "chunks": items(("c2", 1), ("c1", 2)), "profile": profile_ref(p)}), 409)
         page = ok(client.get(url(s, "/chunks")))
         assert page["chunks"][1]["review"]["revision"] == 1
         assert page["chunks"][0]["chunk"]["sidecar"] == {"block_ids": ["b1"]}
     with client_for(rag) as client:
         final = ok(client.get(url(s, "/chunks/c1/final")))
-        assert final["review"]["assignment"] == frozen and final["review"]["locked"]
+        assert final["review"]["assignment"] == frozen and not final["review"]["locked"]
         action(client, s, "c1", 3, "unlock")
         updated = action(client, s, "c1", 4, "skip")
         assert updated["state"] == "skipped"
@@ -155,7 +155,7 @@ def test_scope_version_and_document_content_invalidates(two_chunks):
         rag.doc_status.get_by_id.return_value["updated_at"] = "v1"
         ok(client.post("/ontology/schemas", data={"ontology_id":"devices","expected_version":version},
                        files={"file":("new.ttl",SECOND,"text/turtle")}))
-        ok(client.get(url(s, "/chunks/c1/final")), 409)
+        assert ok(client.get(url(s, "/chunks/c1/final")))["review"]["state"] == "confirmed"
 
 
 def test_profile_version_change_does_not_rewrite_confirmed_snapshot(two_chunks):
@@ -291,12 +291,10 @@ def test_strict_manual_scope_and_reset(two_chunks):
         assert a["assignment"]["selections"]==narrow["ontologies"]
         action(client,s,"c1",1,"confirm")
         action(client,s,"c1",2,"lock")
-        action(client,s,"c1",3,"reset",409)
-        action(client,s,"c1",3,"unlock")
-        reset=action(client,s,"c1",4,"reset")
+        reset=action(client,s,"c1",3,"reset")
         assert reset["state"]=="pending" and reset["assignment"] is None
         assert reset["proposal"] is None and reset["candidates"] is None
-        assert reset["revision"]==5
+        assert reset["revision"]==4
 
 
 def test_strict_relation_and_other_ontology_bounds(two_chunks):
@@ -361,11 +359,35 @@ def test_clone_review_and_heading_context_match(two_chunks):
         s1=start(client,mode="ontology",use_heading_context=True)
         matched=ok(client.post(url(s1,"/match"),json={"chunks":items(("c1",0))}))
         assert matched[0]["state"]=="draft"
-        assert any("第一章 设备巡检" in text for texts,_ in rag.embedding_func.calls for text in texts)
+        assert any("第一章 设备巡检" in text for _,texts in rag.embedding_func.calls for text in texts)
         action(client,s1,"c1",1,"confirm")
         action(client,s1,"c2",0,"skip")
-        v2=upload(client,ttl=SECOND,expected=v1)["version"]
+        v2=upload(client,ttl=TTL+b'\nex:Device rdfs:comment "Updated description" .',expected=v1)["version"]
         s2=start(client,mode="ontology",clone_from_review_id=s1["review_id"])
         assert s2["scope"][0]["version"]==v2
         assert s2["clone_summary"]["skipped_cloned"]==1
         assert s2["clone_summary"]["draft_cloned"]==1
+
+
+def test_blank_chunk_does_not_block_match(two_chunks):
+    rag,data=two_chunks
+    with client_for(rag) as client:
+        upload(client)
+        s=start(client,mode="full")
+        data["c2"]["content"]="  "
+        out=ok(client.post(url(s,"/match"),json={"chunks":items(("c1",0),("c2",0))}))
+        assert [x["state"] for x in out]==["draft","skipped"]
+
+
+def test_frozen_draft_can_confirm_after_ontology_and_profile_update(two_chunks):
+    rag,data=two_chunks
+    with client_for(rag) as client:
+        v=upload(client)["version"]
+        p=save(client,config(v))
+        s=start(client)
+        action(client,s,"c1",0,"profile",profile=profile_ref(p))
+        new=ok(client.post("/ontology/schemas",data={"ontology_id":"devices","expected_version":v},
+                           files={"file":("new.ttl",TTL+b"ex:Device rdfs:comment \"updated\" .","text/turtle")}))
+        save(client,config(new["version"]),expected=p["version"])
+        confirmed=action(client,s,"c1",1,"confirm")
+        assert confirmed["assignment"]["profile"]==profile_ref(p)

@@ -1,12 +1,12 @@
 """Coordinate existing chunk, ontology and profile modules. No LLM extraction here."""
 from starlette.concurrency import run_in_threadpool
-from .chunks import prepared_snapshot, source_revision, read_prepared_chunk_ids, DocumentNotReady
+from .chunks import review_document_snapshot, source_revision, read_prepared_chunk_ids, is_workbench_upload, DocumentNotReady
 from .ontology_index import IncompatibleScope
 from .ontology_registry import OntologyNotFound
 from .profile_models import ProfileConfig
 from .profile_validation import InvalidProfile
 from .review_registry import ReviewConflict, ReviewNotFound, fingerprint, refs
-from .review_scope import auto_selections, merge_selections, freeze_assignment, proposal
+from .review_scope import auto_selections, merge_selections, freeze_assignment, proposal, default_assignment
 from . import manual_chunks
 
 
@@ -53,8 +53,8 @@ class ReviewService:
         return await run_in_threadpool(self.registry.profiles.eligible_snapshot, ids)
 
     async def create(self, doc_id, request):
-        _, source = await prepared_snapshot(self.rag, doc_id)
-        if not source[2]:
+        status, source = await review_document_snapshot(self.rag, doc_id)
+        if not source[2] and not is_workbench_upload(status):
             raise InvalidProfile("Document has no prepared chunks")
         config = request.model_dump(mode="json")
         clone_from = config.pop("clone_from_review_id", None)
@@ -62,7 +62,7 @@ class ReviewService:
         schemas = await run_in_threadpool(self.registry.ontologies.active_snapshot, config["ontology_ids"])
         if any(not s["matchable"] for s in schemas):
             raise IncompatibleScope("Review scope contains incompatible ontology")
-        if (await prepared_snapshot(self.rag, doc_id))[1] != source:
+        if (await review_document_snapshot(self.rag, doc_id, source_revision_hint=source[0]))[1] != source:
             raise DocumentNotReady("Document changed during review creation")
         if clone_from:
             from .profile_models import OntologySelection
@@ -96,11 +96,79 @@ class ReviewService:
             ([cid] if cid in native_ids else [p["native_chunk_id"] for p in recipes.get(cid,[])])))
         if any(cid not in native_ids and cid not in recipes for cid in ids):
             raise ReviewConflict("Derived chunk recipe missing")
-        original=await read_prepared_chunk_ids(self.rag,session["document_id"],required,
-                                               expected_snapshot=expected_snapshot(session))
+        from .document_layout import parsed_id, parsed_row
+        source_id=parsed_id(session)
+        native_requested = [nid for nid in required if nid != source_id]
+        original = await read_prepared_chunk_ids(
+            self.rag, session["document_id"], native_requested,
+            expected_snapshot=expected_snapshot(session),
+        ) if native_requested else []
+        if not required:
+            _, source = await review_document_snapshot(
+                self.rag, session["document_id"], source_revision_hint=expected_snapshot(session)[0],
+            )
+            if source != expected_snapshot(session):
+                raise DocumentNotReady("Document changed since review creation")
         native={r["chunk_id"]:r for r in original}
+        if source_id in required:
+            native[source_id],_=await parsed_row(self.rag,session)
+        fingerprints={cid:chunk_fingerprint(row) for cid,row in native.items()} if derived else {}
         return [native[cid] if cid in native_ids else manual_chunks.row_for(cid,recipes[cid],native,
-                chunk_fingerprint,getattr(self.rag,"tokenizer",None)) for cid in ids]
+                lambda row:fingerprints[row["chunk_id"]],getattr(self.rag,"tokenizer",None)) for cid in ids]
+
+    async def document_source(self,review_id):
+        from .document_layout import parsed_row
+        session=await self.call("get",review_id)
+        expected = expected_snapshot(session)
+        status, source = await review_document_snapshot(
+            self.rag, session["document_id"], source_revision_hint=expected[0],
+        )
+        if source == expected and not source[2] and status.get("status") != "processed":
+            return {"requires_preparation": True, "layout_revision": session.get("layout_revision", 0)}
+        row,_=await parsed_row(self.rag,session)
+        return {"text":row["content"],"source_hash":chunk_fingerprint(row),
+                "layout_revision":session.get("layout_revision",0)}
+
+    async def edit_source_range(self,review_id,request):
+        from .document_layout import parsed_row, range_recipe
+        session=await self.call("get",review_id)
+        if session.get("layout_revision",0)!=request.expected_layout_revision:
+            raise ReviewConflict("Chunk layout changed; reload")
+        row,_=await parsed_row(self.rag,session)
+        fp=chunk_fingerprint(row)
+        if fp!=request.source_hash:
+            raise ReviewConflict("Parsed source changed; reload")
+        records=[]
+        index=None
+        if request.chunk:
+            _,_,records=await self.load(review_id,[request.chunk.chunk_id])
+            self.check_revision(records[0],request.chunk.expected_revision)
+            if request.operation=="add":
+                index=session["chunk_ids"].index(request.chunk.chunk_id)+1
+                records=[]
+        recipes=[] if request.operation=="remove" else [(None,range_recipe(row,fp,request.start,request.end,self.rag))]
+        latest,_=await parsed_row(self.rag,session)
+        if chunk_fingerprint(latest)!=fp:
+            raise ReviewConflict("Parsed source changed; reload")
+        return await self.call("replace_layout",review_id,request.expected_layout_revision,records,recipes,fp,
+                               insert_index=index)
+
+    async def rechunk(self,review_id,request):
+        from .document_layout import parsed_row, rechunk_recipes
+        session=await self.call("get",review_id)
+        if session.get("layout_revision",0)!=request.expected_layout_revision:
+            raise ReviewConflict("Chunk layout changed; reload")
+        row,doc=await parsed_row(self.rag,session)
+        fp=chunk_fingerprint(row)
+        if fp!=request.source_hash:
+            raise ReviewConflict("Parsed source changed; reload")
+        records=await self.call("records",review_id,session["chunk_ids"],expected_layout=request.expected_layout_revision)
+        recipes=await rechunk_recipes(self.rag,row,doc,fp,request)
+        latest,_=await parsed_row(self.rag,session)
+        if chunk_fingerprint(latest)!=fp:
+            raise ReviewConflict("Parsed source changed during chunking")
+        return await self.call("replace_layout",review_id,request.expected_layout_revision,records,
+            [(None,r) for r in recipes],fp,strategy=request.model_dump(exclude={"expected_layout_revision","source_hash"}))
 
     async def edit_preview(self, review_id, request):
         ids=[c.chunk_id for c in request.chunks]
@@ -129,16 +197,6 @@ class ReviewService:
         if len(rows)==1 and not request.cuts:
             raise InvalidProfile("Split one chunk or select multiple adjacent chunks to merge")
         recipes=manual_chunks.partition(preview["text"],preview["source_segments"],request.cuts)
-        # Native tokenization is reused, and no artificial free-text is accepted.
-        tokenizer=getattr(self.rag,"tokenizer",None)
-        limit=getattr(self.rag,"embedding_token_limit",None)
-        if tokenizer is not None and limit and limit>0:
-            bounds=[0,*request.cuts,len(preview["text"])]
-            def actual_piece(a,b):
-                parts=[m for m in preview["source_segments"] if m["chunk_end"]>a and m["chunk_start"]<b]
-                return preview["text"][max(a,parts[0]["chunk_start"]):min(b,parts[-1]["chunk_end"])]
-            if any(len(tokenizer.encode(actual_piece(a,b)))>limit for a,b in zip(bounds,bounds[1:])):
-                raise InvalidProfile("New chunk exceeds native embedding token limit; add a split")
         # Keep unchanged selected chunks (including confirmed facts). Never
         # resurrect IDs retired by an earlier edit.
         remaining=[(row["chunk_id"],manual_chunks.recipe_for(row,chunk_fingerprint)) for row in rows]
@@ -153,18 +211,7 @@ class ReviewService:
         return await self.call("replace_layout",review_id,request.expected_layout_revision,records,replacements,request.preview_hash)
 
     async def scope(self, session, include_profiles=False):
-        ids = [s["ontology_id"] for s in session["scope"]]
-        try:
-            if include_profiles:
-                schemas, profiles = await self.active(ids)
-            else:
-                schemas = await run_in_threadpool(self.registry.ontologies.active_snapshot, ids)
-                profiles = []
-        except OntologyNotFound as exc:
-            raise ReviewConflict("Ontology scope changed; create a new review") from exc
-        if [{"ontology_id": s["ontology_id"], "version": s["version"]} for s in schemas] != session["scope"]:
-            raise ReviewConflict("Ontology scope changed; create a new review")
-        return schemas, profiles
+        return await self.call("frozen_scope", session, include_profiles)
 
     async def assert_source(self, session, rows):
         ids = [row["chunk_id"] for row in rows]
@@ -176,8 +223,6 @@ class ReviewService:
     def check_revision(record, expected, *, unlocking=False):
         if record["revision"] != expected:
             raise ReviewConflict("Chunk revision changed; reload")
-        if record["locked"] and not unlocking:
-            raise ReviewConflict("Chunk is locked; unlock first")
 
     async def page(self, review_id, offset, limit):
         session = await self.call("get", review_id)
@@ -195,33 +240,53 @@ class ReviewService:
         session, rows, records = await self.load(review_id, ids)
         for item, record in zip(request.chunks, records):
             self.check_revision(record, item.expected_revision)
-            if record["state"] in ("confirmed", "skipped") or (
-                    record["assignment"] and record["assignment"]["origin"].startswith("manual")):
+            if not request.replace_existing and (record["state"] in ("confirmed", "skipped") or (
+                    record["assignment"] and record["assignment"]["origin"].startswith("manual"))):
                 raise ReviewConflict("Reset the manual or confirmed decision before rematching")
-        schemas, profiles = await self.scope(session, include_profiles=True)
+        config = session["config"]
+        mode=config["mode"]
+        schemas, profiles = await self.scope(session, include_profiles=mode not in ("full","subset"))
         mapped = {s["ontology_id"]: s for s in schemas}
         config = session["config"]
-        if any(not row["content"].strip() for row in rows):
-            raise IncompatibleScope("Cannot match a blank chunk; skip or select manually")
-        indexed = await self.ontology_index._index(schemas)
+        direct=mode=="full" or (mode=="profile_default" and not profiles)
+        fixed = config.get("fixed_profile") if mode == "full" else None
+        fixed_assignment = None
+        if fixed:
+            profile = await self.call("get_profile", review_id, fixed)
+            # Whole-document preset means exactly its selected schema; an expand
+            # preset must not trigger per-chunk vector matching in this mode.
+            cfg = ProfileConfig.model_validate(profile["config"])
+            fixed_assignment = freeze_assignment(cfg.ontologies, mapped, profile, origin="automatic_fixed")
+        indexed = None if direct else await self.ontology_index._index(schemas)
         use_heading = bool(config.get("use_heading_context"))
         query_texts = [match_query_text(row, use_heading) for row in rows]
         # One batched query call, one vector per native chunk, reused across both paths.
-        queries = await self.ontology_index.embedding.vectors(query_texts, "query")
+        nonblank = [i for i, row in enumerate(rows) if row["content"].strip()]
+        queries = [None]*len(rows)
+        if not direct and nonblank:
+            vectors = await self.ontology_index.embedding.vectors([query_texts[i] for i in nonblank], "query")
+            for i, vector in zip(nonblank, vectors):
+                queries[i] = vector
         updates = []
         for row, qtext, record, query in zip(rows, query_texts, records, queries):
-            ontology = await self.ontology_index.match(schemas, qtext,
+            if not row["content"].strip():
+                record.update(state="skipped", source_fingerprint=chunk_fingerprint(row),
+                              candidates=None, proposal=None, assignment=None)
+                updates.append((record["revision"], record, False))
+                continue
+            ontology = {"candidates":[],"subsets":[],"selection_status":"not_requested"} if direct else await self.ontology_index.match(schemas, qtext,
                 config["ontology_top_k"], config["ontology_threshold"], query=query, indexed=indexed)
-            preset = await self.profile_index.match(schemas, profiles, qtext,
+            preset = {"candidates":[],"selection_status":"not_requested"} if direct or mode=="subset" else await self.profile_index.match(schemas, profiles, qtext,
                 config["profile_top_k"], config["profile_threshold"], query=query, ontology_store=indexed[0])
-            proposed = proposal(ontology, preset, profiles, mapped, config)
+            proposed = fixed_assignment if fixed_assignment is not None else proposal(ontology, preset, profiles, mapped, config)
             record.update(state="draft" if proposed else "pending",
                 source_fingerprint=chunk_fingerprint(row),
                 candidates={"ontology": ontology, "profiles": preset, "eligible_profiles": refs(profiles)},
                 proposal=proposed, assignment=proposed)
             updates.append((record["revision"], record, False))
         await self.assert_source(session, rows)
-        return await self.call("save", review_id, updates, expected_profiles=refs(profiles))
+        return await self.call("save", review_id, updates, expected_profiles=None if mode in ("full","subset") else refs(profiles),
+                               require_profiles=[fixed] if fixed else [])
 
     async def profile_assignment(self, review_id, record, ref, selections, schemas, profile=None):
         profile = profile if profile is not None else await self.call("get_profile", review_id, ref)
@@ -240,6 +305,12 @@ class ReviewService:
         session, rows, records = await self.load(review_id, [chunk_id])
         record = records[0]
         action = request.action
+        mode=session["config"]["mode"]
+        if not request.extraction_override and mode=="full" and (action in ("profile","custom","ontology","recommended_profile") or
+                              (action == "default" and session["config"].get("fixed_profile"))):
+            raise InvalidProfile("Full-schema mode uses the default full scope; change strategy to edit subsets")
+        if not request.extraction_override and mode=="subset" and action in ("profile","recommended_profile"):
+            raise InvalidProfile("Subset mode does not select presets; change strategy first")
         self.check_revision(record, request.expected_revision, unlocking=action == "unlock")
         schemas, _ = await self.scope(session)
         mapped = {s["ontology_id"]: s for s in schemas}
@@ -249,11 +320,23 @@ class ReviewService:
             record["assignment"] = await self.profile_assignment(review_id, record, ref, request.selections, mapped)
             required.append(ref)
             record["state"] = "draft"
+        elif action == "default":
+            record["assignment"] = default_assignment(mapped,session["config"],origin="manual_default")
+            record["state"] = "draft"
         elif action == "custom":
             record["assignment"] = freeze_assignment(request.selections, mapped, origin="manual_custom")
             record["state"] = "draft"
         elif action == "ontology":
             candidates = record["candidates"]
+            if mode == "profile_default" and (not candidates or
+                    candidates["ontology"].get("selection_status") == "not_requested"):
+                config = session["config"]
+                ontology = await self.ontology_index.match(schemas,
+                    match_query_text(rows[0], config.get("use_heading_context", False)),
+                    config["ontology_top_k"], config["ontology_threshold"])
+                candidates = {**(candidates or {"profiles": {"candidates": []}, "eligible_profiles": []}),
+                              "ontology": ontology}
+                record["candidates"] = candidates
             if not candidates:
                 raise ReviewConflict("Match the chunk before adopting ontology candidates")
             selections = auto_selections(candidates["ontology"], mapped)
@@ -290,18 +373,20 @@ class ReviewService:
                 raise ReviewConflict("Confirm or skip before locking")
             record["locked"] = True
         elif action == "unlock":
-            if not record["locked"]:
-                raise ReviewConflict("Chunk is not locked")
             record["locked"] = False
+        if action in ("custom", "ontology") and (request.extraction_override or mode in ("subset", "profile_default")):
+            record["assignment"]["extraction_instruction"] = session["config"].get("default_prompt", "")
         record["source_fingerprint"] = chunk_fingerprint(rows[0])
         await self.assert_source(session, rows)
         saved = await self.call("save", review_id, [(request.expected_revision, record, action == "unlock")],
-                                require_profiles=required)
+                                require_profiles=required, require_idle=request.extraction_override)
         return saved[0]
 
     async def apply_profile(self, review_id, request):
         ids = [c.chunk_id for c in request.chunks]
         session, rows, records = await self.load(review_id, ids)
+        if session["config"]["mode"] in ("full","subset"):
+            raise InvalidProfile("Change to preset matching mode before applying presets")
         for item, record in zip(request.chunks, records):
             self.check_revision(record, item.expected_revision)
         schemas, _ = await self.scope(session)

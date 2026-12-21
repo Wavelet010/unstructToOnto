@@ -1,5 +1,41 @@
 # 阶段交付记录
 
+## 2026-12-16 取消知识导入 LightRAG 登录
+
+- 新增补丁 0030，保留上游原工作台，移除 `lightrag_webui/src/features/LoginPage.tsx` 和账号密码请求；`AppRouter` 不再以认证状态阻止进入工作台，旧 #/login 直接转主页。状态请求失败不再被误判为开启鉴权，API 返回错误不再跳转登录。原有访问令牌仅作旧客户端兼容，不限制访问。
+- `lightrag/api/config.py` 不使用旧账号和服务访问密钥配置；`lightrag_server.py` 的 /auth-status 返回开放状态，旧 /login 不收表单、不校验用户，仅返回同一开放状态；`utils_api.py` 开放模式直接放行，不在 Swagger 注册密码认证方案，浏览器遗留旧 token 也不阻塞。Windows Compose 和离线启动脚本覆盖旧服务账号、访问密钥；LLM 与 Embedding 接口认证不变。只在受信网络运行。
+- 实际读取固定 47f67ae9 源码，重放所有涉及改动文件的已有补丁，再检查并应用 0030；Python 语法检查及 `tests/test_open_extraction_service.py` 4 项隔离契约通过（原生函数 AST 隔离执行，真实 FastAPI HTTP，不加载模型）。未构建完整 WebUI 或镜像，未实测 Windows/离线机；在构建机使用固定基线、运行 `bash scripts/build-webui.sh` 后重建镜像。没有修改子模块 gitlink、存储、抽取或导出逻辑。
+
+## 分机集成修正：原版页面与透明交接
+
+- 以 PR #3 原界面为基线，不重写文档、分块、预设、抽取、图谱和导出。补丁 0029 仅修正 `lightrag/api/lightrag_server.py` 的 Swagger OpenAPI、静态脚本/样式和 OAuth 路径，以及 `lightrag_webui/src/components/retrieval/ChatMessage.tsx` 的原生 `/assets/` 文档图片路径前缀。独立运行时空前缀仍保持原行为。
+- 删除之前新增的项目/版本发现接口及绑定配置；接入只使用原生 LIGHTRAG_API_PREFIX，原 combined_auth 不变。原单文档和全局导出响应及 Content-Disposition 命名直接复用。
+- 基于 GitHub 读取的固定 47f67ae9 源码，0029 `git apply --check`、实际 Swagger 空前缀和代理前缀 HTTP 契约测试及 Python 语法检查通过。未重新构建完整 WebUI 或 Docker；完整套件及真实双机模型、图片展示尚待验收。未修改 Git 子模块或原业务抽取逻辑。
+
+## ontology-platform 分机集成（基于 PR #3）
+
+新增受原 combined_auth 保护的版本/项目/前缀发现接口和复用 FusionService、保存身份规则的直接导出入口；保留原生 WebUI、图谱源及文档操作。部署使用原生 LIGHTRAG_API_PREFIX，不引入新的前端组件、任务队列或存储。服务端配置见 deploy/offline-docker24-amd64/README.md。当前没有完成双机真实模型、浏览器和离线镜像构建验证。
+
+## 2026-12-12 PR #1 本地部署完成（新镜像、Ollama 联通与运行态页面验收）
+
+- **镜像与容器**：宿主 PowerShell 成功执行 `deploy/windows-local.ps1`，基于当前工作树完成 `Dockerfile.windows-local` 全部 17 个构建步骤；离线依赖导入检查（FastAPI、FAISS、NumPy、PyParsing、RDFLib 7.6.0、LightRAG 与适配层）通过。生成镜像 `unstruct-to-onto:windows-local`（manifest list `sha256:5a1228dbbda4481811bf567633e3110b9fe381cca9d9f1c8a6203351fa5d8387`），新容器 `deploy-lightrag-1` / `7e186d6a89db` 已替换旧容器并保持 `9623:9621` 映射。
+- **模型联通**：首次启动停在 Embedding 初始化，原因是 Ollama 桌面端的 `Expose Ollama to the network` 关闭，容器无法访问 `host.docker.internal:11434`。经用户明确授权后开启该设置；容器随后完成 `qwen3:8b` 与 `bge-m3:latest` 配置初始化、载入现有持久化数据并输出 `Application startup complete`。
+- **运行态验证**：`http://127.0.0.1:9623/health` 返回 `status=healthy`；WebUI 已从旧资源 `index-B4Yswkdn.js` 切换为 PR #1 构建产物 `index-BAR29sU8.js`。浏览器实际加载“文档 / 本体与预设 / 知识图谱 / API”页面且控制台无错误；OpenAPI 注册 55 个 `/ontology/` 路径，包含文档 chunks、rechunk、source-range、strategy、逐块 extraction queue/status/history、review job 与 chunk edit 等 PR #1 工作流接口。
+- **页面验收边界**：已从现有文档列表打开“文档本体抽取工作台”，弹窗正常呈现；当前持久化数据没有活动本体，页面按预期提示先上传 TTL，因此本轮未创建审核任务，也未执行真实模型抽取、证据导出或融合入库。现有文档与数据卷未删除、未重置。
+- **安全说明**：LightRAG 对宿主仍由 Compose 的 `BIND_HOST=127.0.0.1` 限制为本机访问；Ollama 网络暴露开关已开启以供 Docker 访问，若机器处于不可信局域网，应额外用主机防火墙限制 11434，或在停止本部署后关闭该开关。
+
+## 2026-12-08 PR #1 本地续部署（0017 冲突修复，真实启动受沙箱权限阻塞）
+
+- **状态与 PR 核对**：主仓库仍在 `codex/document-chunk-workflow`，基线 HEAD 为 `df941778e8d8e54214b7e04517056d2b89177856`。修复前通过 GitHub PR #1 的 head `17891ed39921771526befdfc4fbd422920483f58` 逐文件核对，25 个变更文件本地 Git blob 全部一致，确认此前 PR 补丁已完整落到主仓库工作树。未重置、覆盖或清理既有修改。
+- **0017/0018 修复与依赖**：确认 0018 已完整应用；0017 普通检查失败源于补丁文件与工作树的空白/换行格式差异，`--ignore-space-change` 检查通过，0016 重放态与当前两个页面内容一致。以最小补丁补入 0017：更新 `OntologyReviewDialog.tsx`、`OntologyExtractionPanel.tsx`，新增 `OntologyDocumentLayoutPanel.tsx`。从固定子模块提交顺序重放 0001–0018 后，29 个补丁目标文件与当前子模块 Git blob 全部一致；0017、0018 反向检查均通过。
+- **前端真实构建**：`npx tsc --noEmit` 通过；`npm run build` 通过，Vite 8.3.5 转换 5377 个模块，生成 `index-BAR29sU8.js` 并写入原 LightRAG `lightrag/api/webui`。仅有 Vite 对未来 native config loader 的兼容警告，无 TypeScript 或构建错误。
+- **本地回归**：短临时路径、UTF-8 与 Git longpaths 环境下，`tests/test_patch_chain.py` 为 4 passed；`tests/test_offline_packaging.py -k 'not deployment_shell_syntax_and_missing_config'` 为 4 passed、1 deselected。完整 `pytest tests` 未通过收集：系统 Python 缺 FAISS，项目 `.venv` 缺 pytest/Pydantic/FastAPI/RDFLib；vendored RDFLib 7.6.0 可用，但系统 Pydantic 仍为 1.10.26。尝试向 `.venv` 安装依赖被代理/沙箱套接字权限阻断，未将未执行测试记为通过。
+- **宿主与沙箱区分**：Docker Desktop 图形界面显示 Linux Engine 正在运行，`deploy` compose 组在运行，另一个 `lightrag onto windows` 单容器已停止；Docker named pipe 实际存在。但 Codex 终端访问 named pipe、WSL、127.0.0.1 端口均返回 Access denied/WinError 10013。原 Windows 脚本实际执行停在 `docker info`，错误为 `Docker Desktop Linux Engine is not available to this terminal`。这是 Codex 沙箱 ACL，不是宿主 Docker 未启动。
+- **现网与模型状态**：宿主 Chrome 中 `http://127.0.0.1:9623/webui/#/` 可访问且原文档数据仍在；刷新后加载旧资源 `index-B4Yswkdn.js`，与本轮新产物不同，因此不能称本轮镜像已部署。Ollama 宿主应用当前未运行；自动启动需要宿主应用授权且等待超时。未启动停止容器、未修改 `.env`、未删除卷或持久化数据。
+- **可复现性问题**：主仓库 gitlink 为本地快照提交 `cfb52d20c4e703392b4674608bef8fe2bf6a3a51`，而既有构建说明/补丁基线指向上游 `47f67ae9dd9c20542e4fb772cf8779b953c25c3a`；PR 说明及 GitHub 读取均表明 `cfb52d20...` 远端不可获取。当前机器可继续使用本地快照与基础镜像 tar，但全新 clone 不能仅靠 gitlink 复现，需后续将 gitlink 指向可访问的固定上游提交或发布可审查的镜像/源码快照；本轮未擅自改动 gitlink。
+- **下一步入口**：在宿主终端先启动 Ollama 并确认 `qwen3:8b`、`bge-m3:latest`，再执行 `powershell -ExecutionPolicy Bypass -File .\deploy\windows-local.ps1`；成功后核对 9623 页面加载 `index-BAR29sU8.js`，在容器内执行完整 pytest，并进行上传→解析→六策略分块→匹配审核→逐块抽取→证据/导出端到端验收。
+- **复用反思**：本轮只修复既有补丁链和部署，不新增解析、分块、模型队列或 UI 基础设施；前端继续复用原 LightRAG 组件与输出目录，后端继续复用既有适配测试和 vendored RDFLib。
+
 ## 2026-12-06 本地容器实测与契约验收（P0/P1/P2）
 
 - **容器内 Pydantic 2 + FAISS + FastAPI 契约验收发现并修复 1 处真实缺陷**：`profile_registry.py::migrate_draft` 调用 `OntologyRegistry._view` 时多传了 `db` 参数导致 `TypeError`；已修正为 `self.ontologies._view(self.ontologies._record(db, oid, row["version"]))` 并重新构建镜像。
@@ -480,3 +516,36 @@ P1 未新增任何独立数据库、消息队列或重复解析/图谱渲染代�
 - 后端第一轮 134 项通过（CI 46827617786）；新增 UI 补丁链 CI 46827906912 success。随后补充活跃任务/attempt 防护、过期预览与布局、原生 token/多模态限制、过期导出快照回归及界面预览一致性，最终回归见下一记录。未实现任意原文改写、跨页界面选区、一键撤销；没有声称真实原服务或模型通过。详见 docs/M7-manual-chunks.md。
 
 - 最终代码版本 9d068397ba8ad5b86faa7f4571e099b1965394be：[CI 46828397383](https://github.com/Wavelet010/unstructToOnto/actions/runs/46828397383)，adapter-tests、trustgraph-source-check 均 success；138 passed, 244 warnings in 13.48s。人工分块新增 11 项回归（127→138）；上一轮 352c98e CI 同样 138 passed。包含真实新增 UI 补丁顺序 apply、原上游源码一致性检查，不等同于实际私有 LightRAG TypeScript/Vite 编译、浏览器或真实模型验收。下一步优先实际部署验收、上下文匹配及可选 LLM 精排；跨页选择、撤销式新修订和跨块事实补全仍待。
+
+
+## M8 文档优先工作台（改造分支）
+
+实现上传默认先解析、初始分块；现有工作台新增原策略重分块、全文拖选增删/修改、三种抽取策略和默认提示词、逐块提交/轮询状态。复用原 native chunker、审核/预设、抽取尝试和模型队列。保留旧 API、历史以及证据校验。不改原始文档存储。见 [M8 说明](docs/M8-document-workflow.md)。当前基线 LightRAG gitlink 与原脚本 pin 不一致且新提交在远端无法读取，未实际验证完整原生构建、浏览器、真实模型及复杂文档六策略；适配 CI 检查见分支/PR。旧 CI 因 vendored TrustGraph 改动错误收集上游测试，已限制到自身 tests，并独立核对原 TG 源码。保持 main 不动，待验收再合并。
+
+## M8 / 文档图谱源管理与批量抽取
+
+- 基于 main `36ae891`（PR #2 已合并），补丁 0026 扩展原生 `DocumentManager.tsx`、`SiteHeader.tsx`、`App.tsx`、`GraphViewer.tsx` 与已有 `OntologyReviewDialog.tsx`：文档列表优先文件名，ID 留在悬浮详情；移除独立本体与预设顶栏，保留文档工具栏的管理入口；抽取页复用选类范围编辑器与冻结预设查看/切换，明确只覆盖当前块。当前决定变化使旧事实失效，须重新抽取；不影响其他块。
+- 复用 `review_jobs` 与 `ExtractionService.prepare_queue/execute_prepared`，新增 `retry_failed`（当前失败、失效、已放弃及部分成功，部分成功按原 supplement 合并），`extract_missing`（当前无抽取尝试，不重复成功/失败/跳过）。跨全部分块而非前端当前页；每批最多8块，继续使用原模型队列与 CAS。未设置范围的非整文模式块提示待设置，不擅自向量匹配或覆盖人工决定。支持后台任务进度和取消。
+- 新增 `/ontology/graph-sources`、`DELETE /ontology/graph-sources/{document_id}`、`POST /ontology/graph-sources/global/graph` 和 `.../global/export`。复用现有 M6 `FusionService`、`project_graph`、LightRAG 2.0 序列化与原 Sigma 图谱，不新建知识图谱存储。默认每文档取最新仍有效并包含抽取结果的审核，支持部分结果；全局不按名字跨文档合并，保持各文档证据、来源和关系，证据 ID 按文档命名空间隔离并保留原 ID。全局导出不选择类别，单一 LightRAG 2.0 JSON，不包含本体定义；导出不截断。旧 receiver 模型存在 10,000 实体/20,000 关系/50,000 证据的单次导入限制，超限应在接收端分批导入或提高限制，本轮未改接收端。全局大图浏览器内存/布局性能待实测。
+- 图谱源手动删除仅清除相应文档全部抽取尝试（含历史），保留原文、分块、配置；要求无活动任务。原生 `LightRAG.adelete_by_doc_id` 的成功和已不存在路径及 document_routes `clear_documents` 调用清理，物理级联 SQLite 中抽取尝试、审核块/布局/派生、审核会话、任务与已关联上传意图；保留共享本体/预设和身份规则。图谱源列表补偿检查原生状态，未找到才清理，存储异常不视为删除；活动的旧任务不再发布已删除结果。
+- 验证：使用仓库自带的 LightRAG `47f67ae9` 源码归档顺序应用 0001–0026，并使用归档的 package-lock 安装依赖（npm ci --legacy-peer-deps --ignore-scripts），TypeScript `tsc --noEmit` 和 Vite build 成功。当前 main gitlink `cfb52d20` 不存在于远端可检出的 refs，无法在固定提交上执行完整构建。本轮未改 gitlink、未打 Docker 离线镜像、未使用真实 LLM 或对用户数据执行删除。新增回归覆盖批量状态、跨页、部分结果导出、来源删除、删除活动抽取后的写入防护、全局证据 ID 和接收端 2.0 模型。后续：在本地真实服务确认删除、展示和大规模导出性能。
+
+## M8 / LightRAG 2.0 属性键与下载命名
+
+- 与 ontology-platform 的 TTL 导入及实例属性匹配规则核对：接收端按已发布本体的 `propertyKey` 精确匹配。LightRAG 2.0 导出优先使用 TTL 的显式 `onto:propertyKey`；旧本体未声明时，取属性 URI 局部名（兼容 URN），仅移除当前类或声明域类的 `类名_` 前缀，保留原始大小写和其他下划线。明确声明的业务键原样使用。
+- 原始 IRI 仍在 `rawAttributes.propertyUri`，本体、原生抽取记录、RDF、证据及不同来源的属性断言不变。导出共用转换器，覆盖选择导出、单文档全量和全局全量。升级自动从历史 TTL 刷新派生 schema，版本哈希不变，无需重新抽取；已下载的旧 JSON 需重新导出。
+- 单文档 JSON 文件名为源文档名称（替换原扩展名），TTL 同样保留文档名称并使用 .ttl；全局文件名为 lightragYYYYMMDD.json（WebUI 传浏览器本地导出日期，直接 API 使用服务端日期）。UTF-8 Content-Disposition 同时支持直接 API 下载与两处 WebUI 下载，跨域暴露该响应头。
+- 新增回归覆盖 URN、类名前缀与组合前缀、显式属性键、普通下划线、同名断言不覆盖、旧 schema 的抽取结果升级后无需重新抽取、单文档与全局 2.0 接收契约、中文文件名和日期。前端在 LightRAG 47f67ae9 源码归档上应用至补丁 0027，TypeScript 类型检查及 Vite 编译通过；未在远端无法获取的固定 gitlink cfb52d20 或实际 ontology-platform 部署中执行端到端测试。
+
+## M8 / 知识图谱节点抽取属性详情
+
+- 补丁 0028 扩展原生 LightRAG `components/graph/PropertiesView.tsx`，复用原 `GraphControl.clickNode`、Zustand `selectedNode`、`RawGraph.getNode` 及关系详情，不新增图谱存储、接口或交互框架。新建的 `OntologyNodeAttributes.tsx` 仅补足原组件缺失的结构化抽取属性渲染：名称/业务键、全部实际值（包括 0、false、多值）、单位、可展开的原文证据及文本块；空节点明确显示无属性。点击后面板固定，移开鼠标不丢失详情；可关闭，长内容可滚动。原始技术元数据折叠保留，普通原生图谱的属性编辑和关系跳转仍沿用原代码。
+- `FusionService.build(...,"graph")` 在现有冻结本体范围和快照一致性验证中调用 `project_graph`；复用上一轮导出业务键映射并从冻结 schema 补充显示名（有中文标签优先），不改原始属性 URI、值、证据、原生 JSON 或 LightRAG 2.0 导出。指定快照、最新单文档及全局图谱均走同一投影；保留原有 review 级 ID 隔离及文档独立值。
+- 验证：后端全量 215 个测试通过，追加真实归档 PropertiesView 补丁链测试 1 个单独通过（合计 216）；WebUI Bun 属性渲染测试 2 个通过，TypeScript 检查和 Vite 构建成功（47f67ae9 归档应用到 0028）。使用临时测试夹具加载真实 GraphViewer/Sigma 组件，在无头 Chromium 中实际点击节点，验证多值、单位、展开证据、移开鼠标后保持详情、关闭详情；未改入生产测试假页面。固定 gitlink cfb52d20 仍不可检出，未在真实用户文档、LLM 或离线容器上验收。
+
+## onto 嵌入工作台
+
+- 补丁 0031 使用原生上传与文档状态登记文件，流水线在工作台点击「开始分块」后才处理。复用原工作台的分块、审核与抽取；两页共用原 Tabs，图谱默认查询全局快照。嵌入时经父子窗口消息切换主题，中文固定。
+- 应用与验证入口：补丁链追加 0031，重新构建 LightRAG WebUI 后加载。真实模型和两服务浏览器联调待验收。
+
+- 补丁 0032 将首轮分块移到审核任务第一步。上传只登记文件，列表显示已完成和待建审核；创建空审核后，应用分块策略才解析并按选择生成审核文本块。已通过 TypeScript、Vite 构建及临时容器实测，验证创建前后均为 0 个块，应用固定 Token 策略后生成 1 个块。

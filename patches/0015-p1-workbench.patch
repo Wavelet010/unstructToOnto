@@ -97,7 +97,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fi
  
    const [isThemeSwitching, setIsThemeSwitching] = useState(false)
 +  const currentTab = useSettingsStore.use.currentTab()
-+  type CompletedReview = { review_id: string; document_id: string; created_at: string; total: number; scope: { ontology_id: string; version: string }[] }
++  type CompletedReview = { review_id: string; document_id: string; created_at: string; total: number; complete?:boolean; current_complete?:number; current_partial?:number; scope: { ontology_id: string; version: string }[] }
 +  const [completedReviews, setCompletedReviews] = useState<CompletedReview[]>([])
 +  const [snapshotLoading, setSnapshotLoading] = useState(false)
 +  const [snapshotError, setSnapshotError] = useState('')
@@ -170,7 +170,7 @@ diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/GraphViewer.tsx b/fi
 +                <option value="">原生普通图谱</option>
 +                {completedReviews.map(r => (
 +                  <option key={r.review_id} value={r.review_id}>
-+                    {r.document_id.slice(0, 14)} · {r.total}块 · {r.scope.map(s => s.ontology_id).join(',')}
++                    {r.document_id.slice(0, 14)} · {r.complete===false?'部分结果':'完整结果'} · {r.current_complete??r.total}/{r.total}块 · {r.scope.map(s => s.ontology_id).join(',')}
 +                  </option>
 +                ))}
 +              </select>

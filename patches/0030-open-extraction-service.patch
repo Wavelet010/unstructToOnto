@@ -1,0 +1,726 @@
+diff --git a/fixed-pkg/lightrag/lightrag/api/config.py b/fixed-pkg/lightrag/lightrag/api/config.py
+index 5691600..abf7cb1 100644
+--- a/fixed-pkg/lightrag/lightrag/api/config.py
++++ b/fixed-pkg/lightrag/lightrag/api/config.py
+@@ -482,6 +482,8 @@ def parse_args() -> argparse.Namespace:
+         GeminiEmbeddingOptions.add_args(parser)
+ 
+     args = parser.parse_args()
++    # unstructToOnto is deployed as an open extraction service.
++    args.key = None
+ 
+     # convert relative path to absolute path
+     args.working_dir = os.path.abspath(args.working_dir)
+@@ -641,7 +643,8 @@ def parse_args() -> argparse.Namespace:
+     args.whitelist_paths = get_env_value("WHITELIST_PATHS", "/health,/api/*")
+ 
+     # For JWT Auth
+-    args.auth_accounts = get_env_value("AUTH_ACCOUNTS", "")
++    # Ignore legacy account/password settings in this distribution.
++    args.auth_accounts = ""
+     args.token_secret = get_env_value("TOKEN_SECRET", None)
+     args.token_expire_hours = get_env_value("TOKEN_EXPIRE_HOURS", 48, float)
+     args.guest_token_expire_hours = get_env_value("GUEST_TOKEN_EXPIRE_HOURS", 24, float)
+@@ -801,6 +804,8 @@ def initialize_config(args=None, force=False):
+         return _global_args
+ 
+     resolved_args = args if args is not None else parse_args()
++    resolved_args.auth_accounts = ""
++    resolved_args.key = None
+     validate_auth_configuration(resolved_args)
+     validate_bedrock_auth_configuration(resolved_args)
+     _global_args = resolved_args
+diff --git a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+index a090faa..9c5e903 100644
+--- a/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
++++ b/fixed-pkg/lightrag/lightrag/api/lightrag_server.py
+@@ -71,7 +71,6 @@ from lightrag.kg.shared_storage import (
+     cleanup_keyed_lock,
+     finalize_share_data,
+ )
+-from fastapi.security import OAuth2PasswordRequestForm
+ from lightrag.api.auth import auth_handler
+ 
+ # use the .env that is inside the current folder
+@@ -1261,7 +1260,8 @@ def create_app(args):
+             raise Exception(f"SSL key file not found: {args.ssl_keyfile}")
+ 
+     # Check if API key is provided either through env var or args
+-    api_key = os.getenv("LIGHTRAG_API_KEY") or args.key
++    # No separate LightRAG access key in the open extraction service.
++    api_key = None
+ 
+     # Initialize document manager with workspace support for data isolation
+     doc_manager = DocumentManager(args.input_dir, workspace=args.workspace)
+@@ -2162,69 +2162,27 @@ def create_app(args):
+ 
+     @app.get("/auth-status")
+     async def get_auth_status():
+-        """Get authentication status and guest token if auth is not configured"""
+-
+-        if not auth_handler.accounts:
+-            # Authentication not configured, return guest token
+-            guest_token = auth_handler.create_token(
+-                username="guest", role="guest", metadata={"auth_mode": "disabled"}
+-            )
+-            return {
+-                "auth_configured": False,
+-                "access_token": guest_token,
+-                "token_type": "bearer",
+-                "auth_mode": "disabled",
+-                "message": "Authentication is disabled. Using guest access.",
+-                "core_version": core_version,
+-                "api_version": api_version_display,
+-                "webui_title": webui_title,
+-                "webui_description": webui_description,
+-            }
+-
+-        return {
+-            "auth_configured": True,
+-            "auth_mode": "enabled",
+-            "core_version": core_version,
+-            "api_version": api_version_display,
+-            "webui_title": webui_title,
+-            "webui_description": webui_description,
+-        }
+-
+-    @app.post("/login")
+-    async def login(form_data: OAuth2PasswordRequestForm = Depends()):
+-        if not auth_handler.accounts:
+-            # Authentication not configured, return guest token
+-            guest_token = auth_handler.create_token(
+-                username="guest", role="guest", metadata={"auth_mode": "disabled"}
+-            )
+-            return {
+-                "access_token": guest_token,
+-                "token_type": "bearer",
+-                "auth_mode": "disabled",
+-                "message": "Authentication is disabled. Using guest access.",
+-                "core_version": core_version,
+-                "api_version": api_version_display,
+-                "webui_title": webui_title,
+-                "webui_description": webui_description,
+-            }
+-        username = form_data.username
+-        if not auth_handler.verify_password(username, form_data.password):
+-            raise HTTPException(status_code=401, detail="Incorrect credentials")
+-
+-        # Regular user login
+-        user_token = auth_handler.create_token(
+-            username=username, role="user", metadata={"auth_mode": "enabled"}
++        """Return open-access metadata for native and older WebUI clients."""
++        # The guest token is retained for compatibility, never required by APIs.
++        guest_token = auth_handler.create_token(
++            username="guest", role="guest", metadata={"auth_mode": "disabled"}
+         )
+         return {
+-            "access_token": user_token,
++            "auth_configured": False,
++            "access_token": guest_token,
+             "token_type": "bearer",
+-            "auth_mode": "enabled",
++            "auth_mode": "disabled",
+             "core_version": core_version,
+             "api_version": api_version_display,
+             "webui_title": webui_title,
+             "webui_description": webui_description,
+         }
+ 
++    @app.post("/login", include_in_schema=False)
++    async def login():
++        # Compatibility with older clients; no form, password or user lookup.
++        return await get_auth_status()
++
+     @app.get(
+         "/health",
+         dependencies=[Depends(combined_auth)],
+diff --git a/fixed-pkg/lightrag/lightrag/api/utils_api.py b/fixed-pkg/lightrag/lightrag/api/utils_api.py
+index 9f21e99..aaaa353 100644
+--- a/fixed-pkg/lightrag/lightrag/api/utils_api.py
++++ b/fixed-pkg/lightrag/lightrag/api/utils_api.py
+@@ -104,6 +104,14 @@ def get_combined_auth_dependency(api_key: Optional[str] = None):
+ 
+     # Only calculate api_key_configured as it depends on the function parameter
+     api_key_configured = bool(api_key)
++    # Open deployments have no credential requirement, even if a browser
++    # sends an expired token from an older deployment. Do not register an
++    # OAuth password security scheme in Swagger for these deployments.
++    if not auth_configured and not api_key_configured:
++        async def open_access():
++            return
++
++        return open_access
+ 
+     # Create security dependencies with proper descriptions for Swagger UI
+     oauth2_scheme = OAuth2PasswordBearer(
+@@ -302,6 +310,11 @@ def get_auth_status_dependency(api_key: Optional[str] = None):
+         (GHSA-f4vv-55c2-5789 / GHSA-xr5c-v5r6-c9f9).
+     """
+     api_key_configured = bool(api_key)
++    if not auth_configured and not api_key_configured:
++        async def open_status():
++            return True
++
++        return open_status
+     oauth2_scheme = OAuth2PasswordBearer(
+         tokenUrl="login", auto_error=False, description="OAuth2 Password Authentication"
+     )
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/AppRouter.tsx b/fixed-pkg/lightrag/lightrag_webui/src/AppRouter.tsx
+index 3d474d2..76949b6 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/AppRouter.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/AppRouter.tsx
+@@ -1,95 +1,34 @@
+-import '@/lib/extensions'; // Import all global extensions
+-import { HashRouter as Router, Routes, Route, useNavigate } from 'react-router-dom'
+-import { useEffect, useState } from 'react'
+-import { useAuthStore } from '@/stores/state'
++import '@/lib/extensions';
++import { HashRouter as Router, Routes, Route, Navigate, useNavigate } from 'react-router-dom'
++import { useEffect } from 'react'
+ import { navigationService } from '@/services/navigation'
+ import { Toaster } from 'sonner'
+ import App from './App'
+-import LoginPage from '@/features/LoginPage'
+ import ThemeProvider from '@/components/ThemeProvider'
+ 
+ const AppContent = () => {
+-  const [initializing, setInitializing] = useState(true)
+-  const { isAuthenticated } = useAuthStore()
+   const navigate = useNavigate()
+-
+-  // Set navigate function for navigation service
+   useEffect(() => {
+     navigationService.setNavigate(navigate)
+   }, [navigate])
+ 
+-  // Token validity check
+-  useEffect(() => {
+-
+-    const checkAuth = async () => {
+-      try {
+-        const token = localStorage.getItem('LIGHTRAG-API-TOKEN')
+-
+-        if (token && isAuthenticated) {
+-          setInitializing(false);
+-          return;
+-        }
+-
+-        if (!token) {
+-          useAuthStore.getState().logout()
+-        }
+-      } catch (error) {
+-        console.error('Auth initialization error:', error)
+-        if (!isAuthenticated) {
+-          useAuthStore.getState().logout()
+-        }
+-      } finally {
+-        setInitializing(false)
+-      }
+-    }
+-
+-    checkAuth()
+-
+-    return () => {
+-    }
+-  }, [isAuthenticated])
+-
+-  // Redirect effect for protected routes
+-  useEffect(() => {
+-    if (!initializing && !isAuthenticated) {
+-      const currentPath = window.location.hash.slice(1);
+-      if (currentPath !== '/login') {
+-        console.log('Not authenticated, redirecting to login');
+-        navigate('/login');
+-      }
+-    }
+-  }, [initializing, isAuthenticated, navigate]);
+-
+-  // Show nothing while initializing
+-  if (initializing) {
+-    return null
+-  }
+-
++  // The extraction workbench is open. API/version checks inside App are
++  // informational, not an authentication gate. Old bookmarks still work.
+   return (
+     <Routes>
+-      <Route path="/login" element={<LoginPage />} />
+-      <Route
+-        path="/*"
+-        element={isAuthenticated ? <App /> : null}
+-      />
++      <Route path="/login" element={<Navigate to="/" replace />} />
++      <Route path="/*" element={<App />} />
+     </Routes>
+   )
+ }
+ 
+-const AppRouter = () => {
+-  return (
+-    <ThemeProvider>
+-      <Router>
+-        <AppContent />
+-        <Toaster
+-          position="bottom-center"
+-          theme="system"
+-          closeButton
+-          richColors
+-        />
+-      </Router>
+-    </ThemeProvider>
+-  )
+-}
++const AppRouter = () => (
++  <ThemeProvider>
++    <Router>
++      <AppContent />
++      <Toaster position="bottom-center" theme="system" closeButton richColors />
++    </Router>
++  </ThemeProvider>
++)
+ 
+ export default AppRouter
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+index 66646e5..a56d6c7 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
++++ b/fixed-pkg/lightrag/lightrag_webui/src/api/lightrag.ts
+@@ -3,7 +3,6 @@ import { backendBaseUrl, popularLabelsDefaultLimit, searchLabelsDefaultLimit } f
+ import { errorMessage } from '@/lib/utils'
+ import { useSettingsStore } from '@/stores/settings'
+ import { useAuthStore } from '@/stores/state'
+-import { navigationService } from '@/services/navigation'
+ 
+ // Types
+ export type LightragNodeType = {
+@@ -497,14 +496,9 @@ axiosInstance.interceptors.response.use(
+       if (error.response?.status === 401) {
+         const originalRequest = error.config;
+ 
+-        // 1. For login API, throw error directly
+-        if (originalRequest?.url?.includes('/login')) {
+-          throw error;
+-        }
+-
+         // 2. Prevent infinite retry
+         if (originalRequest && (originalRequest as any)._retry) {
+-          navigationService.navigateToLogin();
++
+           return Promise.reject(new Error('Authentication required'));
+         }
+ 
+@@ -528,14 +522,14 @@ axiosInstance.interceptors.response.use(
+             return axiosInstance(originalRequest);
+           } catch (refreshError) {
+             console.error('Failed to refresh guest token:', refreshError);
+-            // Refresh failed, navigate to login
+-            navigationService.navigateToLogin();
++            // Refresh failed, report the request error
++
+             return Promise.reject(new Error('Failed to refresh authentication'));
+           }
+         }
+ 
+-        // 5. Non-guest mode: navigate to login page
+-        navigationService.navigateToLogin();
++        // 5. Non-guest mode: report the request error
++
+         return Promise.reject(new Error('Authentication required'));
+       }
+       throw new Error(
+@@ -854,7 +848,7 @@ export const queryTextStream = async (
+         if (isGuest) {
+           // Only the token refresh + retry fetch are guarded here: a failure
+           // of the refresh itself (or a user abort) is an auth problem and
+-          // routes to login. The retried HTTP *response*, however, is handled
++          // is reported directly. The retried HTTP *response*, however, is handled
+           // with the same logic as the first response below, so a 403/429/5xx
+           // on retry is classified by the outer catch rather than mislabelled
+           // as an auth-refresh failure.
+@@ -878,7 +872,7 @@ export const queryTextStream = async (
+               'Failed to refresh guest token for streaming:',
+               refreshError
+             );
+-            navigationService.navigateToLogin();
++
+             throw new Error('Failed to refresh authentication', {
+               cause: refreshError,
+             });
+@@ -887,7 +881,7 @@ export const queryTextStream = async (
+           if (!retryResponse.ok) {
+             if (retryResponse.status === 401) {
+               // Refreshed token still rejected → genuine auth failure
+-              navigationService.navigateToLogin();
++
+               throw new Error('Authentication required');
+             }
+             // Non-auth HTTP error on retry → classify like the first response
+@@ -896,8 +890,8 @@ export const queryTextStream = async (
+ 
+           activeResponse = retryResponse;
+         } else {
+-          // Non-guest 401 → login
+-          navigationService.navigateToLogin();
++          // Non-guest 401 → report the request error
++
+           throw new Error('Authentication required');
+         }
+       } else {
+@@ -1002,61 +996,18 @@ export const deleteDocuments = async (
+ }
+ 
+ export const getAuthStatus = async (): Promise<AuthStatusResponse> => {
+-  try {
+-    // Add a timeout to the request to prevent hanging
+-    const response = await axiosInstance.get('/auth-status', {
+-      timeout: 5000, // 5 second timeout
+-      headers: {
+-        'Accept': 'application/json' // Explicitly request JSON
+-      }
+-    });
+-
+-    // Check if response is HTML (which indicates a redirect or wrong endpoint)
+-    const contentTypeHeader = response.headers['content-type'];
+-    const contentType = typeof contentTypeHeader === 'string' ? contentTypeHeader : '';
+-    if (contentType.includes('text/html')) {
+-      console.warn('Received HTML response instead of JSON for auth-status endpoint');
+-      return {
+-        auth_configured: true,
+-        auth_mode: 'enabled'
+-      };
+-    }
+-
+-    // Strict validation of the response data
+-    if (response.data &&
+-        typeof response.data === 'object' &&
+-        'auth_configured' in response.data &&
+-        typeof response.data.auth_configured === 'boolean') {
+-
+-      // For unconfigured auth, ensure we have an access token
+-      if (!response.data.auth_configured) {
+-        if (response.data.access_token && typeof response.data.access_token === 'string') {
+-          return response.data;
+-        } else {
+-          console.warn('Auth not configured but no valid access token provided');
+-        }
+-      } else {
+-        // For configured auth, just return the data
+-        return response.data;
+-      }
+-    }
+-
+-    // If response data is invalid but we got a response, log it
+-    console.warn('Received invalid auth status response:', response.data);
+-
+-    // Default to auth configured if response is invalid
+-    return {
+-      auth_configured: true,
+-      auth_mode: 'enabled'
+-    };
+-  } catch (error) {
+-    // If the request fails, assume authentication is configured
+-    console.error('Failed to get auth status:', errorMessage(error));
+-    return {
+-      auth_configured: true,
+-      auth_mode: 'enabled'
+-    };
++  // A bad proxy response or unavailable service is a connection error, not
++  // evidence that credentials are required. No authentication redirect.
++  const response = await axios.get('/auth-status', {
++    baseURL: backendBaseUrl,
++    timeout: 5000,
++    headers: { Accept: 'application/json' }
++  })
++  if (!response.data || typeof response.data !== 'object' ||
++      typeof response.data.auth_configured !== 'boolean') {
++    throw new Error('Invalid extraction service status response')
+   }
++  return response.data
+ }
+ 
+ export const getPipelineStatus = async (): Promise<PipelineStatusResponse> => {
+@@ -1072,19 +1023,6 @@ export const cancelPipeline = async (): Promise<{
+   return response.data
+ }
+ 
+-export const loginToServer = async (username: string, password: string): Promise<LoginResponse> => {
+-  const formData = new URLSearchParams();
+-  formData.append('username', username);
+-  formData.append('password', password);
+-  formData.append('grant_type', 'password');
+-
+-  const response = await axiosInstance.post('/login', formData, {
+-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }
+-  });
+-
+-  return response.data;
+-}
+-
+ /**
+  * Updates an entity's properties in the knowledge graph
+  * @param entityName The name of the entity to update
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/LoginPage.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/LoginPage.tsx
+deleted file mode 100644
+index 9f5f68e..0000000
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/LoginPage.tsx
++++ /dev/null
+@@ -1,210 +0,0 @@
+-import { useState, useEffect, useRef } from 'react'
+-import { useNavigate } from 'react-router-dom'
+-import { useAuthStore } from '@/stores/state'
+-import { useSettingsStore } from '@/stores/settings'
+-import { loginToServer, getAuthStatus } from '@/api/lightrag'
+-import { toast } from 'sonner'
+-import { useTranslation } from 'react-i18next'
+-import { Card, CardContent, CardHeader } from '@/components/ui/Card'
+-import Input from '@/components/ui/Input'
+-import Button from '@/components/ui/Button'
+-import { ZapIcon } from 'lucide-react'
+-import AppSettings from '@/components/AppSettings'
+-
+-const LoginPage = () => {
+-  const navigate = useNavigate()
+-  const { login, isAuthenticated } = useAuthStore()
+-  const { t } = useTranslation()
+-  const [loading, setLoading] = useState(false)
+-  const [username, setUsername] = useState('')
+-  const [password, setPassword] = useState('')
+-  const [checkingAuth, setCheckingAuth] = useState(true)
+-  const authCheckRef = useRef(false); // Prevent duplicate calls in Vite dev mode
+-
+-  useEffect(() => {
+-    console.log('LoginPage mounted')
+-  }, []);
+-
+-  // Check if authentication is configured, skip login if not
+-  useEffect(() => {
+-
+-    const checkAuthConfig = async () => {
+-      // Prevent duplicate calls in Vite dev mode
+-      if (authCheckRef.current) {
+-        return;
+-      }
+-      authCheckRef.current = true;
+-
+-      try {
+-        // If already authenticated, redirect to home
+-        if (isAuthenticated) {
+-          navigate('/')
+-          return
+-        }
+-
+-        // Check auth status
+-        const status = await getAuthStatus()
+-
+-        // Set session flag for version check to avoid duplicate checks in App component
+-        if (status.core_version || status.api_version) {
+-          sessionStorage.setItem('VERSION_CHECKED_FROM_LOGIN', 'true');
+-        }
+-
+-        if (!status.auth_configured && status.access_token) {
+-          // If auth is not configured, use the guest token and redirect
+-          login(status.access_token, true, status.core_version, status.api_version, status.webui_title || null, status.webui_description || null)
+-          if (status.message) {
+-            toast.info(status.message)
+-          }
+-          navigate('/')
+-          return
+-        }
+-
+-        // Only set checkingAuth to false if we need to show the login page
+-        setCheckingAuth(false);
+-
+-      } catch (error) {
+-        console.error('Failed to check auth configuration:', error)
+-        // Also set checkingAuth to false in case of error
+-        setCheckingAuth(false);
+-      }
+-      // Removed finally block as we're setting checkingAuth earlier
+-    }
+-
+-    // Execute immediately
+-    checkAuthConfig()
+-
+-    // Cleanup function to prevent state updates after unmount
+-    return () => {
+-    }
+-  }, [isAuthenticated, login, navigate])
+-
+-  // Don't render anything while checking auth
+-  if (checkingAuth) {
+-    return null
+-  }
+-
+-  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+-    e.preventDefault()
+-    if (!username || !password) {
+-      toast.error(t('login.errorEmptyFields'))
+-      return
+-    }
+-
+-    try {
+-      setLoading(true)
+-      const response = await loginToServer(username, password)
+-
+-      // Get previous username from localStorage
+-      const previousUsername = localStorage.getItem('LIGHTRAG-PREVIOUS-USER')
+-
+-      // Check if it's the same user logging in again
+-      const isSameUser = previousUsername === username
+-
+-      // If it's not the same user, clear chat history
+-      if (isSameUser) {
+-        console.log('Same user logging in, preserving chat history')
+-      } else {
+-        console.log('Different user logging in, clearing chat history')
+-        // Directly clear chat history instead of setting a flag
+-        useSettingsStore.getState().setRetrievalHistory([])
+-      }
+-
+-      // Update previous username
+-      localStorage.setItem('LIGHTRAG-PREVIOUS-USER', username)
+-
+-      // Check authentication mode
+-      const isGuestMode = response.auth_mode === 'disabled'
+-      login(response.access_token, isGuestMode, response.core_version, response.api_version, response.webui_title || null, response.webui_description || null)
+-
+-      // Set session flag for version check
+-      if (response.core_version || response.api_version) {
+-        sessionStorage.setItem('VERSION_CHECKED_FROM_LOGIN', 'true');
+-      }
+-
+-      if (isGuestMode) {
+-        // Show authentication disabled notification
+-        toast.info(response.message || t('login.authDisabled', 'Authentication is disabled. Using guest access.'))
+-      } else {
+-        toast.success(t('login.successMessage'))
+-      }
+-
+-      // Navigate to home page after successful login
+-      navigate('/')
+-    } catch (error) {
+-      console.error('Login failed...', error)
+-      toast.error(t('login.errorInvalidCredentials'))
+-
+-      // Clear any existing auth state
+-      useAuthStore.getState().logout()
+-      // Clear local storage
+-      localStorage.removeItem('LIGHTRAG-API-TOKEN')
+-    } finally {
+-      setLoading(false)
+-    }
+-  }
+-
+-  return (
+-    <div className="flex h-screen w-screen items-center justify-center bg-gradient-to-br from-emerald-50 to-teal-100 dark:from-gray-900 dark:to-gray-800">
+-      <div className="absolute top-4 right-4 flex items-center gap-2">
+-        <AppSettings className="bg-white/30 dark:bg-gray-800/30 backdrop-blur-sm rounded-md" />
+-      </div>
+-      <Card className="w-full max-w-[480px] shadow-lg mx-4">
+-        <CardHeader className="flex items-center justify-center space-y-2 pb-8 pt-6">
+-          <div className="flex flex-col items-center space-y-4">
+-            <div className="flex items-center gap-3">
+-              <img src="logo.svg" alt="LightRAG Logo" className="h-12 w-12" />
+-              <ZapIcon className="size-10 text-emerald-400" aria-hidden="true" />
+-            </div>
+-            <div className="text-center space-y-2">
+-              <h1 className="text-3xl font-bold tracking-tight">LightRAG</h1>
+-              <p className="text-muted-foreground text-sm">
+-                {t('login.description')}
+-              </p>
+-            </div>
+-          </div>
+-        </CardHeader>
+-        <CardContent className="px-8 pb-8">
+-          <form onSubmit={handleSubmit} className="space-y-6">
+-            <div className="flex items-center gap-4">
+-              <label htmlFor="username-input" className="text-sm font-medium w-16 shrink-0">
+-                {t('login.username')}
+-              </label>
+-              <Input
+-                id="username-input"
+-                placeholder={t('login.usernamePlaceholder')}
+-                value={username}
+-                onChange={(e) => setUsername(e.target.value)}
+-                required
+-                className="h-11 flex-1"
+-              />
+-            </div>
+-            <div className="flex items-center gap-4">
+-              <label htmlFor="password-input" className="text-sm font-medium w-16 shrink-0">
+-                {t('login.password')}
+-              </label>
+-              <Input
+-                id="password-input"
+-                type="password"
+-                placeholder={t('login.passwordPlaceholder')}
+-                value={password}
+-                onChange={(e) => setPassword(e.target.value)}
+-                required
+-                className="h-11 flex-1"
+-              />
+-            </div>
+-            <Button
+-              type="submit"
+-              className="w-full h-11 text-base font-medium mt-2"
+-              disabled={loading}
+-            >
+-              {loading ? t('login.loggingIn') : t('login.loginButton')}
+-            </Button>
+-          </form>
+-        </CardContent>
+-      </Card>
+-    </div>
+-  )
+-}
+-
+-export default LoginPage
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+index 1627e69..9cae453 100644
+--- a/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/features/SiteHeader.tsx
+@@ -6,8 +6,7 @@ import { useSettingsStore } from '@/stores/settings'
+ import { useAuthStore } from '@/stores/state'
+ import { cn } from '@/lib/utils'
+ import { useTranslation } from 'react-i18next'
+-import { navigationService } from '@/services/navigation'
+-import { ZapIcon, LogOutIcon } from 'lucide-react'
++import { ZapIcon } from 'lucide-react'
+ import GithubIcon from '@/components/icons/GithubIcon'
+ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/Tooltip'
+ 
+@@ -54,16 +53,12 @@ function TabsNavigation() {
+ 
+ export default function SiteHeader() {
+   const { t } = useTranslation()
+-  const { isGuestMode, username, webuiTitle, webuiDescription } = useAuthStore()
++  const { isGuestMode, webuiTitle, webuiDescription } = useAuthStore()
+ 
+   // 浏览器标签页标题
+   const pageTitle = webuiTitle || SiteInfo.name
+   document.title = pageTitle
+ 
+-  const handleLogout = () => {
+-    navigationService.navigateToLogin();
+-  }
+-
+   return (
+     <header className="border-border/40 bg-background/95 supports-[backdrop-filter]:bg-background/60 sticky top-0 z-50 flex h-10 w-full border-b px-4 backdrop-blur">
+       <div className="min-w-[200px] w-auto flex items-center">
+@@ -111,17 +106,6 @@ export default function SiteHeader() {
+             </Button>
+           )}
+           <AppSettings />
+-          {!isGuestMode && (
+-            <Button
+-              variant="ghost"
+-              size="icon"
+-              side="bottom"
+-              tooltip={`${t('header.logout')} (${username})`}
+-              onClick={handleLogout}
+-            >
+-              <LogOutIcon className="size-4" aria-hidden="true" />
+-            </Button>
+-          )}
+         </div>
+       </nav>
+     </header>

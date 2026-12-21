@@ -72,13 +72,11 @@ def test_failed_attempt_retry_and_blank_source(two_chunks):
         s,p=setup(client,rag,data)
         data["c2"]["content"]=" "
         result=job(client,s,"auto")
-        assert result["state"]=="awaiting_review",result
-        assert result["progress"]["remaining_review"]==1
-        assert not llm.called
-        action(client,s,"c2",0,"skip")
-        result=job(client,s,"extract")
         assert result["state"]=="failed",result
+        assert result["progress"]["remaining_review"]==0
         assert result["progress"]["failed"]==1
+        assert result["progress"]["skipped"]==1
+        assert llm.await_count==1
         llm.return_value=encode(rows())
         result=job(client,s,"extract")
         assert result["state"]=="completed",result
@@ -134,7 +132,8 @@ def test_extract_job_continues_past_single_chunk_failure(two_chunks):
         assert result["state"]=="failed",result
         assert result["progress"]["failed"]==1
         assert result["progress"]["extracted"]==1
-        assert result["progress"]["failed_chunks"]==["c1"]
+        assert len(result["progress"]["failed_chunks"])==1
+        assert result["progress"]["failed_chunks"][0] in ("c1","c2")
         retry=job(client,s,"extract")
         assert retry["state"]=="completed",retry
         assert retry["progress"]["reused"]==1

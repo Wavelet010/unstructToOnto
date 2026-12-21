@@ -1,0 +1,22 @@
+diff --git a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+--- a/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
++++ b/fixed-pkg/lightrag/lightrag_webui/src/components/documents/OntologyFusionPanel.tsx
+@@ -121,6 +121,6 @@
+-  async function download(format:'json'|'native'|'ttl') {
+-    if(!result)return
+-    const payload=await request<unknown>('POST',path+'/export?format='+format,{identity_rules:activeRules,selected_classes:selection(available??[]),expected_snapshot_id:result.snapshot_id,allow_partial:!result.complete})
++  async function download(format:'json'|'native'|'ttl',all=false) {
++    if(!all&&!result)return
++    const payload=await request<unknown>('POST',path+'/export?format='+format,all?{identity_rules:[],selected_classes:null,allow_partial:true}:{identity_rules:activeRules,selected_classes:selection(available??[]),expected_snapshot_id:result!.snapshot_id,allow_partial:!result!.complete})
+     const text=typeof payload==='string'?payload:JSON.stringify(payload,null,2)
+     const blob=new Blob([text],{type:format==='ttl'?'text/turtle':'application/json'})
+     const objectUrl=URL.createObjectURL(blob)
+@@ -132,4 +132,8 @@
+   const names=new Map(result?.entities.map(e=>[e.id,e.name])??[])
+   const body = <>
+     <p className="text-sm text-muted-foreground">仅使用当前有效抽取结果。请为确实唯一的业务标识选择属性（例如设备编号）；同类的多选属性组成复合键。未配置或缺失键的实例保留独立，不按同名合并。</p>
++    <div className="flex flex-wrap items-center gap-2 rounded border p-2">
++      <Button size="sm" disabled={disabled} onClick={()=>void run(()=>download('json',true))}>全量导出（LightRAG 2.0）</Button>
++      <span className="text-xs text-muted-foreground">无需选择类别、归并主键或预览，直接下载全部当前有效抽取结果（含部分成功）。</span>
++    </div>
+     <div className="flex flex-wrap items-center gap-2"><strong className="text-sm">选择导出本体类</strong><Button size="sm" variant="outline" disabled={disabled} onClick={()=>void run(refreshClasses)}>刷新已有抽取类别</Button><Button size="sm" variant="ghost" disabled={disabled||!available?.length} onClick={()=>{setSelected(null);setResult(null)}}>全选</Button><Button size="sm" variant="ghost" disabled={disabled||!available?.length} onClick={()=>{setSelected([]);setResult(null)}}>取消全选</Button></div>
